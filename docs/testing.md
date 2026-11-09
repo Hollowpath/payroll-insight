@@ -8,6 +8,13 @@
 Test totals are not published here because they drift; run the commands. The suites were migrated to Spring Boot 4.1.2 without changing assertions (imports, starters and Jackson 3 types only). As of the last local run (2026-11-09, Windows, Java 21,
 Node 24) the backend suite had 74 tests and the frontend 24; `AuthenticationChannelsIT` (authentication boundaries, see engineering-readiness.md) was added afterwards, bringing the backend to 79.
 
+## Rejection-reason change (D-29), checks run on 2026-11-09
+Only the checks below were run for this change; the older totals above were not re-run.
+- Frontend, run by Claude: `npx vitest run src/Leave.test.tsx` (11 passed, including blank-rejection prevention, approval without a note and a trimmed-reason rejection with list and count refresh), `npm run typecheck` and `npm run lint` (both clean).
+- Backend `LeaveIT` (adds `rejectionRequiresANonblankReasonAndApprovalNoteStaysOptional`; existing rejections now send a reason): run by Codex against PostgreSQL 16 on 2026-11-09, 23 tests passed, 0 failures, 0 errors, 0 skipped. (An earlier Claude attempt that day could not start Testcontainers because Docker was not running; it executed no assertions.)
+- Browser check of the rejection flow (blank/whitespace rejection blocked, approval without a note, reasoned rejection, list and count refresh, reason visible in history): **Claude-reported browser observation (2026-11-09, real Chrome, local stack, synthetic accounts; not automated, repeatable or recorded evidence).** As the Officer on the Approvals page: the page text said the note is required to reject and optional to approve; Reject with an empty note, then with a whitespace-only note, showed "Enter a reason before rejecting …" and the network log showed no `/api/` request; Approve with no note succeeded (POST 200) and the list and the navigation badge went from 3 to 2 pending; Reject with the note "  coverage gap  " succeeded, the list and badge went to 1 pending, and under All requests the history showed "Synthetic Payroll Officer: coverage gap" (trimmed). Only the Employee A and Officer synthetic accounts were used. The holiday and approved-cancellation policies were not browser-tested.
+- The holiday and approved-cancellation behavior is unchanged and was not re-tested for this change.
+
 ## Backend (JUnit 6, Spring Boot 4 test starters, Testcontainers 2, real PostgreSQL)
 No H2. Each test class starts from an empty schema, provisions the restricted runtime role, migrates as the owner and then runs
 the application **as that role**, so every test also proves the role's privileges suffice.

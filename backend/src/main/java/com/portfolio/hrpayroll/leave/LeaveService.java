@@ -254,11 +254,15 @@ public class LeaveService {
             throw new ConflictException("This request has already been " + row.status.name().toLowerCase()
                     + ". Refresh the list.");
         }
+        String cleanReason = reason == null || reason.isBlank() ? null : reason.trim();
+        if (!approve && cleanReason == null) {
+            // Every rejection needs a reason; checked before any write so nothing changes or is audited.
+            throw new ValidationFailedException("reason", "A reason is required.");
+        }
         if (approve) {
             monthGuard.assertMonthsOpen(months(id), PayrollMonthGuard.Change.APPROVE_LEAVE);
         }
         OffsetDateTime now = OffsetDateTime.ofInstant(clock.instant(), ZoneOffset.UTC);
-        String cleanReason = reason == null || reason.isBlank() ? null : reason.trim();
         int updated = jdbc.sql("update leave_request set status = :s, decided_by = :by, decided_at = :t, "
                         + "decision_reason = :r, version = version + 1 where id = :id and status = 'PENDING'")
                 .param("s", approve ? "APPROVED" : "REJECTED").param("by", p.userId()).param("t", now)
