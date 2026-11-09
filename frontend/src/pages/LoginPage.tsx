@@ -1,0 +1,65 @@
+import { useState, type FormEvent } from 'react';
+import { Navigate } from 'react-router-dom';
+import { ApiError } from '../api';
+import { useAuth } from '../auth';
+import { Field } from '../components';
+
+export function LoginPage() {
+  const { user, login, notice } = useAuth();
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+
+  // "/" resolves to the signed-in role's home page (Landing in App.tsx).
+  if (user) return <Navigate to="/" replace />;
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    if (!email.trim() || !password) {
+      setError('Enter your email and password.');
+      return;
+    }
+    setSubmitting(true);
+    setError(null);
+    try {
+      await login(email, password);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Sign-in failed.');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <main className="card narrow">
+      <h1>Sign in</h1>
+      <p className="muted">
+        Local demonstration with synthetic accounts only. There is no sign-up, invitation or password email.
+      </p>
+      {notice && (
+        <p role="status" className="state">
+          {notice}
+        </p>
+      )}
+      <form onSubmit={submit} noValidate>
+        <Field id="email" label="Email">
+          <input id="email" type="email" autoComplete="username" value={email}
+                 onChange={(e) => setEmail(e.target.value)} />
+        </Field>
+        <Field id="password" label="Password">
+          <input id="password" type="password" autoComplete="current-password" value={password}
+                 onChange={(e) => setPassword(e.target.value)} />
+        </Field>
+        {error && (
+          <p role="alert" className="field-error">
+            {error}
+          </p>
+        )}
+        <button type="submit" className="button primary" disabled={submitting}>
+          {submitting ? 'Signing in…' : 'Sign in'}
+        </button>
+      </form>
+    </main>
+  );
+}

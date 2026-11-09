@@ -1,0 +1,56 @@
+spring:
+  application:
+    name: hrpayroll-backend
+  datasource:
+    # Runtime connection: the restricted role only. Never the schema owner (see the V2 migration and the README).
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/hrpayroll}
+    username: ${DB_USERNAME:hrpayroll_app}
+    password: ${DB_PASSWORD:}
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate:
+        jdbc:
+          time_zone: UTC
+  flyway:
+    enabled: false # migrations are a separate, owner-credential step; the app never alters the schema
+
+server:
+  error:
+    include-message: never
+    include-stacktrace: never
+    include-binding-errors: never
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      show-details: never
+
+logging:
+  level:
+    # PostgreSQL constraint errors echo row values (names, identity numbers, emails, salaries); never write them to logs.
+    # Hibernate 7 reports JDBC errors through org.hibernate.orm.jdbc.error (the old SqlExceptionHelper logger is no longer used).
+    org.hibernate.orm.jdbc.error: "OFF"
+
+springdoc:
+  swagger-ui:
+    path: /swagger-ui.html
+
+app:
+  auth:
+    local:
+      # Required in the 'local' profile only. At least 32 bytes. Never commit a value.
+      jwt-secret: ${APP_AUTH_LOCAL_JWT_SECRET:}
+      issuer: hrpayroll-local
+      token-ttl: PT15M
+  seed:
+    enabled: ${APP_SEED_ENABLED:false}
+    credentials-file: ${APP_SEED_CREDENTIALS_FILE:../.local/seed-credentials.txt}
+    # Explicit, opt-in recovery: rotate the seed accounts' passwords and write a new credentials file.
+    reset-passwords: ${APP_SEED_RESET_PASSWORDS:false}

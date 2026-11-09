@@ -1,0 +1,80 @@
+# Local secrets and generated credentials (never commit)
+.env
+.local/
+*.credentials.txt
+
+# Build output
+backend/target/
+frontend/node_modules/
+frontend/dist/
+frontend/coverage/
+
+# IDE / OS
+.idea/
+.vscode/
+*.iml
+.DS_Store
+Thumbs.db
+.serena/
+
+# ---- Publication exclusions (kept locally, never published) ----
+# Owner-only working folders at the repository root. The public documentation lives in docs/.
+/start/
+/discovery/
+/planning/
+/scripts/
+
+# Secrets, keys and environment files. The sanitized template is the only environment file published.
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+.npmrc
+seed-credentials*
+credentials.json
+credentials.csv
+credentials.txt
+credentials.yml
+credentials.yaml
+secrets.json
+secrets.txt
+secrets.yml
+secrets.yaml
+secrets.env
+*.secret
+*.secrets
+secrets/
+.secrets/
+service-account*.json
+.netrc
+.aws/
+
+# Private agent and tooling configuration
+.claude/
+.codex/
+.cursor/
+.mcp.json
+CLAUDE.md
+CLAUDE.local.md
+
+# Logs, database dumps and backups
+*.log
+npm-debug.log*
+*.dump
+*.sql.gz
+*.bak
+pgdata/
+
+# Dependency folders and generated artifacts
+node_modules/
+target/
+dist/
+build/
+coverage/
+*.tsbuildinfo
+test-results/
+playwright-report/

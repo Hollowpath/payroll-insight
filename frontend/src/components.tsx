@@ -1,0 +1,128 @@
+import { useEffect, useState, type ReactNode } from 'react';
+import { ApiError } from './api';
+import type { Dependants, MaritalStatus, PayrollSupport, Role, TaxResidency } from './types';
+
+export const roleLabel: Record<Role, string> = {
+  ADMIN: 'Admin',
+  PAYROLL_OFFICER: 'Payroll Officer',
+  EMPLOYEE: 'Employee',
+};
+
+export const residencyLabel: Record<TaxResidency, string> = {
+  RESIDENT: 'Tax resident',
+  NOT_RESIDENT: 'Not a tax resident',
+  NOT_DECLARED: 'Not declared',
+};
+export const maritalLabel: Record<MaritalStatus, string> = {
+  SINGLE: 'Single',
+  NOT_SINGLE: 'Not single',
+  NOT_DECLARED: 'Not declared',
+};
+export const dependantsLabel: Record<Dependants, string> = {
+  NONE: 'No dependants',
+  ONE_OR_MORE: 'One or more dependants',
+  NOT_DECLARED: 'Not declared',
+};
+
+const supportLabel: Record<PayrollSupport, string> = {
+  SUPPORTED: 'Within starting tax profile',
+  INCOMPLETE: 'Declarations incomplete',
+  UNSUPPORTED: 'Outside supported profile',
+};
+
+export function SupportBadge({ status }: { status: PayrollSupport }) {
+  return <span className={`badge badge-${status.toLowerCase()}`}>{supportLabel[status]}</span>;
+}
+
+export const money = (value: number) =>
+  new Intl.NumberFormat('en-MY', { style: 'currency', currency: 'MYR' }).format(value);
+
+export function Loading({ label = 'Loading…' }: { label?: string }) {
+  return (
+    <p role="status" className="state state-loading">
+      {label}
+    </p>
+  );
+}
+
+export function ErrorState({ error, onRetry }: { error: unknown; onRetry?: () => void }) {
+  const message = error instanceof ApiError ? error.message : 'Something went wrong.';
+  return (
+    <div role="alert" className="state state-error">
+      <p>{message}</p>
+      {onRetry && (
+        <button type="button" className="button" onClick={onRetry}>
+          Try again
+        </button>
+      )}
+    </div>
+  );
+}
+
+export function Empty({ children }: { children: ReactNode }) {
+  return <p className="state state-empty">{children}</p>;
+}
+
+/** Loads data once (and on demand) and exposes the three states every screen has to handle. */
+export function useLoad<T>(loader: () => Promise<T>, deps: unknown[]) {
+  const [data, setData] = useState<T | null>(null);
+  const [error, setError] = useState<unknown>(null);
+  const [loading, setLoading] = useState(true);
+  const [tick, setTick] = useState(0);
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    setError(null);
+    loader()
+      .then((result) => {
+        if (!cancelled) setData(result);
+      })
+      .catch((e: unknown) => {
+        if (!cancelled) setError(e);
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [...deps, tick]);
+
+  return { data, error, loading, reload: () => setTick((t) => t + 1) };
+}
+
+export function Field(props: {
+  id: string;
+  label: string;
+  error?: string;
+  hint?: string;
+  children: ReactNode;
+}) {
+  return (
+    <div className="field">
+      <label htmlFor={props.id}>{props.label}</label>
+      {props.children}
+      {props.hint && <small id={`${props.id}-hint`}>{props.hint}</small>}
+      {props.error && (
+        <small id={`${props.id}-error`} role="alert" className="field-error">
+          {props.error}
+        </small>
+      )}
+    </div>
+  );
+}
+
+export function DefinitionList({ items }: { items: [string, ReactNode][] }) {
+  return (
+    <dl className="details">
+      {items.map(([term, value]) => (
+        <div key={term}>
+          <dt>{term}</dt>
+          <dd>{value ?? '—'}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
