@@ -6,7 +6,7 @@
 (cd frontend && npm ci && npm run lint && npm test && npm run typecheck && npm run build)
 ```
 Test totals are not published here because they drift; run the commands. The suites were migrated to Spring Boot 4.1.2 without changing assertions (imports, starters and Jackson 3 types only). As of the last local run (2026-11-09, Windows, Java 21,
-Node 24) the backend suite had 74 tests and the frontend 24.
+Node 24) the backend suite had 74 tests and the frontend 24; `AuthenticationChannelsIT` (authentication boundaries, see engineering-readiness.md) was added afterwards, bringing the backend to 79.
 
 ## Backend (JUnit 6, Spring Boot 4 test starters, Testcontainers 2, real PostgreSQL)
 No H2. Each test class starts from an empty schema, provisions the restricted runtime role, migrates as the owner and then runs
