@@ -16,11 +16,16 @@ export function ApprovalsPage() {
   const [busyId, setBusyId] = useState<string | null>(null);
 
   async function decide(r: LeaveRequestView, approve: boolean) {
-    setBusyId(r.id);
+    const note = (notes[r.id] ?? '').trim();
     setMessage(null);
     setFailure(null);
+    if (!approve && note === '') {
+      // A rejection needs a reason; an approval note is optional. The server enforces this too.
+      setFailure(`Enter a reason before rejecting ${r.employeeName}'s request.`);
+      return;
+    }
+    setBusyId(r.id);
     try {
-      const note = notes[r.id] ?? '';
       await (approve ? api.approve(r.id, note) : api.reject(r.id, note));
       setMessage(`${r.employeeName}'s ${typeLabel[r.leaveType].toLowerCase()} was ${approve ? 'approved' : 'rejected'}.`);
     } catch (err) {
@@ -38,6 +43,7 @@ export function ApprovalsPage() {
       <h1>Approvals</h1>
       <p className="muted">
         Requests you decide. You cannot decide your own request, and there is no fallback approver.
+        The decision note is required to reject a request and optional to approve one.
       </p>
       <div className="actions">
         <button type="button" className="button" aria-pressed={filter === 'PENDING'} onClick={() => setFilter('PENDING')}>
@@ -72,8 +78,8 @@ export function ApprovalsPage() {
                 <td>
                   {r.status === 'PENDING' ? (
                     <div>
-                      <label className="visually-hidden" htmlFor={`note-${r.id}`}>Note for {r.employeeName}</label>
-                      <input id={`note-${r.id}`} placeholder="Note (optional)" maxLength={500} value={notes[r.id] ?? ''}
+                      <label className="visually-hidden" htmlFor={`note-${r.id}`}>Note for {r.employeeName} (required to reject, optional to approve)</label>
+                      <input id={`note-${r.id}`} placeholder="Note (required to reject)" maxLength={500} value={notes[r.id] ?? ''}
                              onChange={(e) => setNotes({ ...notes, [r.id]: e.target.value })} />
                       <div className="actions">
                         <button type="button" className="button primary" disabled={busyId === r.id}

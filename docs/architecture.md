@@ -36,6 +36,9 @@ allocations, requests, approvals), `audit` (append-only events), `seed` (synthet
 - Concurrency: submissions take a shared advisory calendar lock and the employee row lock; holiday edits take the exclusive
   calendar lock; employment-date edits take the employee row lock; decisions and cancellations lock the request row and
   move it from PENDING exactly once. A database exclusion constraint backs up the overlap check.
+- Rejecting a request requires a nonblank reason (trimmed, at most 500 characters, stored and audited); the check runs
+  after the authorization and stale-state checks and before any write. The approval note is optional. Holiday changes that
+  would affect pending or approved leave are refused, and approved leave cannot be cancelled.
 - `PayrollMonthGuard` is the seam where future payroll month locks will attach. Its only implementation allows everything,
   so **month-lock enforcement does not exist**.
 

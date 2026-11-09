@@ -240,7 +240,7 @@ class LeaveIT extends IntegrationTestBase {
         submit(empB, "UNPAID", "2026-03-02", "2026-03-06", 201);
         // After a rejection the dates are free again
         JsonNode second = submit(empA, "UNPAID", "2026-03-09", "2026-03-10", 201);
-        call(post("/api/approvals/" + second.get("id").asText() + "/reject"), officer, null, 200);
+        call(post("/api/approvals/" + second.get("id").asText() + "/reject"), officer, Map.of("reason", "dates clash"), 200);
         submit(empA, "UNPAID", "2026-03-09", "2026-03-10", 201);
         // Database backstop
         assertThrows(DataIntegrityViolationException.class, () -> OWNER_JDBC.update(
@@ -346,7 +346,7 @@ class LeaveIT extends IntegrationTestBase {
         long refusedBefore = count("select count(*) from audit_event where action = 'LEAVE_DECISION_REFUSED'");
         // No self-approval (approve or reject), no fallback by the Admin on an Employee's request
         call(post("/api/approvals/" + oId + "/approve"), officer, null, 403);
-        call(post("/api/approvals/" + oId + "/reject"), officer, null, 403);
+        call(post("/api/approvals/" + oId + "/reject"), officer, Map.of("reason", "not allowed"), 403);
         call(post("/api/approvals/" + eId + "/approve"), admin, null, 403);
         assertThat(count("select count(*) from audit_event where action = 'LEAVE_DECISION_REFUSED'"))
                 .isEqualTo(refusedBefore + 3);
@@ -376,7 +376,7 @@ class LeaveIT extends IntegrationTestBase {
         call(post("/api/approvals/" + id + "/approve"), officer, null, 200);
         JsonNode again = call(post("/api/approvals/" + id + "/approve"), officer, null, 409);
         assertThat(again.get("detail").asText()).contains("already");
-        call(post("/api/approvals/" + id + "/reject"), officer, null, 409);
+        call(post("/api/approvals/" + id + "/reject"), officer, Map.of("reason", "too late"), 409);
         call(post("/api/leave/requests/" + id + "/cancel"), empA, null, 409); // approved cancellation: unsupported
         JsonNode b = balance(empA, 2026);
         assertThat(b.get("used").asInt()).isEqualTo(5); // counted once
@@ -385,11 +385,52 @@ class LeaveIT extends IntegrationTestBase {
         // Concurrent duplicate approvals/rejections of a second request: exactly one outcome
         String id2 = submit(empA, "ANNUAL", "2026-03-09", "2026-03-10", 201).get("id").asText();
         List<Integer> res = concurrently(6, i -> status(post("/api/approvals/" + id2 + (i % 2 == 0 ? "/approve" : "/reject")),
-                officer, null));
+                officer, i % 2 == 0 ? null : Map.of("reason", "racing")));
         assertThat(res.stream().filter(s -> s == 200)).hasSize(1);
         assertThat(res.stream().filter(s -> s == 409)).hasSize(5);
         assertThat(count("select count(*) from audit_event where target_id = '" + id2
                 + "' and action in ('LEAVE_APPROVED','LEAVE_REJECTED')")).isEqualTo(1);
+    }
+
+    @Test
+    void rejectionRequiresANonblankReasonAndApprovalNoteStaysOptional() throws Exception {
+        allocate(acc.employeeAId(), 2026, 10);
+        String id = submit(empA, "ANNUAL", "2026-03-02", "2026-03-06", 201).get("id").asText();
+        String url = "/api/approvals/" + id + "/reject";
+        long audits = count("select count(*) from audit_event");
+
+        Map<String, Object> nullReason = new HashMap<>();
+        nullReason.put("reason", null);
+        // no body, empty object, null, empty and whitespace-only reasons
+        List<Object> blank = new ArrayList<>(List.of(Map.of(), nullReason, Map.of("reason", ""), Map.of("reason", "   \t ")));
+        blank.add(0, null);
+        for (Object body : blank) {
+            JsonNode problem = call(post(url), officer, body, 400);
+            assertThat(problem.get("errors").get("reason").asText()).isEqualTo("A reason is required.");
+        }
+        call(post(url), officer, Map.of("reason", "x".repeat(501)), 400); // maximum stays 500
+        assertThat(count("select count(*) from leave_request where id = '" + id + "' and status = 'PENDING' "
+                + "and decision_reason is null and decided_by is null")).isEqualTo(1);
+        JsonNode b = balance(empA, 2026);
+        assertThat(b.get("reserved").asInt()).isEqualTo(5);
+        assertThat(b.get("available").asInt()).isEqualTo(5);
+        assertThat(count("select count(*) from audit_event")).isEqualTo(audits);
+
+        // A valid reason is trimmed, stored, returned and audited; the reservation is released
+        JsonNode rejected = call(post(url), officer, Map.of("reason", "  coverage gap  "), 200);
+        assertThat(rejected.get("status").asText()).isEqualTo("REJECTED");
+        assertThat(rejected.get("decisionReason").asText()).isEqualTo("coverage gap");
+        assertThat(jdbc.queryForObject("select decision_reason from leave_request where id = '" + id + "'", String.class))
+                .isEqualTo("coverage gap");
+        assertThat(jdbc.queryForObject("select summary->>'reason' from audit_event where target_id = '" + id
+                + "' and action = 'LEAVE_REJECTED'", String.class)).isEqualTo("coverage gap");
+        assertThat(balance(empA, 2026).get("reserved").asInt()).isZero();
+
+        // Approval without any note is unaffected
+        String id2 = submit(empA, "ANNUAL", "2026-03-09", "2026-03-10", 201).get("id").asText();
+        call(post("/api/approvals/" + id2 + "/approve"), officer, Map.of(), 200);
+        assertThat(count("select count(*) from leave_request where id = '" + id2
+                + "' and status = 'APPROVED' and decision_reason is null")).isEqualTo(1);
     }
 
     @Test
@@ -481,7 +522,7 @@ class LeaveIT extends IntegrationTestBase {
         addHoliday("2026-05-01", "Unrelated");
         call(post("/api/leave/holidays"), admin, Map.of("date", "2026-05-01", "name", "dup"), 409);
         // Once the request is rejected the dates are free and the calendar can change
-        call(post("/api/approvals/" + reqId + "/reject"), officer, null, 200);
+        call(post("/api/approvals/" + reqId + "/reject"), officer, Map.of("reason", "calendar change"), 200);
         call(delete("/api/leave/holidays/" + holidayId), admin, null, 204);
         assertThat(count("select count(*) from audit_event where action like 'HOLIDAY_%'")).isEqualTo(5);
     }
@@ -499,7 +540,7 @@ class LeaveIT extends IntegrationTestBase {
                 "LEAVE_ALLOCATION_CHANGED", "LEAVE_ALLOCATION_ASSIGNED", "HOLIDAY_ADDED", "HOLIDAY_REMOVED");
         assertThat(status(post("/api/leave/requests"), empA, leave("ANNUAL", "2026-03-16", "2026-03-17"))).isEqualTo(500);
         assertThat(status(post("/api/approvals/" + id + "/approve"), officer, null)).isEqualTo(500);
-        assertThat(status(post("/api/approvals/" + id + "/reject"), officer, null)).isEqualTo(500);
+        assertThat(status(post("/api/approvals/" + id + "/reject"), officer, Map.of("reason", "audit down"))).isEqualTo(500);
         assertThat(status(post("/api/leave/requests/" + pendingOther + "/cancel"), empA, null)).isEqualTo(500);
         assertThat(status(put("/api/leave/allocations/" + acc.employeeAId() + "/2026"), admin,
                 Map.of("entitlementDays", 12, "reason", "x", "expectedVersion", 0))).isEqualTo(500);
@@ -625,7 +666,7 @@ class LeaveIT extends IntegrationTestBase {
         call(put(path), admin, editBody(id, "2025-03-10", null), 200);
         call(put(path), admin, editBody(id, "2025-03-10", "2025-04-03"), 200);
         // Rejected requests are history and no longer block
-        call(post("/api/approvals/" + pending.get("id").asText() + "/reject"), officer, null, 200);
+        call(post("/api/approvals/" + pending.get("id").asText() + "/reject"), officer, Map.of("reason", "no longer needed"), 200);
         call(put(path), admin, editBody(id, "2025-03-20", "2025-04-03"), 200);
         assertThat(count("select count(*) from leave_request where employee_id = '" + id + "'")).isEqualTo(2);
         assertThat(count("select count(*) from leave_request where status = 'REJECTED'")).isEqualTo(1);

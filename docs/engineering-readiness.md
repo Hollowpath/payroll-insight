@@ -34,9 +34,9 @@ repository settings are **unverified** until inspected after publication. See [t
 ## Known gaps
 - No payroll, overtime, AI or month-lock enforcement (see Scope).
 - Authentication is local-development only: no login throttling, token refresh or revocation, MFA or hosted identity provider.
-- Unresolved product policies, deliberately not decided in code: whether a rejection reason is mandatory (optional today),
-  whether holiday changes may affect pending/approved requests (refused today), and cancellation of approved requests (not
-  supported).
+- Confirmed leave policies: every rejection requires a nonblank reason (the approval note is optional); holiday changes that
+  would affect pending or approved leave are refused; cancellation of approved leave is not supported until its consent
+  workflow is defined.
 - No automated browser tests; no load, accessibility or backup/restore testing.
 - One dependency advisory remains open: `minimatch` in lint tooling (development only). See [dependency-advisories.md](dependency-advisories.md).
   Nothing is risk-accepted. The backend has no open advisory after the Spring Boot 4.1.2 migration, but that rests on a

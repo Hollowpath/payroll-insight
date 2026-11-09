@@ -197,9 +197,71 @@ describe('approvals inbox', () => {
     });
     const user = start('/approvals');
     await signIn(user);
+    await user.type(await screen.findByLabelText(/Note for Synthetic Employee/), 'coverage');
     await user.click(await screen.findByRole('button', { name: /Reject Synthetic Employee/ }));
     expect(await screen.findByRole('alert')).toHaveTextContent('already been cancelled');
     await waitFor(() => expect(calls.filter((c) => c.startsWith('GET /api/approvals')).length).toBeGreaterThan(2));
+  });
+
+  it('says the note is required to reject and optional to approve, and blocks a blank rejection', async () => {
+    const calls = mockApi({
+      'POST /api/auth/login': loginAs(officer),
+      'GET /api/employees': () => ({ status: 200, body: { items: [], page: 0, size: 20, totalElements: 0, totalPages: 0 } }),
+      'GET /api/approvals': () => ({ status: 200, body: { items: [request()], pendingCount: 1 } }),
+    });
+    const user = start('/approvals');
+    await signIn(user);
+    expect(await screen.findByText(/required to reject a request and optional to approve one/)).toBeInTheDocument();
+    const reject = await screen.findByRole('button', { name: /Reject Synthetic Employee/ });
+    await user.click(reject); // empty note
+    expect(await screen.findByRole('alert')).toHaveTextContent('Enter a reason before rejecting');
+    await user.type(screen.getByLabelText(/Note for Synthetic Employee/), '   ');
+    await user.click(reject); // whitespace-only note
+    expect(await screen.findByRole('alert')).toHaveTextContent('Enter a reason before rejecting');
+    expect(calls.some((c) => c.startsWith('POST /api/approvals'))).toBe(false);
+  });
+
+  it('approves without a note', async () => {
+    let body: unknown;
+    mockApi({
+      'POST /api/auth/login': loginAs(officer),
+      'GET /api/employees': () => ({ status: 200, body: { items: [], page: 0, size: 20, totalElements: 0, totalPages: 0 } }),
+      'GET /api/approvals': () => ({ status: 200, body: { items: [request()], pendingCount: 1 } }),
+      'POST /api/approvals/r1/approve': (init) => {
+        body = JSON.parse(String(init?.body));
+        return { status: 200, body: request({ status: 'APPROVED' }) };
+      },
+    });
+    const user = start('/approvals');
+    await signIn(user);
+    await user.click(await screen.findByRole('button', { name: /Approve Synthetic Employee/ }));
+    expect(await screen.findByText(/was approved/)).toBeInTheDocument();
+    expect(body).toEqual({ reason: '' });
+  });
+
+  it('rejects with a trimmed reason, then refreshes the list and the navigation count', async () => {
+    let pending = [request()];
+    let body: unknown;
+    mockApi({
+      'POST /api/auth/login': loginAs(officer),
+      'GET /api/employees': () => ({ status: 200, body: { items: [], page: 0, size: 20, totalElements: 0, totalPages: 0 } }),
+      'GET /api/approvals': () => ({ status: 200, body: { items: pending, pendingCount: pending.length } }),
+      'POST /api/approvals/r1/reject': (init) => {
+        body = JSON.parse(String(init?.body));
+        pending = [];
+        return { status: 200, body: request({ status: 'REJECTED', decisionReason: 'coverage gap' }) };
+      },
+    });
+    const user = start('/approvals');
+    await signIn(user);
+    const nav = await screen.findByRole('navigation', { name: 'Main' });
+    expect(await within(nav).findByRole('link', { name: /Approvals/ })).toHaveTextContent('1');
+    await user.type(await screen.findByLabelText(/Note for Synthetic Employee/), '  coverage gap  ');
+    await user.click(screen.getByRole('button', { name: /Reject Synthetic Employee/ }));
+    expect(await screen.findByText(/was rejected/)).toBeInTheDocument();
+    expect(body).toEqual({ reason: 'coverage gap' });
+    expect(await screen.findByText('Nothing to show here.')).toBeInTheDocument();
+    await waitFor(() => expect(within(nav).getByRole('link', { name: /Approvals/ })).not.toHaveTextContent('1'));
   });
 });
 

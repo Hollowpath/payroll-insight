@@ -11,7 +11,7 @@ public final class LeaveRequests {
     public record SubmitLeave(@NotNull LeaveType leaveType, @NotNull LocalDate startDate, @NotNull LocalDate endDate,
                               @Size(max = 500) String reason) {}
 
-    /** The rejection reason is optional: whether it must be mandatory is an open product decision ([P] in the specs). */
+    /** Shared by approve and reject. The note is optional on approval; LeaveService requires a nonblank one on rejection. */
     public record Decision(@Size(max = 500) String reason) {}
 
     public record SaveHoliday(@NotNull LocalDate date, @NotBlank @Size(max = 100) String name, Long version) {}
