@@ -61,6 +61,28 @@ repository settings are **unverified** until inspected after publication. See [t
 - **Dangling comment.** The applied migration `V2__runtime_role_privileges.sql` still mentions a private setup script in a
   comment. It was left unchanged because editing an applied migration changes its Flyway checksum.
 
+## CSRF protection is disabled by design (2026-11-09)
+
+`SecurityConfig` disables Spring Security's CSRF protection, which a code scanner may flag. This section records why that is justified for the current design and what would invalidate it.
+
+**Why it is acceptable.** CSRF works only when the browser attaches the victim's credential on its own: a cookie, a server-side session, HTTP Basic or another browser-managed credential. Here the only thing that authenticates a request is an explicit `Authorization: Bearer` header, which the single-page app adds in script and which a page on another origin cannot add to a request the victim's browser makes (cross-origin scripts need a CORS preflight the API does not grant, and forms and no-CORS requests cannot set it). Being "stateless" is **not** the justification: a stateless application that read a token from a cookie would be exposed. The justification is that no ambient credential can authenticate a request, and that is checked by tests rather than assumed.
+
+**Source inspection.** One security filter chain; authentication only through `oauth2ResourceServer().jwt()` with the default bearer-token resolution (header only; the query-parameter and form-body methods are off); no `httpBasic`, `formLogin`, `rememberMe` or logout filter; stateless session policy; no cookie or HTTP-session code in the main source. Login returns the token in the response body.
+
+**Evidence.** `AuthenticationChannelsIT` runs the real security filters against PostgreSQL with synthetic accounts, using representative Admin mutations (add a holiday, assign an entitlement) and a Payroll Officer mutation (approve a leave request). Tokens and passwords are never printed. It shows that:
+- valid Admin and Officer tokens in nine cookies (including `Authorization`, `JSESSIONID` and `SESSION`) cannot authenticate any of them (401), and a cookie token cannot lend authority to a request carrying a different role's bearer header (403);
+- HTTP Basic (including the real synthetic credentials, or a token as the Basic username or password) is refused;
+- tokens in the query string (several names, on POST and on a read) or in a form-encoded body (POST and PUT) are refused;
+- the same requests with bearer headers succeed (201, 200, 200) and change the business state;
+- login, a failed login, authenticated reads and mutations and a rejected request issue no cookie, no `Set-Cookie` header and no server-side session;
+- after every rejected attempt the holiday, allocation, leave-request and audit state is unchanged.
+
+Result (Claude Code, local, 2026-11-09): the five new tests passed together with the existing `AccessControlIT` (16 tests). As a check that the tests can fail, the query-string and form-body token methods were temporarily enabled and the new tests failed; the change was reverted and no application code differs. No application behavior or dependency was changed.
+
+**Limits.** MockMvc, not a browser or a deployed stack: it does not cover a reverse proxy, a load balancer, CORS configuration (none exists yet) or the Swagger UI paths. The tests describe today's behavior and do not prevent a future change. Only representative mutations are exercised, not every endpoint, although authentication is enforced by one filter chain. The local login is development-only; a hosted identity provider would need its own review.
+
+**Renewed CSRF review is required before merging any change that** (1) sets an authentication cookie or starts a server-side session, including "remember me" and a backend-for-frontend design; (2) adds HTTP Basic or Digest, form login, client certificates or another browser-managed credential; (3) adds an alternative token source, such as reading the token from a cookie, the query string or a form body, a custom token resolver, or enabling `allowUriQueryParameter` or `allowFormEncodedBodyParameter`; (4) changes the session creation policy; (5) adds an OAuth or single-sign-on redirect login flow or CORS access with credentials; or (6) requires `AuthenticationChannelsIT` assertions to change. If any is accepted, re-enable CSRF protection with tokens.
+
 ## Deferred controls
 | Control | Trigger | Today |
 |---|---|---|
