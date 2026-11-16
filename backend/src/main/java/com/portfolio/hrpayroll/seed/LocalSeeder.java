@@ -1,7 +1,11 @@
 package com.portfolio.hrpayroll.seed;
 
 import com.portfolio.hrpayroll.audit.Actor;
+import com.portfolio.hrpayroll.audit.AuditService;
 import com.portfolio.hrpayroll.common.ApiExceptions.ConflictException;
+import com.portfolio.hrpayroll.employee.EmployeeClassification;
+import com.portfolio.hrpayroll.employee.EmployeeClassificationRepository;
+import com.portfolio.hrpayroll.employee.OccupationalClassification;
 import com.portfolio.hrpayroll.employee.Declarations.Dependants;
 import com.portfolio.hrpayroll.employee.Declarations.MaritalStatus;
 import com.portfolio.hrpayroll.employee.Declarations.TaxResidency;
@@ -18,14 +22,19 @@ import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.time.Clock;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.UUID;
 import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * Creates the synthetic local accounts in a way that survives interruption.
@@ -72,12 +81,21 @@ public class LocalSeeder {
     private final UserIdentityRepository identities;
     private final IdentityService identityService;
     private final EmployeeService employeeService;
+    private final EmployeeClassificationRepository classifications;
+    private final AuditService audit;
+    private final Clock clock;
+    private final TransactionTemplate tx;
 
     public LocalSeeder(UserIdentityRepository identities, IdentityService identityService,
-                       EmployeeService employeeService) {
+                       EmployeeService employeeService, EmployeeClassificationRepository classifications,
+                       AuditService audit, Clock clock, PlatformTransactionManager txManager) {
         this.identities = identities;
         this.identityService = identityService;
         this.employeeService = employeeService;
+        this.classifications = classifications;
+        this.audit = audit;
+        this.clock = clock;
+        this.tx = new TransactionTemplate(txManager);
     }
 
     public Outcome seed(Path credentialsFile, boolean resetPasswords) throws IOException {
@@ -131,8 +149,32 @@ public class LocalSeeder {
             } else {
                 present++;
             }
+            declareClassificationIfMissing(a);
         }
         return new Outcome(created, present, reset, wroteFile);
+    }
+
+    /**
+     * Declares the synthetic employees as standard non-manual, effective from their join date (D-41). This is an
+     * explicit, audited seed action, never a database back-fill. It is idempotent: an employee who already has any
+     * classification (including an earlier seeded one) is left alone.
+     */
+    private void declareClassificationIfMissing(Account a) {
+        if (a.role() == Role.ADMIN) {
+            return; // the Admin has no employee record
+        }
+        UUID employeeId = identities.findByEmail(a.email()).orElseThrow().employeeId;
+        tx.executeWithoutResult(status -> {
+            if (classifications.existsByEmployeeId(employeeId)) {
+                return;
+            }
+            classifications.save(new EmployeeClassification(employeeId, a.joinDate(),
+                    OccupationalClassification.STANDARD_NON_MANUAL, "Local seed: synthetic standard non-manual employee",
+                    Instant.now(clock), null));
+            audit.record(SEED, "EMPLOYEE_CLASSIFICATION_DECLARED", "EMPLOYEE", employeeId,
+                    Map.of("classification", OccupationalClassification.STANDARD_NON_MANUAL.name(),
+                            "effectiveFrom", a.joinDate().toString(), "source", "local seed"));
+        });
     }
 
     private void create(Account a, String password) {

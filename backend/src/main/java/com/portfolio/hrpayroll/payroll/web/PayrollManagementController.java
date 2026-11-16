@@ -1,0 +1,85 @@
+package com.portfolio.hrpayroll.payroll.web;
+
+import com.portfolio.hrpayroll.payroll.web.PayrollManagementViews.EmployeeBreakdownView;
+import com.portfolio.hrpayroll.payroll.web.PayrollManagementViews.OwnPayslipList;
+import com.portfolio.hrpayroll.payroll.web.PayrollManagementViews.OwnPayslipView;
+import com.portfolio.hrpayroll.payroll.web.PayrollManagementViews.RunDetailView;
+import com.portfolio.hrpayroll.payroll.web.PayrollManagementViews.RunListView;
+import com.portfolio.hrpayroll.security.AppPrincipal;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import java.util.UUID;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.RestController;
+
+/**
+ * Payroll management views for the Admin and the Payroll Officer, and the Employee's own Paid-only payslip data. Read-only.
+ * The Employee (and the Officer acting as an employee) can reach only {@code /api/me/payslips}; the payslip PDF document is
+ * a later step.
+ */
+@RestController
+@Tag(name = "Payroll views")
+class PayrollManagementController {
+    private final PayrollManagementService service;
+
+    PayrollManagementController(PayrollManagementService service) {
+        this.service = service;
+    }
+
+    @GetMapping("/api/payroll/runs")
+    @PreAuthorize("hasAnyRole('ADMIN','PAYROLL_OFFICER')")
+    @Operation(summary = "All payroll runs with status, counts and whole-run totals (Admin and Payroll Officer)")
+    RunListView list() {
+        return service.list();
+    }
+
+    @GetMapping("/api/payroll/runs/{month}")
+    @PreAuthorize("hasAnyRole('ADMIN','PAYROLL_OFFICER')")
+    @Operation(summary = "One run with its per-employee lines (Admin and Payroll Officer)",
+            description = "Shows the approved revision when there is one, else the current one. A BLOCKED employee has a reason code and no amount.")
+    RunDetailView detail(@PathVariable String month) {
+        return service.detail(month);
+    }
+
+    @GetMapping("/api/payroll/runs/{month}/employees/{employeeId}")
+    @PreAuthorize("hasAnyRole('ADMIN','PAYROLL_OFFICER')")
+    @Operation(summary = "One employee's full breakdown with the stored intermediates and component lines (Admin and Payroll Officer)",
+            description = "The Admin sees the full identity number, the Officer a masked one (D-20).")
+    EmployeeBreakdownView breakdown(@AuthenticationPrincipal AppPrincipal principal, @PathVariable String month, @PathVariable UUID employeeId) {
+        return service.breakdown(month, employeeId, principal.role());
+    }
+
+    @GetMapping("/api/payroll/runs/{month}/summary.csv")
+    @PreAuthorize("hasAnyRole('ADMIN','PAYROLL_OFFICER')")
+    @Operation(summary = "The Approved or Paid run's summary as CSV (Admin and Payroll Officer)",
+            description = "409 until the run is Approved. Identity is the last four digits only; text cells are neutralized against formula injection.")
+    ResponseEntity<byte[]> csv(@PathVariable String month) {
+        byte[] body = PayrollManagementService.bytes(service.csv(month));
+        return ResponseEntity.ok()
+                .contentType(new MediaType("text", "csv", java.nio.charset.StandardCharsets.UTF_8))
+                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"payroll-" + month + ".csv\"")
+                .header(HttpHeaders.CACHE_CONTROL, "no-store")
+                .body(body);
+    }
+
+    @GetMapping("/api/me/payslips")
+    @PreAuthorize("hasAnyRole('EMPLOYEE','PAYROLL_OFFICER')")
+    @Operation(summary = "The caller's own Paid months (Employee, and the Officer as an employee)")
+    OwnPayslipList ownPayslips(@AuthenticationPrincipal AppPrincipal principal) {
+        return service.ownPayslips(principal.employeeId());
+    }
+
+    @GetMapping("/api/me/payslips/{runId}")
+    @PreAuthorize("hasAnyRole('EMPLOYEE','PAYROLL_OFFICER')")
+    @Operation(summary = "The caller's own Paid month in detail",
+            description = "An unpaid month, another employee's run and an unknown id all return the same 404 (AC-VIS-1).")
+    OwnPayslipView ownPayslip(@AuthenticationPrincipal AppPrincipal principal, @PathVariable UUID runId) {
+        return service.ownPayslip(principal.employeeId(), runId);
+    }
+}

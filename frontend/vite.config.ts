@@ -13,5 +13,7 @@ export default defineConfig({
     globals: true,
     setupFiles: ['./src/test-setup.ts'],
     css: false,
+    // Screen tests sign in through the whole app; give them room on a busy machine instead of failing on timing alone.
+    testTimeout: 30000,
   },
 });

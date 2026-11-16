@@ -55,7 +55,7 @@ class AuthenticationChannelsIT extends IntegrationTestBase {
     /** Admin mutation 1: add a company holiday. */
     private MockHttpServletRequestBuilder addHoliday(String path) {
         return post(path).contentType(MediaType.APPLICATION_JSON)
-                .content("{\"date\":\"2026-09-01\",\"name\":\"Channel Probe\"}");
+                .content("{\"date\":\"2026-09-01\",\"name\":\"Channel Probe\",\"type\":\"OPTIONAL_COMPANY_PAID\"}");
     }
 
     private MockHttpServletRequestBuilder addHoliday() {

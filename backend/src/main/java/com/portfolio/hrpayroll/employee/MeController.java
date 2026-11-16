@@ -16,10 +16,20 @@ import org.springframework.web.bind.annotation.RestController;
 class MeController {
     private final MeService meService;
     private final EmployeeService employeeService;
+    private final ClassificationService classifications;
 
-    MeController(MeService meService, EmployeeService employeeService) {
+    MeController(MeService meService, EmployeeService employeeService, ClassificationService classifications) {
         this.meService = meService;
         this.employeeService = employeeService;
+        this.classifications = classifications;
+    }
+
+    @GetMapping("/classification")
+    @PreAuthorize("hasAnyRole('EMPLOYEE','PAYROLL_OFFICER')")
+    @Operation(summary = "Own occupational classification (read-only; the Admin has no employee record)",
+            description = "status is NOT_DECLARED when none is in force today. An employee can read only their own.")
+    ClassificationViews.ClassificationView classification(@AuthenticationPrincipal AppPrincipal principal) {
+        return classifications.view(principal.employeeId());
     }
 
     @GetMapping

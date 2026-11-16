@@ -1,0 +1,229 @@
+import { act, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { setAccessToken } from './api';
+import { payslipPolling } from './pages/PayslipsPage';
+import { admin, count, employee, loginAs, mockApi, officer, only, open, signIn, start } from './test-harness';
+import type { OwnPayslip, OwnPayslipSummary } from './types';
+
+const defaults = { ...payslipPolling };
+beforeEach(() => {
+  setAccessToken(null);
+  Object.assign(payslipPolling, { intervalMs: 20, maxAttempts: 4 });
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  Object.assign(payslipPolling, defaults);
+});
+
+const summary = (over: Partial<OwnPayslipSummary> = {}): OwnPayslipSummary => ({
+  runId: 'run-1', wageMonth: '2026-01', actualPaymentDate: '2026-01-30', gross: 4000, totalDeductions: 517.65, netPay: 3482.35,
+  documentStatus: 'READY', ...over,
+});
+const slip: OwnPayslip = {
+  runId: 'run-1', wageMonth: '2026-01', actualPaymentDate: '2026-01-30', employerName: 'Example Sdn Bhd (synthetic)',
+  employeeNo: 'EMP-0002', fullName: 'Synthetic Employee', identitySuffix: '2222',
+  dayCounts: { scheduledNormalWorkingDays: 22, paidNormalWorkingDays: 22, annualLeaveDays: 0, unpaidWorkingDays: 0, prorationEligibleCalendarDays: 31, prorationCalendarDaysInMonth: 31 },
+  earnings: { contractualMonthlyRate: '4000.00', basicPayable: '4000.00', overtimeMinutes: 0, overtimePay: '0.00', gross: '4000.00' },
+  deductions: { epf: '440.00', socso: '19.75', skbbk: '0.00', eis: '7.90', pcb: '50.00' },
+  totalDeductions: '517.65', netPay: '3482.35',
+  employerContributionsInformational: { epf: '520.00', socso: '69.15', eis: '7.90', total: '597.05' },
+};
+const list = (...p: OwnPayslipSummary[]) => ({ status: 200, body: { payslips: p } });
+const base = { 'POST /api/auth/login': loginAs(employee) };
+
+describe('navigation and access', () => {
+  it('gives the Employee and the Officer a Payslips link and the Admin none, and keeps the Admin out of the page', async () => {
+    for (const [who, expected] of [[employee, true], [officer, true], [admin, false]] as const) {
+      mockApi({ 'POST /api/auth/login': loginAs(who) });
+      const user = start('/login');
+      await signIn(user);
+      const nav = await screen.findByRole('navigation', { name: 'Main' });
+      expect(!!within(nav).queryByRole('link', { name: 'Payslips' })).toBe(expected);
+      vi.unstubAllGlobals();
+      document.body.innerHTML = '';
+      setAccessToken(null);
+    }
+    const calls = mockApi({ 'POST /api/auth/login': loginAs(admin) });
+    const user = start('/payslips');
+    await signIn(user);
+    expect(await screen.findByText('This page is not available for your role.')).toBeInTheDocument();
+    expect(calls.some((c) => c.key.includes('/api/me/payslips'))).toBe(false);
+  });
+});
+
+describe('payslip history and details', () => {
+  it('lists only the caller\'s Paid months, with the product limitations always visible', async () => {
+    mockApi({ ...base, 'GET /api/me/payslips': () => list(summary(), summary({ runId: 'run-0', wageMonth: '2025-12', documentStatus: null })) });
+    const user = start('/payslips');
+    await signIn(user);
+    expect(await screen.findByText('2026-01')).toBeInTheDocument();
+    expect(screen.getByText('2025-12')).toBeInTheDocument();
+    expect(screen.getByLabelText('About payslips')).toHaveTextContent(
+      'A payslip appears here only after the payment has been recorded as made. This application does not make or execute any payment, and it is not a guarantee of statutory compliance.');
+    expect(screen.getAllByText(/3,482\.35/)).not.toHaveLength(0);
+    expect(screen.getByText('No document')).toBeInTheDocument();
+  });
+
+  it('shows the empty state and an error with a working retry', async () => {
+    let fail = true;
+    mockApi({ ...base, 'GET /api/me/payslips': () => (fail ? { status: 500, body: { title: 'Error', detail: 'Payslips are unavailable.' } } : list()) });
+    const user = start('/payslips');
+    await signIn(user);
+    expect(await screen.findByText('Payslips are unavailable.')).toBeInTheDocument();
+    fail = false;
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText(/You have no payslips yet/)).toBeInTheDocument();
+    expect(screen.getByLabelText('About payslips')).toBeInTheDocument();
+  });
+
+  it('shows the details and component totals without the full identity number or any management-only field', async () => {
+    mockApi({ ...base, 'GET /api/me/payslips': () => list(summary()), 'GET /api/me/payslips/run-1': () => ({ status: 200, body: slip }) });
+    const user = start('/payslips');
+    await signIn(user);
+    await user.click(await screen.findByRole('button', { name: 'View details for 2026-01' }));
+    const detail = (await screen.findByRole('heading', { name: 'Payslip details' })).closest('section')!;
+    expect(within(detail).getByText('********2222')).toBeInTheDocument();
+    expect(within(detail).getByText('Synthetic Employee (EMP-0002)')).toBeInTheDocument();
+    expect(within(detail).getByText('Basic pay payable').nextSibling).toHaveTextContent('4,000.00');
+    expect(within(detail).getByText('Overtime (minutes)').nextSibling).toHaveTextContent('0');
+    expect(within(detail).getByText('EPF').nextSibling).toHaveTextContent('440.00');
+    expect(within(detail).getByText('PCB (monthly tax deduction)').nextSibling).toHaveTextContent('50.00');
+    expect(within(detail).getByText('Total deductions').nextSibling).toHaveTextContent('517.65');
+    expect(within(detail).getByText(/Net pay: .*3,482\.35/)).toBeInTheDocument();
+    expect(within(detail).getByText(/information only, not deducted from you/)).toBeInTheDocument();
+    expect(within(detail).getByText('Employer total').nextSibling).toHaveTextContent('597.05');
+    expect(detail.textContent).not.toMatch(/000000222222|ruleId|annualTax|k2|intermediate/i);
+    await user.click(within(detail).getByRole('button', { name: 'Close details' }));
+    expect(screen.queryByRole('heading', { name: 'Payslip details' })).not.toBeInTheDocument();
+  });
+
+  it('shows one neutral message when the details are not available, whatever the reason', async () => {
+    mockApi({ ...base, 'GET /api/me/payslips': () => list(summary()), 'GET /api/me/payslips/run-1': () => ({ status: 404, body: { title: 'Not found', detail: 'This payslip is not available.' } }) });
+    const user = start('/payslips');
+    await signIn(user);
+    await user.click(await screen.findByRole('button', { name: 'View details for 2026-01' }));
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent(/^This payslip is not available\.$/);
+  });
+});
+
+describe('PDF download (shared Blob path)', () => {
+  const pdfReply = { status: 200, text: '%PDF-1.7 synthetic', headers: { 'Content-Type': 'application/pdf', 'Content-Disposition': 'attachment; filename="payslip-2026-01.pdf"', 'Cache-Control': 'no-store' } };
+  const stubUrl = () => {
+    const create = vi.fn((b: Blob) => { void b; return 'blob:fake'; });
+    const revoke = vi.fn();
+    Object.assign(URL, { createObjectURL: create, revokeObjectURL: revoke });
+    const names: string[] = [];
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) { names.push(this.download); });
+    return { create, revoke, names };
+  };
+
+  it('asks for application/pdf with the token only in the header, never caches, saves the PDF and releases the URL', async () => {
+    const { create, revoke, names } = stubUrl();
+    const setItem = vi.spyOn(Storage.prototype, 'setItem');
+    const calls = mockApi({ ...base, 'GET /api/me/payslips': () => list(summary()), 'GET /api/me/payslips/run-1/document': () => pdfReply });
+    const user = start('/payslips');
+    await signIn(user);
+    await user.click(await screen.findByRole('button', { name: 'Download payslip PDF for 2026-01' }));
+    await waitFor(() => expect(names).toEqual(['payslip-2026-01.pdf']));
+    const [call] = only(calls, 'GET /api/me/payslips/run-1/document');
+    expect(call.headers.get('Accept')).toBe('application/pdf');
+    expect(call.headers.get('Authorization')).toBe('Bearer token-for-test');
+    expect(call.key).toBe('GET /api/me/payslips/run-1/document');                       // no query string, no token or employee id in the URL
+    const init = (globalThis.fetch as unknown as { mock: { calls: [string, RequestInit][] } }).mock.calls.find((c) => String(c[0]).endsWith('/document'))![1];
+    expect(init.cache).toBe('no-store');
+    expect(await create.mock.calls[0][0].text()).toBe('%PDF-1.7 synthetic');
+    expect(revoke).toHaveBeenCalledWith('blob:fake');
+    expect(setItem).not.toHaveBeenCalled();                                              // nothing is written to browser storage
+    expect(JSON.stringify(Object.entries(localStorage)) + JSON.stringify(Object.entries(sessionStorage))).not.toMatch(/token-for-test|PDF/);
+  });
+
+  it('saves nothing when the reply is not a PDF', async () => {
+    const { create } = stubUrl();
+    mockApi({ ...base, 'GET /api/me/payslips': () => list(summary()), 'GET /api/me/payslips/run-1/document': () => ({ status: 200, text: '<html>', headers: { 'Content-Type': 'text/html' } }) });
+    const user = start('/payslips');
+    await signIn(user);
+    await user.click(await screen.findByRole('button', { name: 'Download payslip PDF for 2026-01' }));
+    expect(await screen.findByText('The server did not return a PDF, so nothing was saved.')).toBeInTheDocument();
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it('shows the neutral message for a 404, the server message for a 409 and a network failure, saving nothing', async () => {
+    const { create } = stubUrl();
+    let reply: () => { status: number; body?: unknown } = () => ({ status: 404, body: { title: 'Not found', detail: 'This payslip is not available.' } });
+    mockApi({ ...base, 'GET /api/me/payslips': () => list(summary()), 'GET /api/me/payslips/run-1/document': () => reply() });
+    const user = start('/payslips');
+    await signIn(user);
+    const button = await screen.findByRole('button', { name: 'Download payslip PDF for 2026-01' });
+    await user.click(button);
+    expect(await screen.findByText('This payslip is not available.')).toBeInTheDocument();
+    reply = () => ({ status: 409, body: { title: 'Conflict', detail: 'Your payslip document failed its integrity check. Contact payroll.' } });
+    await user.click(button);
+    expect(await screen.findByText('Your payslip document failed its integrity check. Contact payroll.')).toBeInTheDocument();
+    reply = () => { throw new TypeError('offline'); };
+    await user.click(button);
+    expect(await screen.findByText('The server could not be reached. Is the backend running?')).toBeInTheDocument();
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it('offers a PDF to the Payroll Officer as an employee, through the same self-service endpoint', async () => {
+    stubUrl();
+    const calls = mockApi({ 'POST /api/auth/login': loginAs(officer), 'GET /api/me/payslips': () => list(summary()), 'GET /api/me/payslips/run-1/document': () => pdfReply });
+    const user = start('/payslips');
+    await signIn(user);
+    await user.click(await screen.findByRole('button', { name: 'Download payslip PDF for 2026-01' }));
+    await waitFor(() => expect(count(calls, 'GET /api/me/payslips/run-1/document')).toBe(1));
+    expect(calls.some((c) => c.key.startsWith('GET /api/payroll'))).toBe(false);          // never the management payroll views
+  });
+});
+
+describe('document status polling', () => {
+  it('says the payslip is being prepared, checks a few times, and stops as soon as it is ready', async () => {
+    let n = 0;
+    const calls = mockApi({ ...base, 'GET /api/me/payslips': () => { n += 1; return list(summary({ documentStatus: n >= 3 ? 'READY' : 'PENDING' })); } });
+    const user = start('/payslips');
+    await signIn(user);
+    expect(await screen.findByText('Your payslip is being prepared')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Download payslip PDF/ })).not.toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Download payslip PDF for 2026-01' })).toBeInTheDocument();
+    const after = count(calls, 'GET /api/me/payslips');
+    await act(async () => { await new Promise((r) => setTimeout(r, 120)); });
+    expect(count(calls, 'GET /api/me/payslips')).toBe(after);                              // no polling after READY
+    expect(screen.queryByText('Checking whether your payslip is ready…')).not.toBeInTheDocument();
+  });
+
+  it('stops at the attempt limit, says it is taking longer, and resumes only when asked', async () => {
+    const calls = mockApi({ ...base, 'GET /api/me/payslips': () => list(summary({ documentStatus: 'PENDING' })) });
+    const user = start('/payslips');
+    await signIn(user);
+    expect(await screen.findByText(/taking longer than usual/)).toBeInTheDocument();
+    expect(count(calls, 'GET /api/me/payslips')).toBe(1 + payslipPolling.maxAttempts);
+    await act(async () => { await new Promise((r) => setTimeout(r, 120)); });
+    expect(count(calls, 'GET /api/me/payslips')).toBe(1 + payslipPolling.maxAttempts);       // really stopped
+    await user.click(screen.getByRole('button', { name: 'Check again' }));
+    await waitFor(() => expect(count(calls, 'GET /api/me/payslips')).toBe(1 + 2 * payslipPolling.maxAttempts));
+  });
+
+  it('stops on a refusal and shows it', async () => {
+    let n = 0;
+    const calls = mockApi({ ...base, 'GET /api/me/payslips': () => { n += 1; return n === 1 ? list(summary({ documentStatus: 'PENDING' })) : { status: 500, body: { title: 'Error', detail: 'The status service is down.' } }; } });
+    const user = start('/payslips');
+    await signIn(user);
+    expect(await screen.findByText('The status service is down.')).toBeInTheDocument();
+    await act(async () => { await new Promise((r) => setTimeout(r, 120)); });
+    expect(count(calls, 'GET /api/me/payslips')).toBe(2);
+    expect(screen.getByRole('button', { name: 'Check again' })).toBeInTheDocument();
+  });
+
+  it('stops when the user leaves the page', async () => {
+    const calls = mockApi({ ...base, 'GET /api/me/payslips': () => list(summary({ documentStatus: 'PENDING' })) });
+    const user = start('/payslips');
+    await signIn(user);
+    await screen.findByText('Your payslip is being prepared');
+    await open('/leave');
+    const at = count(calls, 'GET /api/me/payslips');
+    await act(async () => { await new Promise((r) => setTimeout(r, 150)); });
+    expect(count(calls, 'GET /api/me/payslips')).toBe(at);
+  });
+});

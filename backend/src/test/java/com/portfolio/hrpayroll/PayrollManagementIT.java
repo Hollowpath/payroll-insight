@@ -1,0 +1,414 @@
+package com.portfolio.hrpayroll;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.portfolio.hrpayroll.employee.Declarations.Dependants;
+import com.portfolio.hrpayroll.employee.Declarations.MaritalStatus;
+import com.portfolio.hrpayroll.employee.Declarations.TaxResidency;
+import com.portfolio.hrpayroll.employee.EmployeeRequests.CreateEmployeeRequest;
+import com.portfolio.hrpayroll.identity.Role;
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders;
+import tools.jackson.databind.JsonNode;
+
+/**
+ * Payroll Step 11 against PostgreSQL: the management views, the per-employee breakdown with masking, the Approved/Paid CSV,
+ * the Employee's own Paid-only API, authorization, and the transactional lifecycle notifications (including that a
+ * notification failure rolls the transition back and that an Employee never receives one). January 2026 has three
+ * supported employees (see {@link PayrollLifecycleTestBase}); each: gross 4,000.00, deductions 517.65, net 3,482.35,
+ * employer 597.05.
+ */
+class PayrollManagementIT extends PayrollLifecycleTestBase {
+    @AfterEach
+    void unblockNotification() {
+        OWNER_JDBC.execute("ALTER TABLE notification DROP CONSTRAINT IF EXISTS ck_test_block");
+    }
+
+    void blockNotification(String event) {
+        OWNER_JDBC.execute("ALTER TABLE notification DROP CONSTRAINT IF EXISTS ck_test_block");
+        OWNER_JDBC.execute("ALTER TABLE notification ADD CONSTRAINT ck_test_block CHECK (event_type <> '" + event + "')");
+    }
+
+    void unblockNotification2() {
+        OWNER_JDBC.execute("ALTER TABLE notification DROP CONSTRAINT IF EXISTS ck_test_block");
+    }
+
+    JsonNode get(String path, String token, int expected) throws Exception {
+        return call(MockMvcRequestBuilders.get(path), token, null, null, expected);
+    }
+
+    /** January calculated, declared, submitted, approved and paid on 30 January. */
+    void paidJanuary() throws Exception {
+        januaryReadyToSubmit();
+        submit("2026-01", "p1", 200);
+        clock.set(JAN_30_1830);
+        approve("2026-01", 1, "p2", 200);
+        pay("2026-01", "2026-01-30", "p3", 200);
+    }
+
+    static List<String> values(JsonNode array, String field) {
+        List<String> out = new java.util.ArrayList<>();
+        for (JsonNode n : array) out.add(n.get(field).isNull() ? null : n.get(field).asText());
+        return out;
+    }
+
+    // ---- authorization and the run views
+
+    @Test
+    void managementViewsAreForAdminAndOfficerOnly() throws Exception {
+        prepare("2026-01", "2026-01-30", 201);
+        calculate("2026-01", 201);
+        for (String p : List.of("/api/payroll/runs", "/api/payroll/runs/2026-01", "/api/payroll/runs/2026-01/employees/" + acc.employeeAId(),
+                "/api/payroll/runs/2026-01/summary.csv")) {
+            get(p, employee, 403);
+            call(MockMvcRequestBuilders.get(p), null, null, null, 401);
+        }
+        get("/api/payroll/runs", admin, 200);
+        get("/api/payroll/runs", officer, 200);
+        get("/api/payroll/runs/2026-01", admin, 200);
+        get("/api/payroll/runs/2026-01", officer, 200);
+        get("/api/payroll/runs/2026-02", admin, 404);
+        get("/api/payroll/runs/2027-01", admin, 400);
+        get("/api/payroll/runs/2026-1", admin, 400);
+        // The own-payslip API is not for the Admin, who has no employee record.
+        get("/api/me/payslips", admin, 403);
+        get("/api/me/payslips", employee, 200);
+        get("/api/me/payslips", officer, 200);
+    }
+
+    @Test
+    void theRunListAndDetailShowStatusCountsTotalsAndEachEmployee() throws Exception {
+        prepare("2026-01", "2026-01-30", 201);
+        calculate("2026-01", 201);
+        JsonNode list = get("/api/payroll/runs", officer, 200);
+        assertThat(list.get("runs")).hasSize(1);
+        JsonNode r = list.get("runs").get(0);
+        assertThat(r.get("wageMonth").asText()).isEqualTo("2026-01");
+        assertThat(r.get("status").asText()).isEqualTo("DRAFT");
+        assertThat(r.get("displayedRevisionNo").asInt()).isEqualTo(1);
+        assertThat(r.get("includedEmployees").asInt()).isEqualTo(3);
+        assertThat(r.get("blockedEmployees").asInt()).isZero();
+        assertThat(r.at("/totals/gross").decimalValue()).isEqualByComparingTo("12000.00");
+        assertThat(r.at("/totals/totalDeductions").decimalValue()).isEqualByComparingTo("1552.95");
+        assertThat(r.at("/totals/netPay").decimalValue()).isEqualByComparingTo("10447.05");
+        assertThat(r.at("/totals/employerTotal").decimalValue()).isEqualByComparingTo("1791.15");
+        assertThat(r.get("csvAvailable").asBoolean()).isFalse();
+        assertThat(r.get("hasActiveRegisterRecord").asBoolean()).isFalse();
+
+        JsonNode detail = get("/api/payroll/runs/2026-01", admin, 200);
+        assertThat(detail.get("employees")).hasSize(3);
+        for (JsonNode e : detail.get("employees")) {
+            assertThat(e.get("status").asText()).isEqualTo("INCLUDED");
+            assertThat(e.get("gross").decimalValue()).isEqualByComparingTo("4000.00");
+            assertThat(e.get("totalDeductions").decimalValue()).isEqualByComparingTo("517.65");
+            assertThat(e.get("netPay").decimalValue()).isEqualByComparingTo("3482.35");
+            assertThat(e.get("employerTotal").decimalValue()).isEqualByComparingTo("597.05");
+            assertThat(e.toString()).doesNotContain("identity");
+        }
+        List<String> numbers = values(detail.get("employees"), "employeeNo");
+        assertThat(numbers).isSorted();
+    }
+
+    @Test
+    void aBlockedEmployeeHasAReasonCodeAndNoAmountAndIsNotInTheTotals() throws Exception {
+        // Employee B has no tax declaration (the table is append-only, so rebuild it without B's row).
+        OWNER_JDBC.execute("TRUNCATE employee_tax_declaration");
+        for (UUID e : List.of(acc.officerId(), acc.employeeAId())) {
+            OWNER_JDBC.update("INSERT INTO employee_tax_declaration (id, employee_id, effective_from, tax_residency, category_1, prior_employer_income, "
+                    + "tp1_optional_claims, zakat, disability, dependants, benefits_in_kind, living_accommodation, additional_remuneration, special_tax_regime, "
+                    + "reason, created_at) VALUES (gen_random_uuid(), ?, '2025-03-03', 'RESIDENT', 'YES', 'NO', 'NO', 'NO', 'NO', 'NO', 'NO', 'NO', 'NO', 'NO', 'r', now())", e);
+        }
+        prepare("2026-01", "2026-01-30", 201);
+        calculate("2026-01", 201);
+        JsonNode r = get("/api/payroll/runs", admin, 200).get("runs").get(0);
+        assertThat(r.get("includedEmployees").asInt()).isEqualTo(2);
+        assertThat(r.get("blockedEmployees").asInt()).isEqualTo(1);
+        assertThat(r.at("/totals/gross").decimalValue()).isEqualByComparingTo("8000.00");
+        JsonNode blocked = null;
+        for (JsonNode e : get("/api/payroll/runs/2026-01", officer, 200).get("employees")) {
+            if (e.get("employeeId").asText().equals(acc.employeeBId().toString())) blocked = e;
+        }
+        assertThat(blocked.get("status").asText()).isEqualTo("BLOCKED");
+        assertThat(blocked.get("blockedReasonCode").asText()).isEqualTo("PCB");
+        assertThat(blocked.get("gross").isNull()).isTrue();
+        assertThat(blocked.get("netPay").isNull()).isTrue();
+    }
+
+    // ---- the per-employee breakdown and masking
+
+    @Test
+    void theBreakdownCarriesTheStoredIntermediatesAndMasksTheIdentityForTheOfficer() throws Exception {
+        prepare("2026-01", "2026-01-30", 201);
+        calculate("2026-01", 201);
+        String path = "/api/payroll/runs/2026-01/employees/" + acc.employeeAId();
+        JsonNode asAdmin = get(path, admin, 200);
+        JsonNode asOfficer = get(path, officer, 200);
+        // The current-profile identity is a separate field: the Admin sees the full number, the Officer a masked one; the
+        // snapshot identity (suffix) is what the revision printed.
+        assertThat(asAdmin.get("currentIdentityNumber").asText()).isEqualTo(EMPLOYEE_A_IDENTITY);
+        assertThat(asOfficer.get("currentIdentityNumber").asText()).isEqualTo("********2222");
+        assertThat(asAdmin.get("identitySuffix").asText()).isEqualTo("2222");
+        assertThat(asOfficer.get("identitySuffix").asText()).isEqualTo("2222");
+        assertThat(asOfficer.toString()).doesNotContain(EMPLOYEE_A_IDENTITY);
+        for (JsonNode b : List.of(asAdmin, asOfficer)) {
+            assertThat(b.get("revisionNo").asInt()).isEqualTo(1);
+            assertThat(b.get("fullName").asText()).isEqualTo("Test Employee A");
+            assertThat(b.at("/result/status").asText()).isEqualTo("INCLUDED");
+            assertThat(b.at("/result/totals/netPay").asText()).isEqualTo("3482.35");
+            assertThat(b.at("/result/pcb/pcb").asText()).isEqualTo("50.00");
+            assertThat(b.at("/result/pcb/k2").asText()).isEqualTo("323.63");
+            assertThat(b.at("/result/pcb/annualTax").asText()).isEqualTo("600.0042");
+            assertThat(b.at("/result/statutory/epf/ruleId").asText()).isEqualTo("EPF_THIRD_SCHEDULE_PART_A_2025_10");
+            assertThat(b.get("components")).hasSize(10);
+        }
+        JsonNode epf = null;
+        for (JsonNode c : asOfficer.get("components")) {
+            if (c.get("code").asText().equals("EPF") && c.get("side").asText().equals("EMPLOYEE")) epf = c;
+        }
+        assertThat(epf.get("amount").decimalValue()).isEqualByComparingTo("440.00");
+        assertThat(epf.at("/facts/row").asInt()).isPositive();
+        get("/api/payroll/runs/2026-01/employees/" + UUID.randomUUID(), admin, 404);
+    }
+
+    // ---- the CSV
+
+    @Test
+    void theCsvIsAvailableOnceApprovedAndCarriesNoFullIdentityNumber() throws Exception {
+        // The snapshot name (taken at calculation) is what the CSV prints, so the formula-like name is set first.
+        OWNER_JDBC.update("UPDATE employee SET full_name = '=HYPERLINK(\"http://x\")' WHERE id = ?", acc.employeeBId());
+        januaryReadyToSubmit();
+        get("/api/payroll/runs/2026-01/summary.csv", admin, 409);            // Draft
+        submit("2026-01", "c1", 200);
+        get("/api/payroll/runs/2026-01/summary.csv", admin, 409);            // Submitted
+        clock.set(JAN_30_1830);
+        approve("2026-01", 1, "c2", 200);
+        var response = mvc.perform(MockMvcRequestBuilders.get("/api/payroll/runs/2026-01/summary.csv").header("Authorization", officer)).andReturn().getResponse();
+        assertThat(response.getStatus()).isEqualTo(200);
+        assertThat(response.getContentType()).startsWith("text/csv");
+        assertThat(response.getHeader("Content-Disposition")).contains("attachment").contains("payroll-2026-01.csv");
+        assertThat(response.getHeader("Cache-Control")).contains("no-store");
+        String csv = response.getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+        String[] lines = csv.split("\r\n");
+        assertThat(lines).hasSize(5);                                                                                 // header, 3 employees, TOTAL
+        assertThat(lines[0]).startsWith("wage_month,employee_no,full_name,identity_suffix,basic_payable,overtime_pay,gross,");
+        assertThat(lines[4]).isEqualTo("2026-01,TOTAL,,,12000.00,0.00,12000.00,1320.00,59.25,0.00,23.70,150.00,1552.95,10447.05,1560.00,207.45,23.70,1791.15");
+        assertThat(csv).doesNotContain(EMPLOYEE_A_IDENTITY).doesNotContain(OFFICER_IDENTITY).doesNotContain(EMPLOYEE_B_IDENTITY);
+        assertThat(csv).contains(",2222,4000.00,0.00,4000.00,440.00,19.75,0.00,7.90,50.00,517.65,3482.35,520.00,69.15,7.90,597.05");
+        assertThat(csv).contains("\"'=HYPERLINK(\"\"http://x\"\")\"");                                                // a formula cell is neutralized
+        get("/api/payroll/runs/2026-01/summary.csv", employee, 403);
+        pay("2026-01", "2026-01-30", "c3", 200);
+        assertThat(status(MockMvcRequestBuilders.get("/api/payroll/runs/2026-01/summary.csv"), admin, null, null)).isEqualTo(200); // stays available once Paid
+    }
+
+    // ---- the Employee's own Paid-only API
+
+    @Test
+    void anEmployeeSeesOnlyTheirOwnPaidMonthsAndAnythingElseIsTheSameNeutral404() throws Exception {
+        januaryReadyToSubmit();
+        UUID runId = OWNER_JDBC.queryForObject("select id from payroll_run", UUID.class);
+        // A Draft month is not available, and looks exactly like an unknown id.
+        JsonNode unpaid = get("/api/me/payslips/" + runId, employee, 404);
+        JsonNode unknown = get("/api/me/payslips/" + UUID.randomUUID(), employee, 404);
+        assertThat(unpaid.get("detail").asText()).isEqualTo(unknown.get("detail").asText()).isEqualTo("This payslip is not available.");
+        assertThat(get("/api/me/payslips", employee, 200).get("payslips")).isEmpty();
+        submit("2026-01", "e1", 200);
+        get("/api/me/payslips/" + runId, employee, 404);
+        clock.set(JAN_30_1830);
+        approve("2026-01", 1, "e2", 200);
+        get("/api/me/payslips/" + runId, employee, 404);                           // Approved is still not Paid
+        // An employee hired after the wage month is not in the run: the Paid run is not theirs to see.
+        var c = employeeService.create(new CreateEmployeeRequest("Test Employee C", "000000444444", LocalDate.of(1992, 4, 20), "MALAYSIAN",
+                "c@example.invalid", null, Role.EMPLOYEE, LocalDate.of(2026, 2, 2), new BigDecimal("3000.00"), TaxResidency.RESIDENT,
+                MaritalStatus.SINGLE, Dependants.NONE), TEST_ACTOR);
+        String empC = bearer(login("c@example.invalid", c.initialPassword()));
+        pay("2026-01", "2026-01-30", "e3", 200);
+
+        JsonNode list = get("/api/me/payslips", employee, 200);
+        assertThat(list.get("payslips")).hasSize(1);
+        assertThat(list.at("/payslips/0/wageMonth").asText()).isEqualTo("2026-01");
+        assertThat(list.at("/payslips/0/actualPaymentDate").asText()).isEqualTo("2026-01-30");
+        assertThat(list.at("/payslips/0/netPay").decimalValue()).isEqualByComparingTo("3482.35");
+        JsonNode own = get("/api/me/payslips/" + runId, employee, 200);
+        assertThat(own.get("employerName").asText()).isEqualTo("Example Sdn Bhd (synthetic)");
+        assertThat(own.get("fullName").asText()).isEqualTo("Test Employee A");
+        assertThat(own.get("identitySuffix").asText()).isEqualTo("2222");
+        assertThat(own.at("/earnings/basicPayable").asText()).isEqualTo("4000.00");
+        assertThat(own.at("/earnings/gross").asText()).isEqualTo("4000.00");
+        assertThat(own.at("/deductions/epf").asText()).isEqualTo("440.00");
+        assertThat(own.at("/deductions/pcb").asText()).isEqualTo("50.00");
+        assertThat(own.get("totalDeductions").asText()).isEqualTo("517.65");
+        assertThat(own.get("netPay").asText()).isEqualTo("3482.35");
+        assertThat(own.at("/employerContributionsInformational/total").asText()).isEqualTo("597.05");
+        assertThat(own.at("/dayCounts/prorationCalendarDaysInMonth").asInt()).isEqualTo(31);
+        // Rule identifiers, intermediates and the full identity number stay in the internal snapshot (D-75).
+        assertThat(own.toString()).doesNotContain("ruleId").doesNotContain("annualTax").doesNotContain(EMPLOYEE_A_IDENTITY).doesNotContain("k2");
+        // Another employee: the same run is not theirs (not in it), so it is the same neutral 404 as an unknown one.
+        assertThat(get("/api/me/payslips", empC, 200).get("payslips")).isEmpty();
+        assertThat(get("/api/me/payslips/" + runId, empC, 404).get("detail").asText()).isEqualTo("This payslip is not available.");
+        // The Officer reads their own month through the same API, never the Admin's view of others.
+        assertThat(get("/api/me/payslips", officer, 200).get("payslips")).hasSize(1);
+        get("/api/me/payslips/" + runId, admin, 403);
+    }
+
+    // ---- historical identity is the snapshot's, never the live profile's
+
+    @Test
+    void changingTheLiveEmployeeRecordAfterApprovalOrPaymentChangesNoHistoricalField() throws Exception {
+        januaryReadyToSubmit();
+        submit("2026-01", "h1", 200);
+        clock.set(JAN_30_1830);
+        approve("2026-01", 1, "h2", 200);
+        pay("2026-01", "2026-01-30", "h3", 200);
+        UUID runId = OWNER_JDBC.queryForObject("select id from payroll_run", UUID.class);
+        String a = acc.employeeAId().toString();
+        String detailBefore = get("/api/payroll/runs/2026-01", admin, 200).get("employees").toString();
+        JsonNode breakdownBefore = get("/api/payroll/runs/2026-01/employees/" + a, admin, 200);
+        String csvBefore = csvText(admin);
+        String ownBefore = get("/api/me/payslips/" + runId, employee, 200).toString();
+        String registerBefore = OWNER_JDBC.queryForObject("select register_payload from wage_register_record where superseded_at is null", String.class);
+
+        // The live record changes: name, employee number, identity number, phone.
+        OWNER_JDBC.update("UPDATE employee SET full_name = 'Renamed After Payment', employee_no = 'E-CHANGED', identity_number = '999999999999', phone = '+60 99-999 9999' "
+                + "WHERE id = ?", acc.employeeAId());
+
+        assertThat(get("/api/payroll/runs/2026-01", admin, 200).get("employees").toString()).isEqualTo(detailBefore);
+        JsonNode adminAfter = get("/api/payroll/runs/2026-01/employees/" + a, admin, 200);
+        JsonNode officerAfter = get("/api/payroll/runs/2026-01/employees/" + a, officer, 200);
+        for (JsonNode after : List.of(adminAfter, officerAfter)) {
+            // Every snapshot field is unchanged...
+            assertThat(after.get("employeeNo").asText()).isEqualTo(breakdownBefore.get("employeeNo").asText()).isNotEqualTo("E-CHANGED");
+            assertThat(after.get("fullName").asText()).isEqualTo("Test Employee A");
+            assertThat(after.get("identitySuffix").asText()).isEqualTo("2222");
+            assertThat(after.get("result").toString()).isEqualTo(breakdownBefore.get("result").toString());
+            assertThat(after.get("components").toString()).isEqualTo(breakdownBefore.get("components").toString());
+        }
+        // ...while the explicitly current-profile field follows the live record.
+        assertThat(adminAfter.get("currentIdentityNumber").asText()).isEqualTo("999999999999");
+        assertThat(officerAfter.get("currentIdentityNumber").asText()).isEqualTo("********9999");
+        assertThat(csvText(officer)).isEqualTo(csvBefore).doesNotContain("Renamed").doesNotContain("E-CHANGED").doesNotContain("9999");
+        assertThat(get("/api/me/payslips/" + runId, employee, 200).toString()).isEqualTo(ownBefore);
+        assertThat(OWNER_JDBC.queryForObject("select register_payload from wage_register_record where superseded_at is null", String.class)).isEqualTo(registerBefore);
+    }
+
+    String csvText(String token) throws Exception {
+        var res = mvc.perform(MockMvcRequestBuilders.get("/api/payroll/runs/2026-01/summary.csv").header("Authorization", token)).andReturn().getResponse();
+        assertThat(res.getStatus()).isEqualTo(200);
+        return res.getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+    }
+
+    // ---- lifecycle notifications
+
+    long notifications(String event, String audience) {
+        return count("select count(*) from notification where event_type = ? and audience_role = ?", event, audience);
+    }
+
+    @Test
+    void lifecycleNotificationsGoToTheAdminOrOfficerOnlyAndNeverToAnEmployee() throws Exception {
+        januaryReadyToSubmit();
+        submit("2026-01", "n1", 200);                                   // Officer submits -> the Admin is told
+        assertThat(notifications("PAYROLL_SUBMITTED", "ADMIN")).isEqualTo(1);
+        assertThat(notifications("PAYROLL_SUBMITTED", "PAYROLL_OFFICER")).isZero();
+        sendBack("2026-01", "private reason text", "n2", 200);            // Admin sends back -> the Officer is told
+        assertThat(notifications("PAYROLL_SENT_BACK", "PAYROLL_OFFICER")).isEqualTo(1);
+        submit("2026-01", "n3", 200);
+        clock.set(JAN_30_1830);
+        approve("2026-01", 1, "n4", 200);
+        assertThat(notifications("PAYROLL_APPROVED", "PAYROLL_OFFICER")).isEqualTo(1);
+        reopen("2026-01", "another private reason", "n5", 200);
+        assertThat(notifications("PAYROLL_REOPENED", "PAYROLL_OFFICER")).isEqualTo(1);
+        calculate("2026-01", 201);
+        declareBoth("2026-01");
+        submit("2026-01", "n6", 200);
+        approve("2026-01", 2, "n7", 200);
+        pay("2026-01", "2026-01-30", "n8", 200);
+        assertThat(notifications("PAYROLL_SUBMITTED", "ADMIN")).isEqualTo(3);
+        assertThat(notifications("PAYROLL_APPROVED", "PAYROLL_OFFICER")).isEqualTo(2);
+        assertThat(notifications("PAYROLL_PAID", "PAYROLL_OFFICER")).isEqualTo(1);
+        // An Employee never holds a payroll lifecycle notification, and none is addressed to the actor.
+        assertThat(count("select count(*) from notification where audience_role = 'EMPLOYEE' and event_type like 'PAYROLL%'")).isZero();
+        assertThat(count("select count(*) from notification where event_type like 'PAYROLL%'")).isEqualTo(3 + 1 + 2 + 1 + 1);
+        // Parameters are only the wage month and the acting role: no amount, name or reason text.
+        String params = OWNER_JDBC.queryForObject("select string_agg(params::text, ' ') from notification where event_type like 'PAYROLL%'", String.class);
+        assertThat(params).contains("2026-01").contains("wageMonth").doesNotContain("private").doesNotContain("4000").doesNotContain("reason");
+        assertThat(OWNER_JDBC.queryForObject("select distinct link_path from notification where event_type like 'PAYROLL%'", String.class)).isEqualTo("/payroll");
+        // Read through the API: the Admin sees theirs, an Employee sees none of them.
+        JsonNode adminList = get("/api/notifications", admin, 200);
+        assertThat(values(adminList.get("notifications"), "eventType")).contains("PAYROLL_SUBMITTED").doesNotContain("PAYROLL_APPROVED");
+        assertThat(get("/api/notifications", employee, 200).toString()).doesNotContain("PAYROLL");
+        // The database refuses an Employee recipient even for a direct insert.
+        org.junit.jupiter.api.Assertions.assertThrows(org.springframework.dao.DataAccessException.class, () -> OWNER_JDBC.update(
+                "INSERT INTO notification (id, recipient_user_id, audience_role, event_type, subject_type, subject_id, link_path, params, dedupe_key, created_at) "
+                        + "SELECT gen_random_uuid(), id, 'EMPLOYEE', 'PAYROLL_PAID', 'PAYROLL_RUN', gen_random_uuid(), '/payroll', '{}'::jsonb, 'x', now() "
+                        + "FROM user_identity WHERE email = 'a@example.invalid'"));
+    }
+
+    @Test
+    void aSubmissionWithNoActiveAdminToReviewItIsRefused() throws Exception {
+        januaryReadyToSubmit();
+        OWNER_JDBC.update("UPDATE user_identity SET active = false WHERE id = ?", adminId);
+        submit("2026-01", "x1", 409);
+        assertThat(runStatus("2026-01")).isEqualTo("DRAFT");
+        assertThat(events("2026-01", "SUBMITTED")).isZero();
+        assertThat(count("select count(*) from notification where event_type like 'PAYROLL%'")).isZero();
+        OWNER_JDBC.update("UPDATE user_identity SET active = true WHERE id = ?", adminId);
+        submit("2026-01", "x2", 200);
+    }
+
+    @Test
+    void aNotificationFailureRollsBackEachTransitionWithItsEventAuditAndIdempotencyRecord() throws Exception {
+        januaryReadyToSubmit();
+        // submit
+        blockNotification("PAYROLL_SUBMITTED");
+        assertThat(status(MockMvcRequestBuilders.post(path("2026-01", "/submit")), officer, null, "f1")).isGreaterThanOrEqualTo(400);
+        assertThat(runStatus("2026-01")).isEqualTo("DRAFT");
+        assertThat(events("2026-01", "SUBMITTED")).isZero();
+        assertThat(auditCount("PAYROLL_SUBMITTED")).isZero();
+        assertThat(count("select count(*) from idempotency_record where idempotency_key = 'f1'")).isZero();
+        unblockNotification2();
+        submit("2026-01", "f2", 200);
+
+        // send back
+        blockNotification("PAYROLL_SENT_BACK");
+        assertThat(status(MockMvcRequestBuilders.post(path("2026-01", "/send-back")), admin, Map.of("reason", "r"), "f3")).isGreaterThanOrEqualTo(400);
+        assertThat(runStatus("2026-01")).isEqualTo("SUBMITTED");
+        assertThat(events("2026-01", "SENT_BACK")).isZero();
+        assertThat(auditCount("PAYROLL_SENT_BACK")).isZero();
+        unblockNotification2();
+
+        // approve
+        clock.set(JAN_30_1830);
+        blockNotification("PAYROLL_APPROVED");
+        assertThat(status(MockMvcRequestBuilders.post(path("2026-01", "/approve")), admin, Map.of("reviewedRevisionNo", 1), "f4")).isGreaterThanOrEqualTo(400);
+        assertThat(runStatus("2026-01")).isEqualTo("SUBMITTED");
+        assertThat(count("select count(*) from wage_register_record")).isZero();
+        assertThat(auditCount("PAYROLL_APPROVED")).isZero();
+        unblockNotification2();
+        approve("2026-01", 1, "f5", 200);
+
+        // reopen: the register record and the approved revision stay exactly as they were
+        blockNotification("PAYROLL_REOPENED");
+        assertThat(status(MockMvcRequestBuilders.post(path("2026-01", "/reopen")), admin, Map.of("reason", "r"), "f6")).isGreaterThanOrEqualTo(400);
+        assertThat(runStatus("2026-01")).isEqualTo("APPROVED");
+        assertThat(count("select count(*) from wage_register_record where superseded_at is null")).isEqualTo(1);
+        assertThat(count("select count(*) from payroll_revision where superseded_at is not null")).isZero();
+        assertThat(OWNER_JDBC.queryForObject("select current_revision_id is not null and approved_revision_id is not null from payroll_run", Boolean.class)).isTrue();
+        assertThat(auditCount("PAYROLL_REOPENED")).isZero();
+        unblockNotification2();
+
+        // pay
+        blockNotification("PAYROLL_PAID");
+        assertThat(status(MockMvcRequestBuilders.post(path("2026-01", "/record-payment")), admin, Map.of("actualPaymentDate", "2026-01-30"), "f7")).isGreaterThanOrEqualTo(400);
+        assertThat(runStatus("2026-01")).isEqualTo("APPROVED");
+        assertThat(count("select count(*) from payment_record")).isZero();
+        assertThat(auditCount("PAYROLL_PAID")).isZero();
+        unblockNotification2();
+        pay("2026-01", "2026-01-30", "f8", 200);
+        assertThat(runStatus("2026-01")).isEqualTo("PAID");
+    }
+}

@@ -1,0 +1,129 @@
+{
+  "version": "PSG-TEST-UNI",
+  "fields": {
+    "title": {
+      "ms": "TEST-MS title",
+      "en": "TEST-EN title"
+    },
+    "employer": {
+      "ms": "TEST-MS employer",
+      "en": "TEST-EN employer"
+    },
+    "employeeName": {
+      "ms": "TEST-MS employeeName",
+      "en": "TEST-EN employeeName"
+    },
+    "employeeNo": {
+      "ms": "TEST-MS employeeNo",
+      "en": "TEST-EN employeeNo"
+    },
+    "identity": {
+      "ms": "TEST-MS identity",
+      "en": "TEST-EN identity"
+    },
+    "wageMonth": {
+      "ms": "TEST-MS wageMonth",
+      "en": "TEST-EN wageMonth"
+    },
+    "paymentDate": {
+      "ms": "TEST-MS paymentDate",
+      "en": "TEST-EN paymentDate"
+    },
+    "dayCounts": {
+      "ms": "TEST-MS dayCounts",
+      "en": "TEST-EN dayCounts"
+    },
+    "scheduledNormalWorkingDays": {
+      "ms": "TEST-MS scheduledNormalWorkingDays",
+      "en": "TEST-EN scheduledNormalWorkingDays"
+    },
+    "paidNormalWorkingDays": {
+      "ms": "TEST-MS paidNormalWorkingDays",
+      "en": "TEST-EN paidNormalWorkingDays"
+    },
+    "annualLeaveDays": {
+      "ms": "TEST-MS annualLeaveDays",
+      "en": "TEST-EN annualLeaveDays"
+    },
+    "unpaidWorkingDays": {
+      "ms": "TEST-MS unpaidWorkingDays",
+      "en": "TEST-EN unpaidWorkingDays"
+    },
+    "prorationEligibleCalendarDays": {
+      "ms": "TEST-MS prorationEligibleCalendarDays",
+      "en": "TEST-EN prorationEligibleCalendarDays"
+    },
+    "prorationCalendarDaysInMonth": {
+      "ms": "TEST-MS prorationCalendarDaysInMonth",
+      "en": "TEST-EN prorationCalendarDaysInMonth"
+    },
+    "earnings": {
+      "ms": "TEST-MS earnings",
+      "en": "TEST-EN earnings"
+    },
+    "contractualMonthlyRate": {
+      "ms": "TEST-MS contractualMonthlyRate",
+      "en": "TEST-EN contractualMonthlyRate"
+    },
+    "basicPayable": {
+      "ms": "TEST-MS basicPayable",
+      "en": "TEST-EN basicPayable"
+    },
+    "overtimeMinutes": {
+      "ms": "TEST-MS overtimeMinutes",
+      "en": "TEST-EN overtimeMinutes"
+    },
+    "overtimePay": {
+      "ms": "TEST-MS overtimePay",
+      "en": "TEST-EN overtimePay"
+    },
+    "gross": {
+      "ms": "TEST-MS gross",
+      "en": "TEST-EN gross"
+    },
+    "deductions": {
+      "ms": "TEST-MS deductions",
+      "en": "TEST-EN deductions"
+    },
+    "epf": {
+      "ms": "TEST-MS epf",
+      "en": "TEST-EN epf"
+    },
+    "socso": {
+      "ms": "TEST-MS socso",
+      "en": "TEST-EN socso"
+    },
+    "skbbk": {
+      "ms": "TEST-MS skbbk",
+      "en": "TEST-EN skbbk"
+    },
+    "eis": {
+      "ms": "TEST-MS eis",
+      "en": "TEST-EN eis"
+    },
+    "pcb": {
+      "ms": "TEST-MS pcb",
+      "en": "TEST-EN pcb"
+    },
+    "totalDeductions": {
+      "ms": "TEST-MS totalDeductions",
+      "en": "TEST-EN totalDeductions"
+    },
+    "netPay": {
+      "ms": "\u5e72\u5de5\u8d44",
+      "en": "TEST-EN netPay"
+    },
+    "employerContributions": {
+      "ms": "TEST-MS employerContributions",
+      "en": "TEST-EN employerContributions"
+    },
+    "employerTotal": {
+      "ms": "TEST-MS employerTotal",
+      "en": "TEST-EN employerTotal"
+    },
+    "employerNote": {
+      "ms": "TEST-MS employerNote",
+      "en": "TEST-EN employerNote"
+    }
+  }
+}

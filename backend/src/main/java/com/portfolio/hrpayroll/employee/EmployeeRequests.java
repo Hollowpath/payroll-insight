@@ -50,6 +50,12 @@ public final class EmployeeRequests {
             @DecimalMax(value = "999999.99", message = "must not exceed 999999.99")
             @Digits(integer = 6, fraction = 2, message = "must have at most 2 decimal places") BigDecimal joinMonthSalary) {}
 
+    /** The reason is stored trimmed; a blank one is refused. A date before the join date is refused by the service. */
+    public record DeclareClassificationRequest(
+            @NotNull OccupationalClassification classification,
+            @NotNull LocalDate effectiveFrom,
+            @NotBlank @Size(max = 200) String reason) {}
+
     public record AddSalaryVersionRequest(
             @NotNull LocalDate effectiveFrom,
             @NotNull @DecimalMin(value = "0.01", message = "must be greater than zero")

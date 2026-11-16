@@ -186,13 +186,96 @@ export interface LeavePreview {
 export interface ApprovalsView {
   items: LeaveRequestView[];
   pendingCount: number;
+  /** Pending overtime entries the caller may decide; kept apart from the leave pendingCount. */
+  overtimePendingCount?: number;
 }
+
+// ---- Overtime: hours and status only. The API carries no pay amount, rate or salary, and neither does the UI. ----
+/** INVALIDATED is an administrative invalidation (the date became a company holiday), not a rejection. */
+export type OvertimeStatus = 'PENDING' | 'APPROVED' | 'REJECTED' | 'INVALIDATED';
+
+export interface OvertimeEntryView {
+  id: string;
+  workDate: string;
+  minutes: number;
+  reason: string;
+  status: OvertimeStatus;
+  submittedAt: string;
+  decidedAt: string | null;
+  decisionReason: string | null;
+  invalidatedAt: string | null;
+  invalidationReason: string | null;
+}
+
+export interface OvertimeApprovalView {
+  id: string;
+  employeeId: string;
+  employeeNo: string;
+  employeeName: string;
+  requesterRole: Role;
+  workDate: string;
+  minutes: number;
+  reason: string;
+  status: OvertimeStatus;
+  submittedAt: string;
+  decidedByName: string | null;
+  decidedAt: string | null;
+  decisionReason: string | null;
+  version: number;
+  invalidatedAt: string | null;
+  invalidatedByName: string | null;
+  invalidationReason: string | null;
+}
+
+export interface OvertimeApprovalsView {
+  items: OvertimeApprovalView[];
+  pendingCount: number;
+}
+
+/** Draft/Complete status of a holiday-calendar year; a year with no stored row is DRAFT. */
+export interface CalendarYearView {
+  year: number;
+  status: 'DRAFT' | 'COMPLETE';
+  completedAt: string | null;
+  completedByName: string | null;
+  completionRulesVersion: number | null;
+  jurisdiction: string | null;
+  noticeDeclaredAt: string | null;
+  /** Complete before the typed-calendar rules: overtime stays blocked until it is reopened and Completed again. */
+  legacyComplete: boolean;
+  unclassifiedCount: number;
+  /** Plain reasons a Draft year cannot be marked Complete yet. */
+  completionBlockers: string[];
+}
+
+export type HolidayType =
+  | 'UNCLASSIFIED'
+  | 'MANDATORY'
+  | 'SELECTED_SIX'
+  | 'ADDITIONAL_FEDERAL'
+  | 'OPTIONAL_COMPANY_PAID'
+  | 'STATUTORY_SUBSTITUTE';
+
+export type MandatoryKind = 'NATIONAL_DAY' | 'AGONG_BIRTHDAY' | 'RULER_OR_FT_DAY' | 'WORKERS_DAY' | 'MALAYSIA_DAY';
 
 export interface Holiday {
   id: string;
   date: string;
   name: string;
   version: number;
+  type: HolidayType;
+  mandatoryKind: MandatoryKind | null;
+  /** Set on a system-derived statutory replacement day (read-only). */
+  replacesHolidayId: string | null;
+  replacementReason: 'SUNDAY_REST_DAY' | 'OVERLAP' | null;
+}
+
+/** Business-clock disclosure; the demo fields are present only when a local demonstration offset is active. */
+export interface SystemInfo {
+  timeZone: string;
+  demoTimeActive: boolean;
+  businessNow?: string | null;
+  businessDate?: string | null;
 }
 
 export interface AllocationRow {
@@ -213,4 +296,279 @@ export interface AllocationHistoryEntry {
   reason: string;
   changedByName: string | null;
   changedAt: string;
+}
+
+export type OccupationalClassification =
+  | 'STANDARD_NON_MANUAL'
+  | 'MANUAL_LABOUR'
+  | 'VEHICLE_OPERATOR'
+  | 'MANUAL_LABOUR_SUPERVISOR'
+  | 'DOMESTIC_EMPLOYEE';
+
+export interface ClassificationEntry {
+  id: string;
+  effectiveFrom: string;
+  classification: OccupationalClassification;
+  reason: string;
+  createdAt: string;
+}
+
+/** status is NOT_DECLARED (null classification and date) when no declaration is in force today. */
+export interface ClassificationView {
+  employeeId: string;
+  status: 'DECLARED' | 'NOT_DECLARED';
+  classification: OccupationalClassification | null;
+  effectiveFrom: string | null;
+  history: ClassificationEntry[];
+}
+
+// ---- Payroll (Admin and Payroll Officer management views)
+
+export type PayrollRunStatus = 'DRAFT' | 'SUBMITTED' | 'APPROVED' | 'PAID' | 'BLOCKED_UNSUPPORTED' | string;
+
+export interface PayrollTotals {
+  gross: number;
+  totalDeductions: number;
+  netPay: number;
+  employerTotal: number;
+}
+
+export interface PayrollRunSummary {
+  id: string;
+  wageMonth: string;
+  status: PayrollRunStatus;
+  intendedPaymentDate: string | null;
+  displayedRevisionNo: number | null;
+  includedEmployees: number;
+  blockedEmployees: number;
+  totals: PayrollTotals | null;
+  submittedAt: string | null;
+  approvedAt: string | null;
+  paidAt: string | null;
+  actualPaymentDate: string | null;
+  registerOverdue: boolean;
+  hasActiveRegisterRecord: boolean;
+  blockedReason: string | null;
+  csvAvailable: boolean;
+}
+
+export interface PayrollRunList {
+  runs: PayrollRunSummary[];
+}
+
+/** A BLOCKED employee has a reason code and no amount. */
+export interface PayrollEmployeeLine {
+  employeeId: string;
+  employeeNo: string;
+  fullName: string;
+  status: 'INCLUDED' | 'BLOCKED' | string;
+  blockedReasonCode: string | null;
+  gross: number | null;
+  totalDeductions: number | null;
+  netPay: number | null;
+  employerTotal: number | null;
+}
+
+export interface PayrollRunDetail {
+  run: PayrollRunSummary;
+  employees: PayrollEmployeeLine[];
+}
+
+export interface PayrollCheck {
+  code: string;
+  ok: boolean;
+  message: string;
+  employees: string[];
+}
+
+export interface PayrollReadiness {
+  month: string;
+  ready: boolean;
+  runStatus: PayrollRunStatus | null;
+  submissionOpensAt: string | null;
+  windowClosesAt: string | null;
+  registerDeadline: string | null;
+  checks: PayrollCheck[];
+}
+
+export interface PayrollRunAction {
+  run: { id: string; wageMonth: string; status: PayrollRunStatus; intendedPaymentDate: string | null; currentRevisionNo: number | null; version: number };
+  revisionNo: number | null;
+  payloadChecksum: string | null;
+}
+
+export interface PayrollDeclaration {
+  kind: string;
+  role: string;
+  revisionId: string;
+  declaredAt: string;
+}
+
+export interface PayrollRevision {
+  id: string;
+  revisionNo: number;
+  createdAt: string;
+  sourceFingerprint: string;
+  calculationVersion: number;
+  canonicalSchemaVersion: number;
+  payloadChecksum: string;
+  supersededAt: string | null;
+  current: boolean;
+  includedEmployees: number;
+  blockedEmployees: number;
+  totals: PayrollTotals | null;
+}
+
+export interface PayrollRevisions {
+  run: PayrollRunAction['run'];
+  revisions: PayrollRevision[];
+}
+
+export interface PayrollFieldChange {
+  field: string;
+  a: string | null;
+  b: string | null;
+}
+
+export interface PayrollEmployeeComparison {
+  employeeId: string;
+  employeeNo: string;
+  change: 'SAME' | 'CHANGED' | 'ADDED' | 'REMOVED';
+  changes: PayrollFieldChange[];
+}
+
+export interface PayrollComparison {
+  a: PayrollRevision;
+  b: PayrollRevision;
+  sameSourceFingerprint: boolean;
+  samePayloadChecksum: boolean;
+  employees: PayrollEmployeeComparison[];
+}
+
+export interface SubstituteHoliday {
+  id: string;
+  employeeId: string;
+  employeeNo: string;
+  employeeName: string;
+  leaveRequestId: string;
+  leaveStartDate: string;
+  leaveEndDate: string;
+  originDate: string;
+  originHolidayType: string;
+  status: string;
+  scheduledDate: string | null;
+  scheduledAt: string | null;
+  version: number;
+}
+
+export interface BindingResult {
+  holiday: Holiday;
+  leaveRecounted: number;
+  entitlementsCreated: number;
+  overtimeInvalidated: number;
+  substitutesDisplaced: number;
+}
+
+export interface NotificationItem {
+  id: string;
+  eventType: string;
+  subjectType: string;
+  subjectId: string;
+  linkPath: string;
+  params: Record<string, string | number>;
+  createdAt: string;
+  readAt: string | null;
+}
+
+export interface NotificationList {
+  unreadCount: number;
+  notifications: NotificationItem[];
+}
+
+// ---- Employee self-service payslips (Paid months only)
+
+export interface OwnPayslipSummary {
+  runId: string;
+  wageMonth: string;
+  actualPaymentDate: string;
+  gross: number;
+  totalDeductions: number;
+  netPay: number;
+  /** PENDING until the PDF is issued, then READY; null if no document exists. */
+  documentStatus: 'PENDING' | 'READY' | null;
+}
+
+export interface OwnPayslipList {
+  payslips: OwnPayslipSummary[];
+}
+
+/** The employee-safe payslip: no rule identifiers and no calculation intermediates. Amounts are exact decimal strings. */
+export interface OwnPayslip {
+  runId: string;
+  wageMonth: string;
+  actualPaymentDate: string;
+  employerName: string;
+  employeeNo: string;
+  fullName: string;
+  identitySuffix: string;
+  dayCounts: Record<string, number | string>;
+  earnings: Record<string, number | string>;
+  deductions: Record<string, string>;
+  totalDeductions: string;
+  netPay: string;
+  employerContributionsInformational: Record<string, string>;
+}
+
+// ---- Management employee breakdown, company payroll settings, glossary status
+
+export interface PayrollComponentLine {
+  code: string;
+  side: 'EMPLOYEE' | 'EMPLOYER' | string;
+  amount: number;
+  facts: Record<string, unknown>;
+}
+
+/**
+ * One employee's stored breakdown. employeeNo, fullName and identitySuffix are the revision's snapshot values;
+ * currentIdentityNumber is a separate current-profile field (Admin: full, Officer: masked).
+ */
+export interface PayrollEmployeeBreakdown {
+  runId: string;
+  wageMonth: string;
+  runStatus: PayrollRunStatus;
+  revisionNo: number;
+  employeeId: string;
+  employeeNo: string;
+  fullName: string;
+  identitySuffix: string;
+  currentIdentityNumber: string | null;
+  result: Record<string, unknown>;
+  components: PayrollComponentLine[];
+}
+
+export type CompanyJurisdiction =
+  | 'JOHOR' | 'KEDAH' | 'KELANTAN' | 'MELAKA' | 'NEGERI_SEMBILAN' | 'PAHANG' | 'PERAK' | 'PERLIS' | 'PULAU_PINANG'
+  | 'SELANGOR' | 'TERENGGANU' | 'KUALA_LUMPUR' | 'PUTRAJAYA';
+
+export interface PayrollSettings {
+  status: 'NOT_CONFIGURED' | 'CONFIGURED' | string;
+  employerName: string | null;
+  workJurisdiction: CompanyJurisdiction | null;
+  payrollYear: number;
+  version: number | null;
+  updatedAt: string | null;
+}
+
+export interface ForfeiturePolicy {
+  policyYear: number;
+  status: 'NOT_DECLARED' | 'DOES_NOT_APPLY' | 'APPLIES' | string;
+  applies: boolean | null;
+  declaredAt: string | null;
+}
+
+export interface GlossaryStatus {
+  released: boolean;
+  verified: boolean;
+  versionId: string | null;
+  reviewedAt: string | null;
 }

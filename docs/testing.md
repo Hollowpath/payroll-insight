@@ -5,8 +5,35 @@
 (cd backend  && sh ./mvnw -B verify)                                  # needs Docker (Testcontainers, PostgreSQL 16)
 (cd frontend && npm ci && npm run lint && npm test && npm run typecheck && npm run build)
 ```
-Test totals are not published here because they drift; run the commands. The suites were migrated to Spring Boot 4.1.2 without changing assertions (imports, starters and Jackson 3 types only). As of the last local run (2026-11-09, Windows, Java 21,
-Node 24) the backend suite had 74 tests and the frontend 24; `AuthenticationChannelsIT` (authentication boundaries, see engineering-readiness.md) was added afterwards, bringing the backend to 79.
+Test totals drift; run the commands. The suites were migrated to Spring Boot 4.1.2 without changing assertions (imports, starters and Jackson 3 types only). The totals from the most recent full run are in "Overtime release verification (2026-11-15)" below; the older 2026-11-09 figures (74/79 backend, 24 frontend) are superseded.
+
+## Overtime release verification (2026-11-15)
+Windows, Java 21, Node 24, Docker Desktop with PostgreSQL 16 through Testcontainers. Each result below was produced by the command shown, in this working tree, on this date.
+
+**Automated checks (run by Claude Code on 2026-11-15):**
+| Command | Result |
+|---|---|
+| `cd backend && sh ./mvnw -B verify` | BUILD SUCCESS. 204 tests in 21 classes: 0 failures, 0 errors, 0 skipped |
+| `cd frontend && npm ci` | 203 packages installed |
+| `npm run lint` (`eslint . --max-warnings 0`) | clean, 0 warnings |
+| `npm test` (`vitest run`) | 5 files, 70 tests passed, 0 failed, 0 skipped |
+| `npm run typecheck` (`tsc --noEmit`) | clean |
+| `npm run build` | exit 0 |
+
+The backend 204 includes `OvertimePayIT` (the approvals status filter now also rejects an explicitly empty `?status=` with 400 and `errors.status`; only an absent parameter defaults to PENDING). Per the owner, Codex independently reviewed the implementation, reported the same frontend result (5 files, 70 tests, lint and typecheck passing), reported the empty-status test passing against PostgreSQL/Testcontainers, and reported no blocking findings; those Codex results were relayed to Claude Code and were not re-run or inspected by it.
+
+**Backend coverage of overtime** (`Overtime*IT`, `ClassificationIT`, `CalendarYear*IT`, `OvertimePayCalculatorTest`, `OvertimeSupportRuleTest`): schema and grants; submission validation and the eligibility rules; one live entry per date; the daily and 104-hour monthly limits (with a test-only lower policy); effective-dated classification and salary (including the exact RM4,000.00 boundary); approval and rejection routing, one-time decisions, trimmed notes, refusal audit; Draft/Complete behavior for submission, approval, rejection and holiday edits; revalidation on salary, classification and employment-date changes; concurrency; a response-shape regression asserting no pay-like field in any overtime response; and the pay arithmetic against fixtures and an independent oracle. The payroll-month guard is exercised only through a controllable test guard (`StubMonthGuardConfig`), **not** against payroll runs, which do not exist: this is a tested seam, not end-to-end month-lock coverage.
+
+**Frontend coverage of overtime** (`Overtime.test.tsx`, mocked `fetch`): role-based navigation and routes (the Admin has no link and gets the not-available message without any overtime request); the submission form including every client-side boundary (missing date; 0, 241, fractional, negative, non-numeric and exponent minutes; blank and whitespace reasons; a 501-character reason blocked with no request; 1, 240 and 500-character values accepted); trimmed submission and list refresh; server 400 field errors and 409 conflicts; no pay-like words or currency figures in the overtime or approvals UI; approval without a note; blank rejection blocked with no request; trimmed approval and rejection notes; list, section-count and combined-badge refresh after decisions; Pending versus All/history; a stale 409 and a 500 on decision; the employee's own classification and the "Not declared" state. Existing leave, calendar, classification and application tests still pass (four existing tests were adjusted: the Employee navigation now lists Overtime, two leave tests mock the overtime approvals endpoint, and a classification test now targets only another employee's classification URL).
+
+**Claude-reported browser observations (2026-11-15, real Chrome, local stack, synthetic accounts; not automated, repeatable or recorded evidence).** Passwords were pasted from the clipboard and the clipboard was cleared afterwards. Observed:
+- *Admin:* the employee page shows the classification and the declare form; the holidays page shows 2026 as Draft with Mark Complete, then Complete with a Reopen control and reason box and the guidance that holiday dates need Draft and renaming is always allowed. While Complete, adding a holiday showed the "Complete, so a holiday cannot be added…" refusal and added nothing. No Overtime link; opening the overtime route showed "This page is not available for your role." Admin Approvals showed empty leave and overtime sections (the Officer had no entry).
+- *Employee A:* Profile showed "Standard non-manual · in force from 2025-02-03"; the Overtime link and page were present. An empty form, minutes 241, minutes 1.5 and a whitespace reason each showed field messages and the network log showed no overtime POST. A valid submission with a padded reason listed it as Pending with the trimmed reason "Browser check A: month-end close" (POST 201); no salary, rate, pay or currency text appeared. While the year was Draft a further submission was refused (409) with "The 2026 holiday calendar has not been marked Complete…".
+- *Employee B and Employee C:* Employee C's submission was refused (409, "Unsupported salary level on this date") because the seeded salary is above RM4,000; the seeded Officer's was refused the same way. Employee B's rejected date could be submitted again.
+- *Officer:* with one pending leave request and two pending overtime entries the navigation badge showed 3, and the Approvals page showed "Leave requests (1 pending)" and "Overtime (2 pending)" as separate sections (the Officer's own entry never appears). Approve with no note: POST 200, the overtime count and the badge went to 2, then to 1 after the rejection. Reject with an empty note showed "Enter a reason before rejecting…" and no request was sent. Reject with "   not worked that day   " (POST 200) showed "not worked that day" in All / history. Pending showed only undecided entries and All / history showed both decided entries with the decider and time. The leave section and the badge refreshed after each decision. While Draft, Approve returned 409 with "…cannot be approved until the Admin marks it Complete. It can still be rejected." and the entry stayed Pending; Reject with a padded reason then succeeded.
+- *Final database state (read with psql as the owner):* 5 employees, 7 leave requests, 1 holiday (the baseline); 3 overtime entries (one APPROVED for Employee A on 2026-11-10; two REJECTED for Employee B on 2026-11-11 with reasons "not worked that day" and "closed during Draft check"); the 2026 calendar row left in DRAFT; migration V4 applied to the local database.
+
+**Not tested in the browser:** the Admin deciding an Officer overtime entry, the Admin being unable to submit overtime beyond the missing link and route, and self-decision or wrong-approver attempts (the UI offers no path to them; they are covered only by `OvertimeDecisionIT`). The Officer could not submit overtime in the local data because the seeded Officer salary is above RM4,000, and salary history is append-only, so no change was made. The pending-leave approve and reject paths were not exercised. Responsive layout, accessibility and other browsers were not checked.
 
 ## Rejection-reason change (D-29), checks run on 2026-11-09
 Only the checks below were run for this change; the older totals above were not re-run.
@@ -30,13 +57,23 @@ the application **as that role**, so every test also proves the role's privilege
 Role-appropriate navigation, masked views, form validation, and the leave, approvals, entitlement and holiday screens including
 refused-action messages. These do not exercise the real backend.
 
+## Payroll (Steps 1 to 16)
+Backend integration tests against PostgreSQL cover the schema and privileges, the calculators, the statutory catalog, runs and
+revisions, the lifecycle, the management views and masking, notifications and their rollback, the payslip document pipeline (leases
+with ownership tokens, crash-safe writes, retries, the janitor, fail-closed rendering), the fixture seeder run twice with
+byte-for-byte unchanged rows and counts, and the business clock being offset while the operational clock stays real. The frontend
+tests cover the run list, readiness, declarations, every lifecycle action with Idempotency-Key reuse, revisions, substitute days, the
+calendar adoption forms, notifications, the employee breakdown, company payroll and the payslip self-service screens (JSON and Blob
+paths, polling bounds). The documented browser flows in [browser-flows.md](browser-flows.md) are manual and have not been recorded
+as run in a browser.
+
 ## Evidence classes
 | Class | Meaning | Where it stands |
 |---|---|---|
-| Locally verified | Commands above run by the owner's tooling on one machine | Backend verify, frontend lint/test/typecheck/build were run locally by Claude on 2026-11-09 |
-| Claude-reported browser observations | An AI agent drove Chrome with synthetic accounts and reported what it saw; no script or recording is in the repository, so it is **not repeatable evidence** | Phase 2 leave flows, the employment-date and entitlement fixes, and the Spring Boot 4 migration smoke test (2026-11-09) |
+| Locally verified | Commands above run by the owner's tooling on one machine | Backend verify and frontend lint/test/typecheck/build, most recently run locally by Claude Code on 2026-11-15 (see above) |
+| Claude-reported browser observations | An AI agent drove Chrome with synthetic accounts and reported what it saw; no script or recording is in the repository, so it is **not repeatable evidence** | Phase 2 leave flows, the employment-date and entitlement fixes, and the Spring Boot 4 migration smoke test (2026-11-09); the overtime, classification and calendar-status flows (2026-11-15) |
 | GitHub CI | `.github/workflows/ci.yml` | **Unverified** until it has run after publication and its result has been inspected |
 
 ## Not covered
 No automated browser (end-to-end) tests, no load or accessibility tests, no mutation checks of the concurrency tests, and no
-tests for payroll, AI or month locks because none exist.
+tests for payroll, AI or month locks because none exist. Payroll month-lock behavior for overtime is covered only through a test guard, not end to end. This is implementation evidence, not legal or compliance assurance.

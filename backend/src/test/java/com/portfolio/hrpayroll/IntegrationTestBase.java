@@ -104,7 +104,12 @@ public abstract class IntegrationTestBase {
 
     @BeforeEach
     void resetDatabase() {
-        OWNER_JDBC.execute("TRUNCATE audit_event, salary_version, user_identity, employee, holiday RESTART IDENTITY CASCADE");
+        // employee CASCADE also clears every table that references it (classifications, overtime, leave); the calendar
+        // year status has no employee reference, so it is listed explicitly.
+        // company_payroll_settings and company_forfeiture_policy have no employee reference either (payroll Step 1).
+        OWNER_JDBC.execute("TRUNCATE payslip_glossary_version, audit_event, salary_version, user_identity, employee, holiday, "
+                + "holiday_calendar_year, company_payroll_settings, company_forfeiture_policy, payroll_run, idempotency_record "
+                + "RESTART IDENTITY CASCADE");
         OWNER_JDBC.execute("ALTER SEQUENCE employee_no_seq RESTART WITH 1");
     }
 
