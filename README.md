@@ -1,17 +1,19 @@
-# HR & Payroll: local foundation, company calendar and leave
+# HR & Payroll: local foundation, company calendar, leave and normal-day overtime
 
 A local, synthetic-data-only HR application: sign-in with role-based access, employee records with audit, a company holiday
-calendar, yearly annual-leave allocations, annual/unpaid leave requests and a unified approvals inbox.
+calendar with Draft/Complete status, yearly annual-leave allocations, annual/unpaid leave requests, occupational
+classification, normal-day overtime entries (hours and status only) and a unified approvals inbox.
 
-**Not implemented:** payroll calculation or lifecycle, overtime, payslips, AI features, payroll month locks, AWS deployment,
+**Not implemented:** payroll calculation or lifecycle, any overtime pay amount in the API or UI (a tested pure calculator exists
+but nothing calls it), payroll persistence, payslips, AI features, payroll month locks, AWS deployment,
 Docker packaging of the application. It is a demonstration, not certified payroll software, and must not hold real data.
 See [docs/engineering-readiness.md](docs/engineering-readiness.md) for scope, evidence, gaps and deferred controls.
 
 | Role | Can do |
 |---|---|
-| Admin (exactly one, management-only) | Create/edit employees, salary history, holidays, yearly leave entitlements (reason required), decide the Payroll Officer's leave |
-| Payroll Officer (exactly one, also an employee) | Masked read-only employee directory, decide Employees' leave, own leave |
-| Employee | Own profile, own leave balance and requests |
+| Admin (exactly one, management-only) | Create/edit employees, salary history, holidays, mark a calendar year Complete or reopen it, declare occupational classifications, yearly leave entitlements (reason required), decide the Payroll Officer's leave and overtime. Cannot submit overtime |
+| Payroll Officer (exactly one, also an employee) | Masked read-only employee directory, decide Employees' leave and overtime, own leave and overtime |
+| Employee | Own profile (including own classification), own leave balance and requests, own overtime entries |
 
 ## Prerequisites
 Java 21, Node 24.15 or later in the 24 line (tested on 24.21; see `frontend/package.json` engines) with npm, and Docker with Compose. Maven is provided by the wrapper (`backend/mvnw`).
@@ -91,6 +93,49 @@ created twice and passwords are never rotated implicitly. To rotate them deliber
 stop the backend, `docker compose down -v`, and repeat from step 2.
 
 API documentation (local profile): http://localhost:8080/swagger-ui.html
+
+## Payroll demonstration (local, synthetic)
+Payroll for the single year 2026 is implemented for a **supported profile only**: the screens are Payroll, Company payroll,
+Substitute days, Payslips and the notification bell. Start the backend with `APP_SEED_PAYROLL_FIXTURES=true` (alongside
+`APP_SEED_ENABLED=true`) to seed the synthetic payroll fixtures; they are insert-if-missing, audited, never change an existing row
+and are reported in the startup log. Walk-throughs for each role: [docs/browser-flows.md](docs/browser-flows.md).
+
+**What is deliberately not supplied, and what that means**
+- **The 2026 demo calendar is the owner-approved synthetic set, not an assurance.** The fixtures seed twelve Draft holidays (five
+  mandatory, six selected and the 20 March additional day; 2 June is derived by the rules). The seeder never declares the notice or
+  completes the year: the Admin confirms the notice and completes it through the normal flow. It does not claim the calendar meets
+  the Employment Act for any real employer; the Selangor State list and other open items are in
+  `planning/PAYROLL_CALENDAR_2026_PROPOSAL.md`.
+- **Payslip PDFs.** The bilingual glossary `PSG-2026-01` is released by the forward-only migration V14 (reviewer
+  `PROJECT_OWNER_SELF_REVIEW`, review time 2026-11-16 22:25:44 Asia/Kuala_Lumpur). **That is the project owner's self-review of
+  AI-assisted wording, not an independent translation, legal certification or assurance of statutory compliance.** The PDF fonts are
+  bundled: Noto Sans Regular and Bold 2.015 under the SIL Open Font License 1.1 (see
+  [docs/third-party-notices.md](docs/third-party-notices.md)), embedded in each PDF. Every money value prints as `RM <amount>`. The
+  document worker is off by default (`HRPAYROLL_DOCUMENTS_WORKER_ENABLED=true` starts it), so until it runs a Paid month shows
+  "being prepared". The renderer fails closed on a character the fonts lack (for example Chinese, Arabic or Thai names): the
+  document stays pending and nothing is substituted or dropped. V14 has been applied to the separate demo database only; the
+  ordinary owner database is migrated only when the owner runs `scripts\migrate.ps1`.
+- **No separate demo database** exists; creating `hrpayroll_demo` needs the owner's approval.
+- A payslip appears only after the **external** payment is recorded; this application does not execute payments or produce bank
+  files, and it is **not a guarantee of statutory compliance** (the statutory tables are taken from retained sources with recorded
+  checks and have not been reviewed by an authority).
+- Employees B and C stay deliberately incomplete or unsupported and block payroll for the months they join.
+
+## The separate demo database (`hrpayroll_demo`)
+A second, local-only database for a fuller synthetic demonstration, created beside (never inside) the ordinary one. The script's
+target name is a constant and it fails closed on anything else; it never drops, truncates, recreates or seeds the ordinary database.
+```powershell
+docker compose up -d
+scripts\demo-db.ps1 -Action Create     # creates hrpayroll_demo if absent, applies migrations V1-V14 to it alone
+scripts\demo-db.ps1 -Action Run -Port 8099 [-OffsetDays 300]   # backend against the demo database, seeds the demo plan
+scripts\demo-db.ps1 -Action Status     # exists? migrations applied? accounts? (no secrets)
+```
+Its credentials live in `.local\demo-credentials.txt` (base accounts) and `.local\demo-plan-credentials.txt` (the six plan
+employees), both git-ignored, never overwritten and never printed. The plan adds a full-year RM2,600 and RM5,500 employee, a RM3,100
+mid-month joiner (16 August), a RM3,100 employee with two approved unpaid working days in August, a RM2,600 overtime-case employee and
+a RM3,100 leaver (last day 16 August), reproducing the reviewed worked examples WE-01, WE-04, WE-P01 to WE-P03 (and WE-02 once overtime
+can be approved). Employees B and C stay deliberately incomplete or unsupported. What still cannot be demonstrated, and why, is in
+[docs/browser-flows.md](docs/browser-flows.md).
 
 ## Tests and checks
 ```bash

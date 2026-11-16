@@ -1,7 +1,9 @@
 package com.portfolio.hrpayroll.employee;
 
 import com.portfolio.hrpayroll.employee.EmployeeRequests.AddSalaryVersionRequest;
+import com.portfolio.hrpayroll.employee.ClassificationViews.ClassificationView;
 import com.portfolio.hrpayroll.employee.EmployeeRequests.CreateEmployeeRequest;
+import com.portfolio.hrpayroll.employee.EmployeeRequests.DeclareClassificationRequest;
 import com.portfolio.hrpayroll.employee.EmployeeRequests.UpdateEmployeeRequest;
 import com.portfolio.hrpayroll.employee.EmployeeViews.AdminEmployeeSummary;
 import com.portfolio.hrpayroll.employee.EmployeeViews.AdminEmployeeView;
@@ -47,9 +49,31 @@ import org.springframework.web.bind.annotation.RestController;
 @Tag(name = "Employees")
 class EmployeeController {
     private final EmployeeService service;
+    private final ClassificationService classifications;
 
-    EmployeeController(EmployeeService service) {
+    EmployeeController(EmployeeService service, ClassificationService classifications) {
         this.service = service;
+        this.classifications = classifications;
+    }
+
+    @GetMapping("/{id}/classification")
+    @PreAuthorize("hasAnyRole('ADMIN','PAYROLL_OFFICER')")
+    @Operation(summary = "An employee's occupational classification (Admin and Payroll Officer)",
+            description = "status is NOT_DECLARED when no declaration is in force today. Employees read their own at "
+                    + "/api/me/classification and get 403 here.")
+    ClassificationView classification(@PathVariable UUID id) {
+        return classifications.view(id);
+    }
+
+    @PostMapping("/{id}/classification")
+    @PreAuthorize("hasRole('ADMIN')")
+    @Operation(summary = "Declare an effective-dated occupational classification (Admin only)",
+            description = "Append-only; a reason is required. 409 if it would make a pending or approved overtime entry "
+                    + "unsupported (nothing is changed) or the date already has a declaration.")
+    ResponseEntity<ClassificationView> declareClassification(@AuthenticationPrincipal AppPrincipal principal,
+                                                             @PathVariable UUID id,
+                                                             @Valid @RequestBody DeclareClassificationRequest request) {
+        return ResponseEntity.status(201).body(classifications.declare(id, request, principal.asActor()));
     }
 
     @GetMapping

@@ -3,6 +3,7 @@ package com.portfolio.hrpayroll.employee;
 import com.portfolio.hrpayroll.audit.Actor;
 import com.portfolio.hrpayroll.audit.AuditEvent;
 import com.portfolio.hrpayroll.audit.AuditService;
+import com.portfolio.hrpayroll.common.CompanyTime;
 import com.portfolio.hrpayroll.common.ApiExceptions.ConflictException;
 import com.portfolio.hrpayroll.common.ApiExceptions.NotFoundException;
 import com.portfolio.hrpayroll.common.ApiExceptions.ValidationFailedException;
@@ -24,6 +25,10 @@ import com.portfolio.hrpayroll.identity.PasswordGenerator;
 import com.portfolio.hrpayroll.identity.Role;
 import com.portfolio.hrpayroll.identity.UserIdentity;
 import com.portfolio.hrpayroll.identity.UserIdentityRepository;
+import com.portfolio.hrpayroll.leave.PayrollMonthGuard;
+import com.portfolio.hrpayroll.overtime.OvertimeRevalidation;
+import com.portfolio.hrpayroll.overtime.OvertimeRevalidation.SalaryChange;
+import com.portfolio.hrpayroll.payroll.run.PayrollMonths;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -53,7 +58,6 @@ import org.springframework.transaction.annotation.Transactional;
  */
 @Service
 public class EmployeeService {
-    private static final ZoneId COMPANY_ZONE = ZoneId.of("Asia/Kuala_Lumpur");
     private static final String TARGET = "EMPLOYEE";
 
     private final EmployeeRepository employees;
@@ -62,12 +66,19 @@ public class EmployeeService {
     private final PasswordEncoder encoder;
     private final AuditService audit;
     private final Clock clock;
+    private final CompanyTime companyTime;
     private final JdbcClient jdbc;
+    private final OvertimeRevalidation revalidation;
+    private final PayrollMonthGuard monthGuard;
 
     public EmployeeService(EmployeeRepository employees, SalaryVersionRepository salaries,
                            UserIdentityRepository identities, PasswordEncoder encoder, AuditService audit,
-                           Clock clock, JdbcClient jdbc) {
+                           Clock clock, JdbcClient jdbc, OvertimeRevalidation revalidation, CompanyTime companyTime,
+                           PayrollMonthGuard monthGuard) {
+        this.monthGuard = monthGuard;
+        this.companyTime = companyTime;
         this.jdbc = jdbc;
+        this.revalidation = revalidation;
         this.employees = employees;
         this.salaries = salaries;
         this.identities = identities;
@@ -179,6 +190,37 @@ public class EmployeeService {
         }
     }
 
+    /**
+     * A changed join date or last working day must not put a scheduled substitute day (D-66) outside inclusive employment:
+     * a day equal to the new boundary is valid, one day outside is refused. Runs under the employee row lock that
+     * scheduling also takes, so a scheduling and a date correction can never both commit an invalid state.
+     */
+    private void assertSubstituteDaysStayWithinEmployment(UUID id, Employee e, LocalDate newJoin, LocalDate newLast) {
+        Map<String, String> conflicts = new LinkedHashMap<>();
+        if (!Objects.equals(e.joinDate, newJoin)) {
+            List<String> before = jdbc.sql("select scheduled_date::text from employee_substitute_holiday where employee_id = :e "
+                            + "and scheduled_date < :j order by scheduled_date")
+                    .param("e", id).param("j", newJoin).query(String.class).list();
+            if (!before.isEmpty()) {
+                conflicts.put("joinDate", "A scheduled substitute holiday falls before this join date: "
+                        + String.join("; ", before) + ". Reschedule it first.");
+            }
+        }
+        if (newLast != null && !Objects.equals(e.lastWorkingDay, newLast)) {
+            List<String> after = jdbc.sql("select scheduled_date::text from employee_substitute_holiday where employee_id = :e "
+                            + "and scheduled_date > :l order by scheduled_date")
+                    .param("e", id).param("l", newLast).query(String.class).list();
+            if (!after.isEmpty()) {
+                conflicts.put("lastWorkingDay", "A scheduled substitute holiday falls after this last working day: "
+                        + String.join("; ", after) + ". Reschedule it first.");
+            }
+        }
+        if (!conflicts.isEmpty()) {
+            throw new ConflictException("The employment dates conflict with a scheduled substitute holiday. No change was "
+                    + "made.", conflicts);
+        }
+    }
+
     @Transactional
     public AdminEmployeeView update(UUID id, UpdateEmployeeRequest r, Actor actor) {
         // Row lock first: leave submissions lock the same row, so a date edit and a submission cannot interleave.
@@ -220,6 +262,18 @@ public class EmployeeService {
             throw new ValidationFailedException(errors);
         }
         assertLeaveStaysWithinEmployment(id, e, r.joinDate(), r.lastWorkingDay());
+        assertSubstituteDaysStayWithinEmployment(id, e, r.joinDate(), r.lastWorkingDay());
+        revalidation.assertOvertimeStaysWithinEmployment(id, e.employeeNo, e.joinDate, r.joinDate(), e.lastWorkingDay,
+                r.lastWorkingDay(), actor);
+        // The payroll month guard, after the employee lock and the revalidation (plan 5.3): a change to employment dates or
+        // the date of birth (age) touches every month from the earliest changed date to December.
+        LocalDate changedFrom = null;
+        if (!Objects.equals(e.joinDate, r.joinDate())) changedFrom = earliest(changedFrom, e.joinDate, r.joinDate());
+        if (!Objects.equals(e.lastWorkingDay, r.lastWorkingDay())) changedFrom = earliest(changedFrom, e.lastWorkingDay, r.lastWorkingDay());
+        if (!Objects.equals(e.dateOfBirth, r.dateOfBirth())) changedFrom = LocalDate.of(2026, 1, 1);
+        if (changedFrom != null) {
+            monthGuard.assertMonthsOpen(PayrollMonths.from(changedFrom), PayrollMonthGuard.Change.EMPLOYMENT_DATES);
+        }
 
         TaxDeclarations newDecl = new TaxDeclarations(r.taxResidency(), r.maritalStatus(), r.dependants());
         Map<String, Object> changes = new LinkedHashMap<>();
@@ -285,9 +339,19 @@ public class EmployeeService {
         return adminView(e, identity, salaries.findByEmployeeIdOrderByEffectiveFromDesc(id));
     }
 
+    private static LocalDate earliest(LocalDate current, LocalDate a, LocalDate b) {
+        LocalDate best = current;
+        for (LocalDate d : new LocalDate[] {a, b}) {
+            if (d != null && (best == null || d.isBefore(best))) best = d;
+        }
+        return best;
+    }
+
     @Transactional
     public AdminEmployeeView addSalaryVersion(UUID id, AddSalaryVersionRequest r, Actor actor) {
-        Employee e = employees.findById(id).orElseThrow(() -> new NotFoundException("Employee not found."));
+        // Row lock first (as in update): the overtime revalidation below must not interleave with an overtime
+        // submission or decision for the same employee.
+        Employee e = employees.findForUpdate(id).orElseThrow(() -> new NotFoundException("Employee not found."));
         UserIdentity identity = identities.findByEmployeeId(id)
                 .orElseThrow(() -> new IllegalStateException("Employee without a login identity"));
         Map<String, String> errors = new LinkedHashMap<>();
@@ -299,6 +363,11 @@ public class EmployeeService {
         if (!errors.isEmpty()) {
             throw new ValidationFailedException(errors);
         }
+        // A salary applies only from its effective month until the next salary; refuse it if that would make a pending
+        // or approved overtime entry unsupported (D-42, D-45). Nothing is written or audited as a success in that case.
+        revalidation.assertNoLiveEntryBecomesUnsupported(id, e.employeeNo,
+                new SalaryChange(r.effectiveFrom(), r.monthlyBasicSalary()), actor);
+        monthGuard.assertMonthsOpen(PayrollMonths.from(r.effectiveFrom()), PayrollMonthGuard.Change.SALARY_CHANGE);
         SalaryVersion version = new SalaryVersion(id, r.effectiveFrom(), r.monthlyBasicSalary(), r.reason().trim(),
                 Instant.now(clock), actor.userId());
         try {
@@ -438,7 +507,7 @@ public class EmployeeService {
     }
 
     private LocalDate today() {
-        return LocalDate.now(clock.withZone(COMPANY_ZONE));
+        return companyTime.today();
     }
 
     static LocalDate startOfMonth(LocalDate d) {

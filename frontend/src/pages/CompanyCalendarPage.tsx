@@ -1,14 +1,151 @@
 import { useState, type FormEvent } from 'react';
 import { ApiError, api } from '../api';
+import { useAuth } from '../auth';
 import { Empty, ErrorState, Field, Loading, useLoad } from '../components';
-import type { Holiday } from '../types';
+import type { BindingResult, Holiday, HolidayType, MandatoryKind } from '../types';
 
-/** Admin: company holidays for a year. Edits that would change existing requests are refused by the server. */
-export function CompanyCalendarPage() {
-  const [year, setYear] = useState(new Date().getFullYear());
-  const { data, error, loading, reload } = useLoad(() => api.holidays(year), [year]);
+/** Types an Admin may choose by hand; UNCLASSIFIED is legacy only and STATUTORY_SUBSTITUTE is derived by the system. */
+const SELECTABLE: { value: HolidayType; label: string }[] = [
+  { value: 'MANDATORY', label: 'Mandatory (one of the five)' },
+  { value: 'SELECTED_SIX', label: 'Selected (one of six)' },
+  { value: 'ADDITIONAL_FEDERAL', label: 'Additional federal' },
+  { value: 'OPTIONAL_COMPANY_PAID', label: 'Optional company-paid' },
+];
+const KINDS: { value: MandatoryKind; label: string }[] = [
+  { value: 'NATIONAL_DAY', label: 'National Day' },
+  { value: 'AGONG_BIRTHDAY', label: "Agong's birthday" },
+  { value: 'RULER_OR_FT_DAY', label: "Ruler's birthday / Federal Territory Day" },
+  { value: 'WORKERS_DAY', label: "Workers' Day" },
+  { value: 'MALAYSIA_DAY', label: 'Malaysia Day' },
+];
+const TYPE_LABEL: Record<HolidayType, string> = {
+  UNCLASSIFIED: 'Unclassified',
+  MANDATORY: 'Mandatory',
+  SELECTED_SIX: 'Selected',
+  ADDITIONAL_FEDERAL: 'Additional federal',
+  OPTIONAL_COMPANY_PAID: 'Optional company-paid',
+  STATUTORY_SUBSTITUTE: 'Statutory replacement day',
+};
+
+/**
+ * A binding Federal holiday or an optional-event adoption (D-63, D-69). Both change existing records in one step (leave is
+ * recounted, substitute entitlements are created, conflicting overtime is invalidated), so the Admin must confirm, and the
+ * server's counts of what changed are shown afterwards. The server's refusal (for example a locked payroll month) is shown as given.
+ */
+function ConsequentialHoliday(props: { kind: 'binding' | 'optional'; onDone: () => void }) {
+  const binding = props.kind === 'binding';
   const [date, setDate] = useState('');
   const [name, setName] = useState('');
+  const [confirmed, setConfirmed] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
+  const [result, setResult] = useState<BindingResult | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    setFailure(null);
+    setResult(null);
+    setBusy(true);
+    try {
+      const r = binding ? await api.recordBindingFederal(date, name.trim(), confirmed) : await api.adoptOptionalHoliday(date, name.trim(), confirmed);
+      setResult(r);
+      setConfirmed(false);
+      setDate('');
+      setName('');
+      props.onDone();
+    } catch (err) {
+      setFailure(err instanceof ApiError ? err.message : 'Something went wrong.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const id = binding ? 'binding' : 'optional';
+  return (
+    <form className="card" onSubmit={submit} noValidate aria-labelledby={`${id}-h`}>
+      <h2 id={`${id}-h`}>{binding ? 'Record a binding Federal holiday' : 'Adopt an optional State event'}</h2>
+      <p className="muted">
+        {binding
+          ? 'A binding additional Federal holiday can be recorded at any time, even in a Complete year.'
+          : 'Adopting an optional State event as a company-paid holiday needs the year to be Draft and every affected payroll month to be open.'}{' '}
+        Existing leave on that date is recounted, missing substitute-day entitlements are created and conflicting overtime is
+        invalidated, all at once.
+      </p>
+      <Field id={`${id}-date`} label={binding ? "Binding holiday date" : "Optional holiday date"}><input id={`${id}-date`} type="date" value={date} onChange={(e) => setDate(e.target.value)} /></Field>
+      <Field id={`${id}-name`} label={binding ? "Binding holiday name" : "Optional holiday name"}><input id={`${id}-name`} maxLength={100} value={name} onChange={(e) => setName(e.target.value)} /></Field>
+      <label>
+        <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} /> I confirm this change to existing leave, substitute days and overtime.
+      </label>
+      {failure && <p role="alert" className="field-error">{failure}</p>}
+      {result && (
+        <p role="status" className="state">
+          Recorded {result.holiday.name} on {result.holiday.date}: {result.leaveRecounted} leave request(s) recounted,{' '}
+          {result.entitlementsCreated} substitute entitlement(s) created, {result.overtimeInvalidated} overtime entry(ies)
+          invalidated, {result.substitutesDisplaced} substitute day(s) displaced.
+        </p>
+      )}
+      <div className="actions">
+        <button type="submit" className="button" disabled={busy || !confirmed || !date || !name.trim()}>
+          {binding ? 'Record binding holiday' : 'Adopt optional holiday'}
+        </button>
+      </div>
+    </form>
+  );
+}
+
+/**
+ * Admin: company holidays for a year, plus the year's Draft/Complete status. Overtime can be submitted only while the
+ * year is Complete; adding, deleting or moving a holiday needs Draft; a name-only correction is always allowed. Edits that
+ * would change existing leave or overtime are refused by the server.
+ */
+export function CompanyCalendarPage() {
+  const { user } = useAuth();
+  const isAdmin = user?.role === 'ADMIN';
+  const [year, setYear] = useState(new Date().getFullYear());
+  const { data, error, loading, reload } = useLoad(() => api.holidays(year), [year]);
+  const yearStatus = useLoad(() => api.calendarYear(year), [year]);
+  const [reopenReason, setReopenReason] = useState('');
+  const [noticeConfirmed, setNoticeConfirmed] = useState(false);
+  const [reasonError, setReasonError] = useState<string | null>(null);
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [statusFailure, setStatusFailure] = useState<string | null>(null);
+  const [statusBusy, setStatusBusy] = useState(false);
+  const complete = yearStatus.data?.status === 'COMPLETE';
+
+  async function changeStatus(action: () => Promise<unknown>, done: string) {
+    setStatusMessage(null);
+    setStatusFailure(null);
+    setStatusBusy(true);
+    try {
+      await action();
+      setStatusMessage(done);
+      setNoticeConfirmed(false);
+      setReopenReason('');
+      setReasonError(null);
+    } catch (err) {
+      setStatusFailure(err instanceof ApiError ? err.message : 'Something went wrong.');
+    } finally {
+      setStatusBusy(false);
+      yearStatus.reload();
+      reload();
+    }
+  }
+
+  async function reopen(e: FormEvent) {
+    e.preventDefault();
+    if (!reopenReason.trim()) {
+      setReasonError('A reason is required to reopen a year.');
+      return;
+    }
+    setReasonError(null);
+    await changeStatus(() => api.reopenCalendarYear(year, reopenReason.trim()), `The ${year} calendar was reopened.`);
+  }
+  const [date, setDate] = useState('');
+  const [name, setName] = useState('');
+  const [type, setType] = useState<HolidayType>('OPTIONAL_COMPANY_PAID');
+  const [kind, setKind] = useState<MandatoryKind>('NATIONAL_DAY');
+  const [classifyType, setClassifyType] = useState<HolidayType>('OPTIONAL_COMPANY_PAID');
+  const [classifyKind, setClassifyKind] = useState<MandatoryKind>('NATIONAL_DAY');
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [message, setMessage] = useState<string | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
@@ -37,7 +174,7 @@ export function CompanyCalendarPage() {
 
   async function add(e: FormEvent) {
     e.preventDefault();
-    if (await run(() => api.addHoliday(date, name), 'Holiday added.')) {
+    if (await run(() => api.addHoliday(date, name, type, type === 'MANDATORY' ? kind : null), 'Holiday added.')) {
       setDate('');
       setName('');
     }
@@ -61,6 +198,81 @@ export function CompanyCalendarPage() {
         <input type="number" aria-label="Calendar year" value={year} min={2000} max={2100} style={{ width: '6rem' }}
                onChange={(e) => setYear(Number(e.target.value) || year)} />
       </label>
+
+      <section className="card" aria-labelledby="year-status-h">
+        <h2 id="year-status-h">{year} calendar status</h2>
+        {yearStatus.loading && <p className="muted">Loading status…</p>}
+        {!yearStatus.loading && yearStatus.error != null && <p className="muted">The calendar status could not be loaded.</p>}
+        {!yearStatus.loading && !yearStatus.error && yearStatus.data && (
+          <>
+            <p>
+              <span className="badge">{complete ? 'Complete' : 'Draft'}</span>{' '}
+              {complete && yearStatus.data.completedByName && (
+                <span className="muted">
+                  marked Complete by {yearStatus.data.completedByName}
+                  {yearStatus.data.completedAt ? ` on ${new Date(yearStatus.data.completedAt).toLocaleDateString()}` : ''}
+                </span>
+              )}
+            </p>
+            <p className="muted">
+              Employees can submit overtime for a year only while it is <strong>Complete</strong>. Adding, deleting or moving
+              a holiday needs the year to be <strong>Draft</strong>; renaming a holiday is always allowed. Reopening does not
+              change overtime that was already submitted, but it blocks new submissions and approvals until the year is
+              Complete again.
+            </p>
+            {complete && yearStatus.data.legacyComplete && (
+              <p role="status" className="state state-error">
+                This year was marked Complete before holidays were classified, so overtime submission and approval stay
+                blocked. Reopen it, classify every holiday and mark it Complete again.
+              </p>
+            )}
+            {!complete && yearStatus.data.unclassifiedCount > 0 && (
+              <p className="muted">{yearStatus.data.unclassifiedCount} unclassified holiday(s) need a type before this year can be Complete.</p>
+            )}
+            {!complete && yearStatus.data.completionBlockers.length > 0 && (
+              <>
+                <p>Not ready to be marked Complete:</p>
+                <ul aria-label="Completion blockers">
+                  {yearStatus.data.completionBlockers.map((b) => <li key={b}>{b}</li>)}
+                </ul>
+              </>
+            )}
+            {complete && yearStatus.data.jurisdiction && (
+              <p className="muted">
+                Completed for {yearStatus.data.jurisdiction.replace(/_/g, ' ')}; the annual public-holiday notice was confirmed
+                {yearStatus.data.noticeDeclaredAt ? ` on ${new Date(yearStatus.data.noticeDeclaredAt).toLocaleDateString()}` : ''}.
+              </p>
+            )}
+            {isAdmin && !complete && (
+              <>
+                <label className="check">
+                  <input type="checkbox" checked={noticeConfirmed} onChange={(e) => setNoticeConfirmed(e.target.checked)} />{' '}
+                  I confirm the annual public-holiday notice for {year} has been reviewed against this calendar.
+                </label>
+                <div className="actions">
+                  <button type="button" className="button primary" disabled={statusBusy || !noticeConfirmed}
+                          onClick={() => changeStatus(() => api.completeCalendarYear(year, noticeConfirmed), `The ${year} calendar was marked Complete.`)}>
+                    Mark {year} Complete
+                  </button>
+                </div>
+              </>
+            )}
+            {isAdmin && complete && (
+              <form onSubmit={reopen} noValidate>
+                <Field id="reopen-reason" label="Reason for reopening" error={reasonError ?? undefined}>
+                  <input id="reopen-reason" maxLength={500} value={reopenReason}
+                         onChange={(e) => setReopenReason(e.target.value)} />
+                </Field>
+                <div className="actions">
+                  <button type="submit" className="button" disabled={statusBusy}>Reopen {year}</button>
+                </div>
+              </form>
+            )}
+          </>
+        )}
+        {statusMessage && <p role="status" className="state">{statusMessage}</p>}
+        {statusFailure && <p role="alert" className="state state-error">{statusFailure}</p>}
+      </section>
       {message && <p role="status" className="state">{message}</p>}
       {failure && <p role="alert" className="state state-error">{failure}</p>}
 
@@ -72,22 +284,37 @@ export function CompanyCalendarPage() {
         <Field id="holiday-name" label="Name" error={fieldErrors.name}>
           <input id="holiday-name" maxLength={100} value={name} onChange={(e) => setName(e.target.value)} />
         </Field>
+        <Field id="holiday-type" label="Type" error={fieldErrors.type}>
+          <select id="holiday-type" value={type} onChange={(e) => setType(e.target.value as HolidayType)}>
+            {SELECTABLE.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+          </select>
+        </Field>
+        {type === 'MANDATORY' && (
+          <Field id="holiday-kind" label="Mandatory category" error={fieldErrors.mandatoryKind}>
+            <select id="holiday-kind" value={kind} onChange={(e) => setKind(e.target.value as MandatoryKind)}>
+              {KINDS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+            </select>
+          </Field>
+        )}
         <div className="actions">
           <button type="submit" className="button primary" disabled={!date || !name.trim()}>Add holiday</button>
         </div>
       </form>
+
+      {isAdmin && <ConsequentialHoliday kind="binding" onDone={() => { reload(); yearStatus.reload(); }} />}
+      {isAdmin && <ConsequentialHoliday kind="optional" onDone={() => { reload(); yearStatus.reload(); }} />}
 
       {loading && <Loading label="Loading holidays…" />}
       {!loading && error != null && <ErrorState error={error} onRetry={reload} />}
       {!loading && !error && data && data.length === 0 && <Empty>No holidays are configured for {year}.</Empty>}
       {!loading && !error && data && data.length > 0 && (
         <table className="table">
-          <thead><tr><th>Date</th><th>Name</th><th /></tr></thead>
+          <thead><tr><th>Date</th><th>Name</th><th>Type</th><th /></tr></thead>
           <tbody>
             {data.map((h) =>
               editing?.id === h.id ? (
                 <tr key={h.id}>
-                  <td colSpan={3}>
+                  <td colSpan={4}>
                     <form onSubmit={saveEdit} className="search">
                       <input type="date" aria-label="Holiday date" value={editDate} onChange={(e) => setEditDate(e.target.value)} />
                       <input aria-label="Holiday name" maxLength={100} value={editName} onChange={(e) => setEditName(e.target.value)} />
@@ -101,14 +328,43 @@ export function CompanyCalendarPage() {
                   <td>{h.date}</td>
                   <td>{h.name}</td>
                   <td>
-                    <div className="actions">
-                      <button type="button" className="button" onClick={() => { setEditing(h); setEditDate(h.date); setEditName(h.name); }}>
-                        Edit {h.name}
-                      </button>
-                      <button type="button" className="button" onClick={() => run(() => api.removeHoliday(h), 'Holiday removed.')}>
-                        Remove {h.name}
-                      </button>
-                    </div>
+                    {TYPE_LABEL[h.type]}
+                    {h.type === 'MANDATORY' && h.mandatoryKind ? ` · ${KINDS.find((k) => k.value === h.mandatoryKind)?.label ?? ''}` : ''}
+                    {h.type === 'STATUTORY_SUBSTITUTE' && (
+                      <span className="muted"> (automatic, {h.replacementReason === 'OVERLAP' ? 'overlapping holiday' : 'Sunday rest day'})</span>
+                    )}
+                  </td>
+                  <td>
+                    {h.type === 'STATUTORY_SUBSTITUTE' ? (
+                      <span className="muted">Managed automatically</span>
+                    ) : (
+                      <div className="actions">
+                        {h.type === 'UNCLASSIFIED' && isAdmin && (
+                          <>
+                            <select aria-label={`Type for ${h.name}`} value={classifyType}
+                                    onChange={(e) => setClassifyType(e.target.value as HolidayType)}>
+                              {SELECTABLE.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                            </select>
+                            {classifyType === 'MANDATORY' && (
+                              <select aria-label={`Category for ${h.name}`} value={classifyKind}
+                                      onChange={(e) => setClassifyKind(e.target.value as MandatoryKind)}>
+                                {KINDS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                              </select>
+                            )}
+                            <button type="button" className="button"
+                                    onClick={() => run(() => api.classifyHoliday(h, classifyType, classifyType === 'MANDATORY' ? classifyKind : null), 'Holiday classified.').then(() => yearStatus.reload())}>
+                              Classify {h.name}
+                            </button>
+                          </>
+                        )}
+                        <button type="button" className="button" onClick={() => { setEditing(h); setEditDate(h.date); setEditName(h.name); }}>
+                          Edit {h.name}
+                        </button>
+                        <button type="button" className="button" onClick={() => run(() => api.removeHoliday(h), 'Holiday removed.')}>
+                          Remove {h.name}
+                        </button>
+                      </div>
+                    )}
                   </td>
                 </tr>
               ),

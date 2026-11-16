@@ -72,9 +72,42 @@ class SecurityConfig {
                         .requestMatchers(HttpMethod.POST, "/api/leave/requests").hasAnyRole("EMPLOYEE", "PAYROLL_OFFICER")
                         .requestMatchers(HttpMethod.GET, "/api/leave/requests").hasAnyRole("ADMIN", "PAYROLL_OFFICER")
                         .requestMatchers("/api/approvals", "/api/approvals/**").hasAnyRole("ADMIN", "PAYROLL_OFFICER")
+                        // Payroll Step 4: substitute days. Admin and Officer read all, only the Admin schedules; the
+                        // own-entitlement read is under /api/leave/my above.
+                        .requestMatchers(HttpMethod.GET, "/api/substitute-holidays").hasAnyRole("ADMIN", "PAYROLL_OFFICER")
+                        .requestMatchers("/api/substitute-holidays/**").hasRole("ADMIN")
                         .requestMatchers(HttpMethod.GET, "/api/leave/holidays").authenticated()
                         .requestMatchers("/api/leave/holidays/**", "/api/leave/holidays", "/api/leave/allocations/**",
                                 "/api/leave/allocations").hasRole("ADMIN")
+                        // Payroll Step 1: own declarations (Employee, and the Officer as an employee; never the Admin).
+                        .requestMatchers(HttpMethod.GET, "/api/me/jurisdiction", "/api/me/tax-declaration",
+                                "/api/me/contribution-history").hasAnyRole("EMPLOYEE", "PAYROLL_OFFICER")
+                        // Payroll company settings: Admin and Officer read, Admin writes. Every other /api/payroll
+                        // path is Admin-only until the step that adds it names its own rules (deny by default).
+                        .requestMatchers(HttpMethod.GET, "/api/payroll/settings", "/api/payroll/forfeiture-policy")
+                        .hasAnyRole("ADMIN", "PAYROLL_OFFICER")
+                        // Payroll Step 9: Draft runs. The Officer prepares and calculates (the Admin cannot); Admin and Officer read.
+                        .requestMatchers(HttpMethod.POST, "/api/payroll/runs/*", "/api/payroll/runs/*/calculate")
+                        .hasRole("PAYROLL_OFFICER")
+                        .requestMatchers(HttpMethod.GET, "/api/payroll/runs/*/revisions", "/api/payroll/runs/*/compare/*/*",
+                                "/api/payroll/runs/*/readiness")
+                        .hasAnyRole("ADMIN", "PAYROLL_OFFICER")
+                        // Payroll Step 11: management views (Admin and Officer, masked for the Officer) and the Employee's own
+                        // Paid-only payslip data (the Officer as an employee; never the Admin, who has no employee record).
+                        .requestMatchers(HttpMethod.GET, "/api/payroll/runs", "/api/payroll/runs/*", "/api/payroll/runs/*/employees/*",
+                                "/api/payroll/runs/*/summary.csv")
+                        .hasAnyRole("ADMIN", "PAYROLL_OFFICER")
+                        .requestMatchers(HttpMethod.GET, "/api/me/payslips", "/api/me/payslips/*", "/api/me/payslips/*/document")
+                        .hasAnyRole("EMPLOYEE", "PAYROLL_OFFICER")
+                        // Payroll Step 10: the Officer declares the month-end inputs and submits; the Admin declares the
+                        // unsupported wage items and sends back, approves, reopens and records payment.
+                        .requestMatchers(HttpMethod.POST, "/api/payroll/runs/*/declarations/month-end-inputs", "/api/payroll/runs/*/submit")
+                        .hasRole("PAYROLL_OFFICER")
+                        .requestMatchers(HttpMethod.POST, "/api/payroll/runs/*/declarations/unsupported-wage-items",
+                                "/api/payroll/runs/*/send-back", "/api/payroll/runs/*/approve", "/api/payroll/runs/*/reopen",
+                                "/api/payroll/runs/*/record-payment")
+                        .hasRole("ADMIN")
+                        .requestMatchers("/api/payroll/**").hasRole("ADMIN")
                         .anyRequest().authenticated())
                 .oauth2ResourceServer(oauth -> oauth
                         .jwt(jwt -> jwt.jwtAuthenticationConverter(converter))

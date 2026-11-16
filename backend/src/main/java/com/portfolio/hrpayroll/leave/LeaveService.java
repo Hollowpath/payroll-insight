@@ -2,6 +2,7 @@ package com.portfolio.hrpayroll.leave;
 
 import com.portfolio.hrpayroll.audit.Actor;
 import com.portfolio.hrpayroll.audit.AuditService;
+import com.portfolio.hrpayroll.notification.RequestNotifications;
 import com.portfolio.hrpayroll.common.ApiExceptions.ConflictException;
 import com.portfolio.hrpayroll.common.ApiExceptions.NotFoundException;
 import com.portfolio.hrpayroll.common.ApiExceptions.ValidationFailedException;
@@ -64,9 +65,14 @@ public class LeaveService {
     private final PayrollMonthGuard monthGuard;
     private final PlatformTransactionManager txManager;
     private final Clock clock;
+    private final RequestNotifications notifications;
+    private final SubstituteHolidayService substitutes;
 
     public LeaveService(JdbcClient jdbc, AuditService audit, AllocationService allocations,
-                        PayrollMonthGuard monthGuard, PlatformTransactionManager txManager, Clock clock) {
+                        PayrollMonthGuard monthGuard, PlatformTransactionManager txManager, Clock clock,
+                        RequestNotifications notifications, SubstituteHolidayService substitutes) {
+        this.substitutes = substitutes;
+        this.notifications = notifications;
         this.jdbc = jdbc;
         this.audit = audit;
         this.allocations = allocations;
@@ -87,7 +93,8 @@ public class LeaveService {
     @Transactional(readOnly = true)
     public Preview preview(AppPrincipal p, LeaveType type, LocalDate start, LocalDate end) {
         validateRange(type, start, end);
-        SortedMap<YearMonth, Integer> byMonth = LeaveCalendar.countByMonth(start, end, holidaysBetween(start, end));
+        SortedMap<YearMonth, Integer> byMonth = LeaveCalendar.countByMonth(start, end,
+                nonWorkingDates(p.employeeId(), start, end));
         int counted = LeaveCalendar.total(byMonth);
         Balance balance = allocations.computeBalance(p.employeeId(), start.getYear());
         Integer after = type == LeaveType.ANNUAL ? balance.available() - counted : null;
@@ -98,7 +105,8 @@ public class LeaveService {
     @Transactional(readOnly = true)
     public ApprovalsView approvals(AppPrincipal p, LeaveStatus status) {
         Role requesterRole = requesterRoleDecidedBy(p.role());
-        return new ApprovalsView(listByRequesterRole(requesterRole, status), pendingCount(requesterRole));
+        return new ApprovalsView(listByRequesterRole(requesterRole, status), pendingCount(requesterRole),
+                overtimePendingCount(requesterRole));
     }
 
     /** Management listing: the Admin sees every request, the Payroll Officer sees Employees' requests. */
@@ -125,6 +133,13 @@ public class LeaveService {
     private long pendingCount(Role requesterRole) {
         return jdbc.sql("select count(*) from leave_request r join user_identity u on u.employee_id = r.employee_id "
                 + "where r.status = 'PENDING' and u.role = :role").param("role", requesterRole.name())
+                .query(Long.class).single();
+    }
+
+    /** Pending overtime entries the caller may decide: kept separate so the leave count keeps its meaning. */
+    private long overtimePendingCount(Role requesterRole) {
+        return jdbc.sql("select count(*) from overtime_entry o join user_identity u on u.employee_id = o.employee_id "
+                + "where o.status = 'PENDING' and u.role = :role").param("role", requesterRole.name())
                 .query(Long.class).single();
     }
 
@@ -159,7 +174,8 @@ public class LeaveService {
         }
         if (!errors.isEmpty()) throw new ValidationFailedException(errors);
 
-        SortedMap<YearMonth, Integer> byMonth = LeaveCalendar.countByMonth(start, end, holidaysBetween(start, end));
+        SortedMap<YearMonth, Integer> byMonth = LeaveCalendar.countByMonth(start, end,
+                nonWorkingDates(employeeId, start, end));
         int counted = LeaveCalendar.total(byMonth);
         if (counted == 0) {
             throw new ValidationFailedException("startDate",
@@ -210,6 +226,7 @@ public class LeaveService {
         summary.put("endDate", end.toString());
         summary.put("countedDays", counted);
         audit.record(p.asActor(), "LEAVE_SUBMITTED", "LEAVE_REQUEST", id, summary);
+        notifications.submitted(RequestNotifications.Kind.LEAVE, p, id, leaveDetails(type, start, end, counted));
         return load(id);
     }
 
@@ -236,11 +253,19 @@ public class LeaveService {
                         + "where id = :id and status = 'PENDING'").param("t", now).param("id", id).update();
         if (updated != 1) throw new ConflictException("This request was changed by someone else.");
         audit.record(p.asActor(), "LEAVE_CANCELLED", "LEAVE_REQUEST", id, summary(row, null));
+        notifications.cancelled(p, id, leaveDetails(row.type, row.start, row.end, row.counted));
         return load(id);
     }
 
     @Transactional
     public LeaveRequestView decide(AppPrincipal p, UUID id, boolean approve, String reason) {
+        // Canonical order: shared calendar lock, the employee's row, then the request row. A binding holiday that recounts
+        // this request holds the calendar lock exclusively, so a decision is serialized with it.
+        UUID requesterEmployee = jdbc.sql("select employee_id from leave_request where id = :id").param("id", id)
+                .query(UUID.class).optional().orElseThrow(() -> new NotFoundException("Leave request not found."));
+        lockCalendarShared();
+        jdbc.sql("select id from employee where id = :e for update").param("e", requesterEmployee).query(UUID.class)
+                .optional().orElseThrow(() -> new NotFoundException("Employee not found."));
         Row row = lockRow(id);
         Role requesterRole = jdbc.sql("select role from user_identity where employee_id = :e")
                 .param("e", row.employeeId).query(String.class).single().transform(Role::valueOf);
@@ -270,7 +295,23 @@ public class LeaveService {
         if (updated != 1) throw new ConflictException("This request was changed by someone else. Refresh the list.");
         audit.record(p.asActor(), approve ? "LEAVE_APPROVED" : "LEAVE_REJECTED", "LEAVE_REQUEST", id,
                 summary(row, cleanReason));
+        if (approve && row.type == LeaveType.ANNUAL) {
+            // D-62: a paid holiday inside approved annual leave creates the employee's substitute entitlement.
+            substitutes.createForApprovedAnnualLeave(row.employeeId, id, row.start, row.end, p.asActor());
+        }
+        notifications.decided(RequestNotifications.Kind.LEAVE, p, row.employeeId, id, approve,
+                leaveDetails(row.type, row.start, row.end, row.counted));
         return load(id);
+    }
+
+    /** The only leave facts a notification carries: no reason, decision note, sensitive or government identifier, or contact. */
+    private static Map<String, Object> leaveDetails(LeaveType type, LocalDate start, LocalDate end, int counted) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("leaveType", type.name());
+        m.put("startDate", start.toString());
+        m.put("endDate", end.toString());
+        m.put("countedDays", counted);
+        return m;
     }
 
     /** Refused attempts are audited in their own transaction so the record survives the rollback of the attempt. */
@@ -330,9 +371,14 @@ public class LeaveService {
                 .param("k", HolidayService.CALENDAR_LOCK_KEY).query(Long.class).single();
     }
 
-    private Set<LocalDate> holidaysBetween(LocalDate start, LocalDate end) {
-        return new HashSet<>(jdbc.sql("select holiday_date from holiday where holiday_date between :s and :e")
+    /** Company holidays plus this employee's scheduled substitute days: neither is a counted working day (D-62, D-66). */
+    private Set<LocalDate> nonWorkingDates(UUID employeeId, LocalDate start, LocalDate end) {
+        Set<LocalDate> dates = new HashSet<>(jdbc.sql("select holiday_date from holiday where holiday_date between :s and :e")
                 .param("s", start).param("e", end).query((rs, n) -> rs.getObject(1, LocalDate.class)).list());
+        if (employeeId != null) {
+            dates.addAll(substitutes.scheduledDates(employeeId, start, end));
+        }
+        return dates;
     }
 
     private Set<YearMonth> months(UUID requestId) {

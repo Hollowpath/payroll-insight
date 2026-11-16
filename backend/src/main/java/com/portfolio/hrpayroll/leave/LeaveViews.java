@@ -30,9 +30,11 @@ public final class LeaveViews {
 
     public record Preview(int countedDays, List<MonthCount> months, Balance balance, Integer availableAfter) {}
 
-    public record ApprovalsView(List<LeaveRequestView> items, long pendingCount) {}
+    public record ApprovalsView(List<LeaveRequestView> items, long pendingCount, long overtimePendingCount) {}
 
-    public record HolidayView(UUID id, LocalDate date, String name, long version) {}
+    /** A calendar entry: its D-60 type, the mandatory category (MANDATORY only) and, for a derived replacement, its origin. */
+    public record HolidayView(UUID id, LocalDate date, String name, long version, HolidayType type,
+                              MandatoryKind mandatoryKind, UUID replacesHolidayId, String replacementReason) {}
 
     public record AllocationRow(UUID employeeId, String employeeNo, String employeeName, Role role, LocalDate joinDate,
                                 LocalDate lastWorkingDay, Balance balance) {}

@@ -148,7 +148,7 @@ describe('role-appropriate navigation', () => {
     });
     await signIn();
     const nav = await screen.findByRole('navigation', { name: 'Main' });
-    expect(within(nav).getAllByRole('link').map((l) => l.textContent)).toEqual(['My leave', 'My profile']); // Phase 2 added My leave
+    expect(within(nav).getAllByRole('link').map((l) => l.textContent)).toEqual(['My leave', 'Substitute days', 'Overtime', 'Payslips', 'My profile']); // Step 14 added Substitute days, Step 15 Payslips
     expect(await screen.findByRole('heading', { name: 'My profile' })).toBeInTheDocument();
     expect(await screen.findByText('********0002')).toBeInTheDocument();
     expect(screen.getByText(/profiles cannot be edited here/)).toBeInTheDocument();
@@ -413,5 +413,39 @@ describe('employee form', () => {
     expect(next).toBeDisabled();
     await user.click(screen.getByLabelText(/I have recorded the password/));
     await waitFor(() => expect(next).toBeEnabled());
+  });
+});
+
+describe('demo business-date banner', () => {
+  it('is shown on every page while a demonstration offset is active', async () => {
+    mockApi({
+      'POST /api/auth/login': loginAs(employee),
+      'GET /api/system/info': () => ({
+        status: 200,
+        body: { timeZone: 'Asia/Kuala_Lumpur', demoTimeActive: true, businessNow: '2026-01-15T02:00:00Z', businessDate: '2026-01-15' },
+      }),
+    });
+    await signIn();
+    expect(await screen.findByText(/Demo business date: 2026-01-15/)).toBeInTheDocument();
+  });
+
+  it('is absent in real time, and a failed lookup never breaks the shell', async () => {
+    mockApi({
+      'POST /api/auth/login': loginAs(employee),
+      'GET /api/system/info': () => ({ status: 200, body: { timeZone: 'Asia/Kuala_Lumpur', demoTimeActive: false } }),
+    });
+    await signIn();
+    await screen.findByRole('navigation', { name: 'Main' });
+    expect(screen.queryByText(/Demo business date/)).not.toBeInTheDocument();
+  });
+
+  it('ignores a server error from the lookup', async () => {
+    mockApi({
+      'POST /api/auth/login': loginAs(employee),
+      'GET /api/system/info': () => ({ status: 500, body: { title: 'Unexpected error' } }),
+    });
+    await signIn();
+    await screen.findByRole('navigation', { name: 'Main' });
+    expect(screen.queryByText(/Demo business date/)).not.toBeInTheDocument();
   });
 });

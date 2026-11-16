@@ -193,6 +193,7 @@ describe('approvals inbox', () => {
       'POST /api/auth/login': loginAs(officer),
       'GET /api/employees': () => ({ status: 200, body: { items: [], page: 0, size: 20, totalElements: 0, totalPages: 0 } }),
       'GET /api/approvals': () => ({ status: 200, body: { items: [request()], pendingCount: 1 } }),
+      'GET /api/overtime/approvals': () => ({ status: 200, body: { items: [], pendingCount: 0 } }),
       'POST /api/approvals/r1/reject': () => ({ status: 409, body: { title: 'Conflict', detail: 'This request has already been cancelled. Refresh the list.' } }),
     });
     const user = start('/approvals');
@@ -208,6 +209,7 @@ describe('approvals inbox', () => {
       'POST /api/auth/login': loginAs(officer),
       'GET /api/employees': () => ({ status: 200, body: { items: [], page: 0, size: 20, totalElements: 0, totalPages: 0 } }),
       'GET /api/approvals': () => ({ status: 200, body: { items: [request()], pendingCount: 1 } }),
+      'GET /api/overtime/approvals': () => ({ status: 200, body: { items: [], pendingCount: 0 } }),
     });
     const user = start('/approvals');
     await signIn(user);

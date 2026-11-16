@@ -10,7 +10,7 @@ import com.portfolio.hrpayroll.security.AppPrincipal;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
-import java.time.Clock;
+import com.portfolio.hrpayroll.common.CompanyTime;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
@@ -33,19 +33,19 @@ import org.springframework.web.bind.annotation.RestController;
 class LeaveController {
     private final LeaveService leave;
     private final AllocationService allocations;
-    private final Clock clock;
+    private final CompanyTime companyTime;
 
-    LeaveController(LeaveService leave, AllocationService allocations, Clock clock) {
+    LeaveController(LeaveService leave, AllocationService allocations, CompanyTime companyTime) {
         this.leave = leave;
         this.allocations = allocations;
-        this.clock = clock;
+        this.companyTime = companyTime;
     }
 
     @GetMapping("/api/leave/my/balance")
     @PreAuthorize("hasAnyRole('EMPLOYEE','PAYROLL_OFFICER')")
     @Operation(summary = "Own annual-leave balance for a calendar year (entitlement, used, reserved, available)")
     Balance balance(@AuthenticationPrincipal AppPrincipal p, @RequestParam(required = false) Integer year) {
-        return allocations.balance(p.employeeId(), year != null ? year : LocalDate.now(clock).getYear());
+        return allocations.balance(p.employeeId(), year != null ? year : companyTime.today().getYear());
     }
 
     @GetMapping("/api/leave/my/requests")

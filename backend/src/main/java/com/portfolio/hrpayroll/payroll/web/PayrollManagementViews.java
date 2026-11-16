@@ -1,0 +1,61 @@
+package com.portfolio.hrpayroll.payroll.web;
+
+import com.portfolio.hrpayroll.payroll.run.PayrollRunViews.Totals;
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import tools.jackson.databind.JsonNode;
+
+/** Response shapes for the payroll management views (Admin and Payroll Officer) and the Employee's own Paid-only API. */
+public final class PayrollManagementViews {
+    private PayrollManagementViews() {}
+
+    /**
+     * One run. {@code displayedRevisionNo} is the approved revision when there is one, else the current one. The totals are
+     * whole-run sums of the displayed revision's INCLUDED employees.
+     */
+    public record RunSummary(UUID id, String wageMonth, String status, LocalDate intendedPaymentDate, Integer displayedRevisionNo,
+                             long includedEmployees, long blockedEmployees, Totals totals, Instant submittedAt, Instant approvedAt,
+                             Instant paidAt, LocalDate actualPaymentDate, boolean registerOverdue, boolean hasActiveRegisterRecord,
+                             String blockedReason, boolean csvAvailable) {}
+
+    public record RunListView(List<RunSummary> runs) {}
+
+    /** A BLOCKED employee has a reason code and no amount. */
+    public record EmployeeLine(UUID employeeId, String employeeNo, String fullName, String status, String blockedReasonCode,
+                               BigDecimal gross, BigDecimal totalDeductions, BigDecimal netPay, BigDecimal employerTotal) {}
+
+    public record RunDetailView(RunSummary run, List<EmployeeLine> employees) {}
+
+    public record ComponentView(String code, String side, BigDecimal amount, JsonNode facts) {}
+
+    /**
+     * One employee of one run. {@code employeeNo}, {@code fullName} and {@code identitySuffix} are the immutable snapshot
+     * values of the displayed revision (what the payslip and the register print); they never change when the live employee
+     * record does. {@code currentIdentityNumber} is a separate, explicitly current-profile field read from the live employee
+     * record: the Admin gets the full number (D-20), the Officer a masked one. {@code result} is the calculated result
+     * exactly as the revision stored it, and {@code components} are the normalized lines.
+     */
+    public record EmployeeBreakdownView(UUID runId, String wageMonth, String runStatus, int revisionNo, UUID employeeId, String employeeNo,
+                                        String fullName, String identitySuffix, String currentIdentityNumber, Map<String, Object> result,
+                                        List<ComponentView> components) {}
+
+    /** The Employee's own list: Paid months only; {@code documentStatus} is PENDING until the PDF is issued, then READY. */
+    public record OwnPayslipSummary(UUID runId, String wageMonth, LocalDate actualPaymentDate, BigDecimal gross, BigDecimal totalDeductions,
+                                    BigDecimal netPay, String documentStatus) {}
+
+    public record OwnPayslipList(List<OwnPayslipSummary> payslips) {}
+
+    /**
+     * The Employee's own Paid month (D-70): employer, identity as printed, the day counts and proration, earnings, every
+     * deduction, net pay and the informational employer section. Rule identifiers and calculation intermediates stay in the
+     * internal snapshot (D-75).
+     */
+    public record OwnPayslipView(UUID runId, String wageMonth, LocalDate actualPaymentDate, String employerName, String employeeNo,
+                                 String fullName, String identitySuffix, Map<String, Object> dayCounts, Map<String, Object> earnings,
+                                 Map<String, Object> deductions, String totalDeductions, String netPay,
+                                 Map<String, Object> employerContributionsInformational) {}
+}

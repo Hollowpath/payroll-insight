@@ -3,7 +3,12 @@ import type {
   AllocationRow,
   ApprovalsView,
   Balance,
+  CalendarYearView,
+  ClassificationView,
   Holiday,
+  HolidayType,
+  MandatoryKind,
+  SystemInfo,
   LeavePreview,
   LeaveRequestView,
   LeaveType,
@@ -14,66 +19,35 @@ import type {
   LoginResponse,
   Me,
   OfficerEmployeeView,
+  OvertimeApprovalView,
+  OvertimeApprovalsView,
+  OvertimeEntryView,
   PageView,
+  BindingResult,
+  CompanyJurisdiction,
+  ForfeiturePolicy,
+  GlossaryStatus,
+  PayrollEmployeeBreakdown,
+  PayrollSettings,
+  NotificationItem,
+  NotificationList,
+  OwnPayslip,
+  OwnPayslipList,
+  PayrollComparison,
+  PayrollReadiness,
+  PayrollRevisions,
+  SubstituteHoliday,
+  PayrollRunAction,
+  PayrollRunDetail,
+  PayrollRunList,
+  PayrollDeclaration,
   SelfProfileView,
 } from './types';
 
-/** A failed API call in the backend's single problem shape. */
-export class ApiError extends Error {
-  readonly status: number;
-  readonly title: string;
-  readonly fieldErrors: Record<string, string>;
+import { ApiError, idempotent, json, request, requestBlob, setAccessToken, setUnauthorizedHandler } from './http';
 
-  constructor(status: number, title: string, detail: string, fieldErrors: Record<string, string> = {}) {
-    super(detail || title);
-    this.status = status;
-    this.title = title;
-    this.fieldErrors = fieldErrors;
-  }
-}
-
-// The bearer token lives only in memory: it is not written to local/session storage and is lost on reload.
-let accessToken: string | null = null;
-let onUnauthorized: (() => void) | null = null;
-
-export function setAccessToken(token: string | null): void {
-  accessToken = token;
-}
-
-export function setUnauthorizedHandler(handler: (() => void) | null): void {
-  onUnauthorized = handler;
-}
-
-async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const headers = new Headers(init.headers);
-  headers.set('Accept', 'application/json');
-  if (init.body) headers.set('Content-Type', 'application/json');
-  if (accessToken) headers.set('Authorization', `Bearer ${accessToken}`);
-
-  let response: Response;
-  try {
-    response = await fetch(`/api${path}`, { ...init, headers });
-  } catch {
-    throw new ApiError(0, 'Network error', 'The server could not be reached. Is the backend running?');
-  }
-
-  if (response.status === 401 && accessToken) {
-    onUnauthorized?.();
-  }
-  if (!response.ok) {
-    let body: { title?: string; detail?: string; errors?: Record<string, string> } = {};
-    try {
-      body = await response.json();
-    } catch {
-      /* non-JSON error body */
-    }
-    throw new ApiError(response.status, body.title ?? 'Request failed', body.detail ?? 'The request failed.', body.errors);
-  }
-  if (response.status === 204) return undefined as T;
-  return (await response.json()) as T;
-}
-
-const json = (value: unknown): RequestInit => ({ body: JSON.stringify(value) });
+export { ApiError, setAccessToken, setUnauthorizedHandler };
+export type { Downloaded } from './http';
 
 export const api = {
   login: (email: string, password: string) =>
@@ -93,15 +67,30 @@ export const api = {
   addSalary: (id: string, body: Record<string, unknown>) =>
     request<AdminEmployeeView>(`/employees/${id}/salary-versions`, { method: 'POST', ...json(body) }),
   audit: (id: string) => request<AuditEntry[]>(`/employees/${id}/audit`),
+  myClassification: () => request<ClassificationView>('/me/classification'),
+  classification: (id: string) => request<ClassificationView>(`/employees/${id}/classification`),
+  declareClassification: (id: string, body: Record<string, unknown>) =>
+    request<ClassificationView>(`/employees/${id}/classification`, { method: 'POST', ...json(body) }),
 
   // Phase 2
   holidays: (year: number) => request<Holiday[]>(`/leave/holidays?year=${year}`),
-  addHoliday: (date: string, name: string) =>
-    request<Holiday>('/leave/holidays', { method: 'POST', ...json({ date, name }) }),
+  addHoliday: (date: string, name: string, type: HolidayType, mandatoryKind: MandatoryKind | null) =>
+    request<Holiday>('/leave/holidays', { method: 'POST', ...json({ date, name, type, mandatoryKind }) }),
   changeHoliday: (h: Holiday, date: string, name: string) =>
-    request<Holiday>(`/leave/holidays/${h.id}`, { method: 'PUT', ...json({ date, name, version: h.version }) }),
+    request<Holiday>(`/leave/holidays/${h.id}`, {
+      method: 'PUT',
+      ...json({ date, name, version: h.version, type: h.type, mandatoryKind: h.mandatoryKind }),
+    }),
+  classifyHoliday: (h: Holiday, type: HolidayType, mandatoryKind: MandatoryKind | null) =>
+    request<Holiday>(`/leave/holidays/${h.id}/classify`, { method: 'POST', ...json({ type, mandatoryKind, version: h.version }) }),
+  systemInfo: () => request<SystemInfo>('/system/info'),
   removeHoliday: (h: Holiday) =>
     request<void>(`/leave/holidays/${h.id}?version=${h.version}`, { method: 'DELETE' }),
+  calendarYear: (year: number) => request<CalendarYearView>(`/leave/calendar-years/${year}`),
+  completeCalendarYear: (year: number, noticeConfirmed: boolean) =>
+    request<CalendarYearView>(`/leave/calendar-years/${year}/complete`, { method: 'POST', ...json({ noticeConfirmed }) }),
+  reopenCalendarYear: (year: number, reason: string) =>
+    request<CalendarYearView>(`/leave/calendar-years/${year}/reopen`, { method: 'POST', ...json({ reason }) }),
   allocations: (year: number) => request<AllocationRow[]>(`/leave/allocations?year=${year}`),
   setAllocation: (employeeId: string, year: number, entitlementDays: number, reason: string, expectedVersion: number | null) =>
     request<Balance>(`/leave/allocations/${employeeId}/${year}`, {
@@ -122,4 +111,75 @@ export const api = {
     request<LeaveRequestView>(`/approvals/${id}/approve`, { method: 'POST', ...json({ reason }) }),
   reject: (id: string, reason: string) =>
     request<LeaveRequestView>(`/approvals/${id}/reject`, { method: 'POST', ...json({ reason }) }),
+
+  // Overtime
+  myOvertime: () => request<OvertimeEntryView[]>('/overtime/my/requests'),
+  submitOvertime: (workDate: string, minutes: number, reason: string) =>
+    request<OvertimeEntryView>('/overtime/requests', { method: 'POST', ...json({ workDate, minutes, reason }) }),
+  overtimeApprovals: (status: 'PENDING' | 'ALL') => request<OvertimeApprovalsView>(`/overtime/approvals?status=${status}`),
+  approveOvertime: (id: string, reason: string) =>
+    request<OvertimeApprovalView>(`/overtime/approvals/${id}/approve`, { method: 'POST', ...json({ reason }) }),
+  rejectOvertime: (id: string, reason: string) =>
+    request<OvertimeApprovalView>(`/overtime/approvals/${id}/reject`, { method: 'POST', ...json({ reason }) }),
+
+  // Payroll (Step 13: run list, readiness and the two declarations; the lifecycle transitions come later)
+  payrollRuns: () => request<PayrollRunList>('/payroll/runs'),
+  payrollRun: (month: string) => request<PayrollRunDetail>(`/payroll/runs/${month}`),
+  payrollReadiness: (month: string) => request<PayrollReadiness>(`/payroll/runs/${month}/readiness`),
+  preparePayrollRun: (month: string, intendedPaymentDate: string, key?: string) =>
+    request<PayrollRunAction>(`/payroll/runs/${month}`, idempotent({ method: 'POST', ...json({ intendedPaymentDate }) }, key)),
+  calculatePayrollRun: (month: string, key?: string) =>
+    request<PayrollRunAction>(`/payroll/runs/${month}/calculate`, idempotent({ method: 'POST' }, key)),
+  declareMonthEndInputs: (month: string) =>
+    request<PayrollDeclaration>(`/payroll/runs/${month}/declarations/month-end-inputs`, { method: 'POST' }),
+  declareUnsupportedWageItems: (month: string) =>
+    request<PayrollDeclaration>(`/payroll/runs/${month}/declarations/unsupported-wage-items`, { method: 'POST' }),
+  payrollCsv: (month: string) => requestBlob(`/payroll/runs/${month}/summary.csv`),
+
+  // Payroll lifecycle (Step 14). Every transition requires an Idempotency-Key, supplied by the caller's ActionKey.
+  submitPayrollRun: (month: string, key: string) =>
+    request<PayrollRunAction>(`/payroll/runs/${month}/submit`, idempotent({ method: 'POST' }, key)),
+  sendBackPayrollRun: (month: string, reason: string, key: string) =>
+    request<PayrollRunAction>(`/payroll/runs/${month}/send-back`, idempotent({ method: 'POST', ...json({ reason }) }, key)),
+  approvePayrollRun: (month: string, reviewedRevisionNo: number, key: string) =>
+    request<PayrollRunAction>(`/payroll/runs/${month}/approve`, idempotent({ method: 'POST', ...json({ reviewedRevisionNo }) }, key)),
+  reopenPayrollRun: (month: string, reason: string, key: string) =>
+    request<PayrollRunAction>(`/payroll/runs/${month}/reopen`, idempotent({ method: 'POST', ...json({ reason }) }, key)),
+  recordPayrollPayment: (month: string, actualPaymentDate: string, reference: string, key: string) =>
+    request<PayrollRunAction>(`/payroll/runs/${month}/record-payment`,
+      idempotent({ method: 'POST', ...json({ actualPaymentDate, reference: reference.trim() || null }) }, key)),
+  payrollRevisions: (month: string) => request<PayrollRevisions>(`/payroll/runs/${month}/revisions`),
+  comparePayrollRevisions: (month: string, a: number, b: number) =>
+    request<PayrollComparison>(`/payroll/runs/${month}/compare/${a}/${b}`),
+
+  // Calendar: binding and optional holidays; substitute days
+  recordBindingFederal: (date: string, name: string, confirmed: boolean) =>
+    request<BindingResult>('/leave/holidays/binding-federal', { method: 'POST', ...json({ date, name, confirmed }) }),
+  adoptOptionalHoliday: (date: string, name: string, confirmed: boolean) =>
+    request<BindingResult>('/leave/holidays/optional-adoption', { method: 'POST', ...json({ date, name, confirmed }) }),
+  substituteHolidays: (status?: string) =>
+    request<SubstituteHoliday[]>(`/substitute-holidays${status ? `?status=${encodeURIComponent(status)}` : ''}`),
+  mySubstituteHolidays: () => request<SubstituteHoliday[]>('/leave/my/substitute-holidays'),
+  scheduleSubstitute: (s: SubstituteHoliday, scheduledDate: string) =>
+    request<SubstituteHoliday>(`/substitute-holidays/${s.id}/schedule`, { method: 'POST', ...json({ scheduledDate, version: s.version }) }),
+
+  // Notifications
+  notifications: (limit = 50) => request<NotificationList>(`/notifications?limit=${limit}`),
+  markNotificationRead: (id: string) => request<NotificationItem>(`/notifications/${id}/read`, { method: 'POST' }),
+
+  // Employee self-service payslips
+  myPayslips: () => request<OwnPayslipList>('/me/payslips'),
+  myPayslip: (runId: string) => request<OwnPayslip>(`/me/payslips/${runId}`),
+  /** Never cached by the browser; the token travels only in the Authorization header. */
+  myPayslipPdf: (runId: string) => requestBlob(`/me/payslips/${runId}/document`, { cache: 'no-store' }, 'application/pdf'),
+
+  // Management employee breakdown and company payroll settings (Admin and Payroll Officer read; the Admin writes)
+  payrollBreakdown: (month: string, employeeId: string) => request<PayrollEmployeeBreakdown>(`/payroll/runs/${month}/employees/${employeeId}`),
+  payrollSettings: () => request<PayrollSettings>('/payroll/settings'),
+  savePayrollSettings: (employerName: string, workJurisdiction: CompanyJurisdiction, version: number | null) =>
+    request<PayrollSettings>('/payroll/settings', { method: 'PUT', ...json({ employerName, workJurisdiction, version }) }),
+  forfeiturePolicy: () => request<ForfeiturePolicy>('/payroll/forfeiture-policy'),
+  declareForfeiturePolicy: (applies: boolean) =>
+    request<ForfeiturePolicy>('/payroll/forfeiture-policy', { method: 'POST', ...json({ applies }) }),
+  glossaryStatus: () => request<GlossaryStatus>('/payroll/glossary-status'),
 };

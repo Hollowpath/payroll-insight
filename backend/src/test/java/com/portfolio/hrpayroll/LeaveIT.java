@@ -84,7 +84,7 @@ class LeaveIT extends IntegrationTestBase {
     }
 
     void addHoliday(String date, String name) throws Exception {
-        call(post("/api/leave/holidays"), admin, Map.of("date", date, "name", name), 201);
+        call(post("/api/leave/holidays"), admin, Map.of("date", date, "name", name, "type", "OPTIONAL_COMPANY_PAID"), 201);
     }
 
     long count(String sql) {
@@ -510,7 +510,7 @@ class LeaveIT extends IntegrationTestBase {
         addHoliday("2026-04-01", "Keep");
         String reqId = submit(empA, "ANNUAL", "2026-03-30", "2026-04-03", 201).get("id").asText(); // 4 days (1 Apr holiday)
         // Adding a holiday inside the request, removing the one it already excludes, and moving it are refused
-        call(post("/api/leave/holidays"), admin, Map.of("date", "2026-04-02", "name", "New"), 409);
+        call(post("/api/leave/holidays"), admin, Map.of("date", "2026-04-02", "name", "New", "type", "OPTIONAL_COMPANY_PAID"), 409);
         String holidayId = call(get("/api/leave/holidays?year=2026"), admin, null, 200).get(0).get("id").asText();
         call(delete("/api/leave/holidays/" + holidayId), admin, null, 409);
         call(put("/api/leave/holidays/" + holidayId), admin, Map.of("date", "2026-04-15", "name", "Moved"), 409);
@@ -520,7 +520,7 @@ class LeaveIT extends IntegrationTestBase {
         call(put("/api/leave/holidays/" + holidayId), admin, Map.of("date", "2026-04-01", "name", "Renamed"), 200);
         addHoliday("2026-04-04", "Saturday holiday");
         addHoliday("2026-05-01", "Unrelated");
-        call(post("/api/leave/holidays"), admin, Map.of("date", "2026-05-01", "name", "dup"), 409);
+        call(post("/api/leave/holidays"), admin, Map.of("date", "2026-05-01", "name", "Unrelated", "type", "OPTIONAL_COMPANY_PAID"), 409);
         // Once the request is rejected the dates are free and the calendar can change
         call(post("/api/approvals/" + reqId + "/reject"), officer, Map.of("reason", "calendar change"), 200);
         call(delete("/api/leave/holidays/" + holidayId), admin, null, 204);
@@ -546,7 +546,7 @@ class LeaveIT extends IntegrationTestBase {
                 Map.of("entitlementDays", 12, "reason", "x", "expectedVersion", 0))).isEqualTo(500);
         assertThat(status(put("/api/leave/allocations/" + acc.employeeBId() + "/2026"), admin,
                 Map.of("entitlementDays", 12, "reason", "x"))).isEqualTo(500);
-        assertThat(status(post("/api/leave/holidays"), admin, Map.of("date", "2026-09-01", "name", "x"))).isEqualTo(500);
+        assertThat(status(post("/api/leave/holidays"), admin, Map.of("date", "2026-09-01", "name", "x", "type", "OPTIONAL_COMPANY_PAID"))).isEqualTo(500);
 
         assertThat(count("select count(*) from audit_event")).isEqualTo(audits);
         assertThat(count("select count(*) from leave_request")).isEqualTo(2);
@@ -567,7 +567,7 @@ class LeaveIT extends IntegrationTestBase {
                 "DELETE FROM leave_request", "TRUNCATE leave_request CASCADE",
                 "DELETE FROM annual_leave_allocation", "TRUNCATE annual_leave_allocation CASCADE",
                 "UPDATE annual_leave_allocation_history SET reason = 'x'", "DELETE FROM annual_leave_allocation_history",
-                "UPDATE leave_request_month SET counted_days = 9", "DELETE FROM leave_request_month",
+                "UPDATE leave_request_month SET counted_days = 9",   // V8 lets a recount rebuild month rows by delete + insert only
                 "ALTER TABLE leave_request DISABLE TRIGGER ALL", "DROP TABLE holiday")) {
             DataAccessException e = assertThrows(DataAccessException.class, () -> jdbc.execute(sql), sql);
             assertThat(org.springframework.core.NestedExceptionUtils.getRootCause(e)).as(sql)

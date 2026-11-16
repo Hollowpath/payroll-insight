@@ -76,6 +76,30 @@ class LocalSeederIT extends IntegrationTestBase {
     }
 
     @Test
+    void seedingDeclaresTheSyntheticEmployeesAsStandardNonManualOnceAndAudited() throws Exception {
+        seeder.seed(file(), false);
+        String joined = "SELECT count(*) FROM employee_classification c JOIN employee e ON e.id = c.employee_id "
+                + "WHERE c.classification = 'STANDARD_NON_MANUAL' AND c.effective_from = e.join_date";
+        // Four employees (Officer and three Employees); the Admin has no employee record.
+        assertThat(OWNER_JDBC.queryForObject("SELECT count(*) FROM employee_classification", Long.class)).isEqualTo(4);
+        assertThat(OWNER_JDBC.queryForObject(joined, Long.class)).isEqualTo(4);
+        String declared = "SELECT count(*) FROM audit_event WHERE action = 'EMPLOYEE_CLASSIFICATION_DECLARED'";
+        assertThat(OWNER_JDBC.queryForObject(declared, Long.class)).isEqualTo(4);
+
+        // A second run adds nothing.
+        seeder.seed(file(), false);
+        assertThat(OWNER_JDBC.queryForObject("SELECT count(*) FROM employee_classification", Long.class)).isEqualTo(4);
+        assertThat(OWNER_JDBC.queryForObject(declared, Long.class)).isEqualTo(4);
+
+        // An employee seeded before classifications existed (no row) is declared on the next run; others are untouched.
+        OWNER_JDBC.execute("DELETE FROM employee_classification WHERE employee_id = "
+                + "(SELECT employee_id FROM user_identity WHERE email = 'employee.a@example.invalid')");
+        seeder.seed(file(), false);
+        assertThat(OWNER_JDBC.queryForObject("SELECT count(*) FROM employee_classification", Long.class)).isEqualTo(4);
+        assertThat(OWNER_JDBC.queryForObject(declared, Long.class)).isEqualTo(5);
+    }
+
+    @Test
     void emptyDatabaseWithAnExistingValidFileReusesTheRecordedPasswords() throws Exception {
         seeder.seed(file(), false);
         byte[] bytes = Files.readAllBytes(file());

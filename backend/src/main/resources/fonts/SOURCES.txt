@@ -1,0 +1,21 @@
+Bundled payslip fonts (used by PayslipRenderer; embedded in generated PDFs as subsets through Apache PDFBox).
+
+Family   : Noto Sans (Regular and Bold)
+Version  : 2.015 (name table "Version 2.015"; release tag NotoSans-v2.015, published 2024-11-20)
+Project  : the official Noto project, https://github.com/notofonts/latin-greek-cyrillic
+Release  : https://github.com/notofonts/latin-greek-cyrillic/releases/tag/NotoSans-v2.015
+Archive  : https://github.com/notofonts/latin-greek-cyrillic/releases/download/NotoSans-v2.015/NotoSans-v2.015.zip
+           SHA-256 of the archive as downloaded 2026-11-16: 0c34df072a3fa7efbb7cbf34950e1f971a4447cffe365d3a359e2d4089b958f5
+Members  : NotoSans/unhinted/ttf/NotoSans-Regular.ttf, NotoSans/unhinted/ttf/NotoSans-Bold.ttf, OFL.txt, AUTHORS.txt, CONTRIBUTORS.txt
+           (extracted unchanged; the fonts are not modified, renamed or subsetted on disk)
+
+SHA-256 of the files in this directory (also checked at run time by PayslipFonts):
+  f3961a9cde016d41a4879aecda1474d3a36d6bf54fa0e4643de029cc2248b0e8  NotoSans-Regular.ttf  (431364 bytes)
+  87cb2d84472a7d66da659ee47b6cdb9552326e8c128245231f191b6ac72529d9  NotoSans-Bold.ttf     (432376 bytes)
+  cee9892f9f0cc8fe882c9e9537ee6a89621d86ee7ceaf70b02e2b2b1c25c061a  OFL.txt               (4396 bytes)
+  727ab5b16dd99b3615f6fc2206f75fe78ac8ce54f20818e462b872ec57161d49  AUTHORS.txt           (247 bytes)
+  05c4af69baeccb7a5ec875df9661d09bde7363404bc5a8b10ce28cf86551f01b  CONTRIBUTORS.txt      (554 bytes)
+
+Licence  : SIL Open Font License, Version 1.1 (OFL.txt is the exact file from the release, with the Noto copyright line).
+Scripts  : Latin, Greek and Cyrillic. Characters outside the fonts' coverage (for example CJK, Arabic, Thai, Devanagari, emoji)
+           are NOT substituted: the renderer fails closed and the document stays pending.
