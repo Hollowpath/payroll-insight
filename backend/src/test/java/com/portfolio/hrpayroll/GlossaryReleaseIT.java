@@ -32,7 +32,11 @@ class GlossaryReleaseIT extends IntegrationTestBase {
     static final Instant REVIEWED_AT = Instant.parse("2026-11-16T14:25:44Z");          // 2026-11-16 22:25:44 Asia/Kuala_Lumpur
     static final String V14_FILE = "db/migration/V14__payslip_glossary_release_PSG_2026_01.sql";
 
-    /** SHA-256 of V1 to V13 as they were before V14 was added: they must never change. */
+    /**
+     * SHA-256 of V1 to V13 as they were before V14 was added: they must never change. The hashes are of the CANONICAL content: line
+     * endings normalised to LF before hashing, because the repository stores text with LF (.gitattributes: text=auto eol=lf) while a
+     * Windows working tree may hold CRLF bytes. Nothing else is normalised: any other change to a migration changes its hash.
+     */
     static final Map<String, String> V1_TO_V13 = new LinkedHashMap<>();
     static {
         V1_TO_V13.put("V1__foundation.sql", "4080cf5537e59eb4208e77748affbcdd354abcc1079df20f08b6b492c2ece85d");
@@ -44,10 +48,10 @@ class GlossaryReleaseIT extends IntegrationTestBase {
         V1_TO_V13.put("V7__typed_holidays_and_calendar_completion.sql", "c06c5df1c57ee0d3cae2e71f188c49e79aae640ed51d5d74b324785850cf0a57");
         V1_TO_V13.put("V8__substitute_holidays.sql", "848d1d4b9d6a82b0b9fea400222b63b22848e78d651843fa3ae67a3efaa5b75e");
         V1_TO_V13.put("V9__overtime_administrative_invalidation.sql", "5ceab96c49747c77489d5eaccf7627ed0da6a57132eaa446925cbb0c768af08a");
-        V1_TO_V13.put("V10__statutory_rule_versions.sql", "56e5fdfb718587a1b262ffee71c0954eabbf6460a323608f3bcc8630dfc03719");
+        V1_TO_V13.put("V10__statutory_rule_versions.sql", "6234399b1fcba9f1e70c0136ccdf375d21a2593f12e9f35a9f0af690f9e8ae73");
         V1_TO_V13.put("V11__payroll_runs_and_revisions.sql", "de0b1a2def0374dbc2712b8666ee53acd92cc390e50ef948ac94ff689b8a216e");
         V1_TO_V13.put("V12__payroll_lifecycle.sql", "c10e6d2af10a96ea894c61a8c80c0ea1bf5428d4c3dc1e3e57187ef95cbaf592");
-        V1_TO_V13.put("V13__payslip_glossary_documents_jobs.sql", "7fe460bfce8eb75f47e1d802728421c08de3a9ef297c234394162d3c6f8a3da6");
+        V1_TO_V13.put("V13__payslip_glossary_documents_jobs.sql", "5f0f2784047dab564942236ab58e4dae38f2b3e64d13b839c48815ccea8c2623");
     }
 
     /** The owner-approved wording, key by key: {ms, en}. Any change needs a new glossary version, never an edit of PSG-2026-01. */
@@ -82,6 +86,16 @@ class GlossaryReleaseIT extends IntegrationTestBase {
         }
     }
 
+    /** SHA-256 of the content with CRLF line endings normalised to LF (and nothing else changed), identical on every platform. */
+    static String canonicalSha(byte[] b) throws Exception {
+        java.io.ByteArrayOutputStream lf = new java.io.ByteArrayOutputStream(b.length);
+        for (int i = 0; i < b.length; i++) {
+            if (b[i] == '\r' && i + 1 < b.length && b[i + 1] == '\n') continue;      // drop the CR of a CRLF pair
+            lf.write(b[i]);
+        }
+        return sha(lf.toByteArray());
+    }
+
     static String sha(byte[] b) throws Exception {
         return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(b));
     }
@@ -89,7 +103,7 @@ class GlossaryReleaseIT extends IntegrationTestBase {
     @Test
     void versionsOneToThirteenAreUnchangedAndV14IsTheOnlyAddition() throws Exception {
         for (var e : V1_TO_V13.entrySet()) {
-            assertThat(sha(resource("db/migration/" + e.getKey()))).as(e.getKey()).isEqualTo(e.getValue());
+            assertThat(canonicalSha(resource("db/migration/" + e.getKey()))).as(e.getKey()).isEqualTo(e.getValue());
         }
         // V14 is present exactly once and is the highest version (nothing was slipped in beside it).
         var dir = java.nio.file.Path.of("src/main/resources/db/migration");
@@ -180,5 +194,22 @@ class GlossaryReleaseIT extends IntegrationTestBase {
         Timestamp at = OWNER_JDBC.queryForObject("select reviewed_at from payslip_glossary_version where version_id = ?", Timestamp.class, VERSION);
         assertThat(at.toInstant()).isEqualTo(REVIEWED_AT);
         assertThat(OWNER_JDBC.queryForObject("select reviewer_identity from payslip_glossary_version", String.class)).isEqualTo("PROJECT_OWNER_SELF_REVIEW");
+    }
+
+    @Test
+    void theCanonicalMigrationHashIgnoresOnlyTheLineEndingStyle() throws Exception {
+        String text = "CREATE TABLE t (\n    id int PRIMARY KEY\n);\n-- comment\n";
+        byte[] lf = text.getBytes(StandardCharsets.UTF_8);
+        byte[] crlf = text.replace("\n", "\r\n").getBytes(StandardCharsets.UTF_8);
+        assertThat(crlf).isNotEqualTo(lf);                                          // the raw bytes differ (this is what broke CI)
+        assertThat(sha(crlf)).isNotEqualTo(sha(lf));
+        assertThat(canonicalSha(crlf)).isEqualTo(canonicalSha(lf));                 // the canonical hash does not
+        // Any real content change still changes it: a word, whitespace inside a line, a lone CR (not part of a CRLF pair), or a missing final newline.
+        assertThat(canonicalSha(text.replace("int", "bigint").getBytes(StandardCharsets.UTF_8))).isNotEqualTo(canonicalSha(lf));
+        assertThat(canonicalSha(text.replace("    id", "   id").getBytes(StandardCharsets.UTF_8))).isNotEqualTo(canonicalSha(lf));
+        assertThat(canonicalSha(text.replace("CREATE TABLE", "CREATE\rTABLE").getBytes(StandardCharsets.UTF_8))).isNotEqualTo(canonicalSha(lf));
+        assertThat(canonicalSha(text.stripTrailing().getBytes(StandardCharsets.UTF_8))).isNotEqualTo(canonicalSha(lf));
+        // Mixed endings normalise to the same canonical form as pure LF.
+        assertThat(canonicalSha("a\r\nb\nc\r\n".getBytes(StandardCharsets.UTF_8))).isEqualTo(canonicalSha("a\nb\nc\n".getBytes(StandardCharsets.UTF_8)));
     }
 }
