@@ -29,18 +29,19 @@ Company payroll shows the employer, the one work jurisdiction, the one-time forf
 glossary status**. With the fixtures it shows "Example Sdn Bhd (synthetic)", Selangor, "Does not apply", and, once V14
 is applied, **"Release PSG-2026-01 is in force and verified"** (before V14: "No reviewed glossary has been released"). The policy cannot be changed once declared. The glossary cannot be created from the screen.
 
-## Flow 3: calendar (Admin), and why payroll cannot proceed yet
+## Flow 3: calendar (Admin): confirm the notice and complete the year
 Holidays shows the **owner-approved synthetic-demo calendar** (twelve entries: Workers' Day 1 May, Agong's Birthday 1 Jun, National
 Day 31 Aug, Malaysia Day 16 Sep and the Sultan of Selangor's Birthday 11 Dec as mandatory; 17 and 18 Feb, 31 May, 17 Jun, 25 Aug
-and 25 Dec as the selected six; and 20 Mar as the additional federal day) plus the derived replacement 2 Jun. The seeder leaves the
-year **Draft** with **no** notice declared. As the Admin, tick the notice confirmation and choose "Mark 2026 Complete": the
+and 25 Dec as the selected six; and 20 Mar as the additional federal day) plus the derived replacement 2 Jun. The approved synthetic calendar is
+**seeded** by the fixtures, but the seeder leaves the year **Draft** with **no** notice declared: the Admin must still confirm the
+notice and complete the year. As the Admin, tick the notice confirmation and choose "Mark 2026 Complete": the
 completion rules are met, and the year becomes Complete through the normal audited flow. This is a synthetic choice, not an
 assurance for any real employer (see [Evidence status](#evidence-status)). The Binding Federal holiday and optional-adoption forms
 and the substitute-day scheduling page can be exercised as well.
 
 ## Flow 4: payroll run, readiness, declarations (Officer, then Admin)
-Possible once the calendar has been completed by an owner-supplied dataset (a completed calendar is a precondition, not something
-the fixtures do):
+Possible once the Admin has confirmed the notice and completed the 2026 calendar (the approved synthetic calendar is already seeded as
+Draft; completing it is a precondition for payroll and is never done by the fixtures):
 1. Officer: Payroll, **Prepare a run** for 2026-01 with an intended payment date inside the month, open the month, **Calculate**.
 2. Readiness lists every check with its reason and names the employees a check is about. With the seed data, Employees B and C
    appear as blocking only for the months from their join dates (March, June). Unfinished items (for example pending requests) are
@@ -66,10 +67,12 @@ if that worked; a refusal keeps you where you are with the message shown.
 
 ## Flow 7: payslips (Employee, and the Officer as an employee)
 Payslips shows only your own **Paid** months, after the Admin has recorded the payment. Details show the employee-safe figures
-only. The document says **"Your payslip is being prepared"** until a PDF exists; **PDF generation is blocked until the owner
-supplies a reviewed glossary release** and the document worker is running (`HRPAYROLL_DOCUMENTS_WORKER_ENABLED=true`). With V14
-applied (glossary `PSG-2026-01`) and the worker on, each Paid month's PDF is generated; without the worker a Paid month honestly stays
-"being prepared" and the page stops checking after about two minutes (use "Check again"). Another employee's or an unpaid month looks identical to an
+only. The document says **"Your payslip is being prepared"** until a PDF exists. The reviewed glossary `PSG-2026-01` already ships
+with the application through migration V14, so nothing further needs to be supplied. PDF generation needs two things in the target
+environment: **V14 applied to the target database** (a database without V14 has no released glossary and every document stays
+pending) **and the document worker enabled** (`HRPAYROLL_DOCUMENTS_WORKER_ENABLED=true`). With both, each Paid month's PDF is
+generated; without them a Paid month honestly stays "being prepared" and the page stops checking after about two minutes (use "Check
+again"). Another employee's or an unpaid month looks identical to an
 unknown one ("This payslip is not available."). A payslip appears only after external payment is recorded; this application does
 not make payments and is not a guarantee of statutory compliance.
 
@@ -83,7 +86,7 @@ Created on the owner's explicit approval by `scripts/demo-db.ps1` (see the READM
 | Calendar page, notice confirmation and Complete, binding and optional-adoption forms, substitute-day scheduling (Flow 3) | **Possible**: the approved demo calendar satisfies the completion rules; only the Admin completes it |
 | Prepare and calculate **January** 2026, readiness, both declarations, employee breakdown, revision comparison (Flow 4) | **Possible** with `-OffsetDays 300` (a business date inside January; otherwise the real date is after the window and the run is D-81 blocked). Calculated January figures match WE-01 (net 2,296.15) and WE-04 (net 4,704.35, PCB 152.50) |
 | Readiness blockers | **Shown** while the year is still Draft (the calendar check blocks) and for Employees B and C in their months; once the Admin completes the year that check is met |
-| Submit, send back, approve, reopen, record payment (Flow 5) and notifications for them | **Possible in principle for January** once the year is Complete (submission also needs the demo clock at 18:00 Asia/Kuala_Lumpur on the final working day, 30 January); not exercised by an automated browser run |
+| Submit, send back, approve, reopen, record payment (Flow 5) and notifications for them | **Demonstrated for January through the API on 2026-11-16** (submission needs the demo clock at or after 18:00 Asia/Kuala_Lumpur on the final working day, 30 January); not exercised by an automated browser run, and the demo database now holds a Paid January run |
 | Any month after January (August joiner, unpaid-leave and leaver months) in the UI | **Blocked**: each earlier month must be Paid first. The August basic-pay figures (1,600.00, 2,900.00, 1,600.00) are proven only at the source-reader level by `PayrollDemoPlanIT` |
 | The overtime case (WE-02) | **Seeded by re-running the demo plan after the Admin completes the year** (overtime needs a Complete year; until then it is reported "not seeded") |
 | Payslip list and PDF for a Paid month (Flow 7) | **Demonstrated end to end on `hrpayroll_demo` on 2026-11-16** (V14 applied there only, document worker on, `-OffsetDays 290`): January calculated, both declarations, submitted, approved, payment recorded through the API, seven payslips issued, one downloaded by its employee, rendered and inspected (see the plan, section 37). Requires the worker; a name outside Latin, Greek and Cyrillic stays pending by design |
@@ -92,9 +95,9 @@ Created on the owner's explicit approval by `scripts/demo-db.ps1` (see the READM
 ## Evidence status
 | Item | Status |
 |---|---|
-| Statutory tables (EPF Third Schedule Oct 2025, SOCSO/EIS Act A1788 schedules), PCB 2026 table | Retained source PDFs under the git-ignored `planning/sources/statutory/` and parsed with recorded checks (see the plan); not an assurance of compliance |
-| 2026 holidays (twelve approved entries; 2 Jun derived) | Owner-approved synthetic-demo calendar, evidence in `planning/PAYROLL_CALENDAR_2026_PROPOSAL.md` and `planning/sources/holidays-2026/`; **not an assurance** for any real employer |
-| Selangor State's own 2026 holiday list and the other open items (M1 to M4, M7 in the proposal) | **Missing: official Selangor evidence not retrievable.** Not guessed; they do not change the approved demo rows |
+| Statutory tables (EPF Third Schedule Oct 2025, SOCSO/EIS Act A1788 schedules), PCB 2026 table | Source documents retained in unpublished local source and research records (not available to public readers) and parsed with recorded checks; not an assurance of compliance |
+| 2026 holidays (twelve approved entries; 2 Jun derived) | Owner-approved synthetic-demo calendar; the supporting official documents are retained in unpublished local source and research records (not available to public readers); **not an assurance** for any real employer |
+| Selangor State's own 2026 holiday list and the other open items (tracked in the unpublished local research notes) | **Missing: official Selangor evidence not retrievable.** Not guessed; they do not change the approved demo rows |
 | Bilingual payslip glossary `PSG-2026-01`, reviewer and release (V14) | **Released on the owner's instruction as an owner self-review** (`PROJECT_OWNER_SELF_REVIEW`, 2026-11-16 22:25:44 +08:00) after the owner approved the wording and the rendered layout. **Not an independent translation, not legal certification, not an assurance of statutory compliance.** Applied to `hrpayroll_demo` only; the ordinary database is migrated only when the owner runs `scripts\migrate.ps1` |
 | Payslip fonts and licence | **Bundled**: Noto Sans Regular and Bold 2.015, SIL OFL 1.1, from the official Noto project (hashes in `backend/src/main/resources/fonts/SOURCES.txt`). Coverage is Latin, Greek and Cyrillic; other scripts fail closed |
 | Separate full-year demo database (`hrpayroll_demo`) | **Created and seeded on the owner's approval** (local only); it can show only what the table above lists |

@@ -1,19 +1,41 @@
-# HR & Payroll: local foundation, company calendar, leave and normal-day overtime
+# HR & Payroll: leave, overtime and an auditable 2026 payroll workflow (local, synthetic)
 
-A local, synthetic-data-only HR application: sign-in with role-based access, employee records with audit, a company holiday
-calendar with Draft/Complete status, yearly annual-leave allocations, annual/unpaid leave requests, occupational
-classification, normal-day overtime entries (hours and status only) and a unified approvals inbox.
+A local, synthetic-data-only HR and payroll application: sign-in with role-based access, employee records with audit, a company
+holiday calendar, annual and unpaid leave, normal-day overtime, and an end-to-end **monthly payroll workflow for the year 2026 for
+a supported employee profile**: statutory calculations from versioned rules, immutable calculation revisions, readiness checks,
+declarations, submit, approve, wage-register records, recorded external payment, in-app notifications, and bilingual (Bahasa
+Malaysia / English) employee payslip PDFs. Migrations V1 to V14 are the implemented schema.
 
-**Not implemented:** payroll calculation or lifecycle, any overtime pay amount in the API or UI (a tested pure calculator exists
-but nothing calls it), payroll persistence, payslips, AI features, payroll month locks, AWS deployment,
-Docker packaging of the application. It is a demonstration, not certified payroll software, and must not hold real data.
-See [docs/engineering-readiness.md](docs/engineering-readiness.md) for scope, evidence, gaps and deferred controls.
+**This is a demonstration, not certified payroll software, and it is not legal, employment-law or statutory-compliance
+assurance. It must not hold real data.** The limits that matter most:
+- **Synthetic data only**, local only, no real employees or employers.
+- **Supported 2026 profiles only**: unsupported employees and cases block payroll instead of being estimated.
+- **No payment is made and no bank file is produced**: the Admin records that an external payment happened.
+- The bilingual payslip glossary `PSG-2026-01` is the **project owner's self-review** of AI-assisted wording, not an independent
+  translation or a legal certification.
+- The **document worker is off by default** (`HRPAYROLL_DOCUMENTS_WORKER_ENABLED=true` starts it); until it runs, a Paid month shows
+  "being prepared".
+- The bundled payslip fonts (Noto Sans) cover **Latin, Greek and Cyrillic only**; a name in another script stays pending, never
+  substituted.
+- Authentication is local-development only: **no hosted identity provider, MFA, token refresh or revocation, or login throttling**.
+- **No AWS deployment, infrastructure as code, application container image or AI feature exists yet.**
+- **No accessibility, load or backup/restore verification** has been done.
+
+See [docs/engineering-readiness.md](docs/engineering-readiness.md) for scope, evidence, gaps and deferred controls, and
+[docs/architecture.md](docs/architecture.md) for what is built.
+
+**Repository status (checked 2026-11-17).** Pull request #7 (the payroll workflow, merge commit `4421c78`) and pull request #8
+(Maven wrapper line-ending normalisation, merge commit `d4257d8`) were both merged into `main` on 2026-11-16, and GitHub CI passed on
+the final commit of each pull request (an earlier run on #7 failed on a platform-dependent test and was fixed) and on the resulting `main` pushes. The latest `main` CI run (commit `d4257d8`) reported 645 backend tests
+(0 failures, 0 errors, 3 skipped: opt-in demo tools) and 167 frontend tests in 12 files. The owner's ordinary local database is a
+separate matter: as last observed (2026-11-16) it had only migrations V1 to V4 applied; nothing in this documentation or in the
+merge migrated it, and the owner runs `scripts\migrate.ps1` when ready.
 
 | Role | Can do |
 |---|---|
-| Admin (exactly one, management-only) | Create/edit employees, salary history, holidays, mark a calendar year Complete or reopen it, declare occupational classifications, yearly leave entitlements (reason required), decide the Payroll Officer's leave and overtime. Cannot submit overtime |
-| Payroll Officer (exactly one, also an employee) | Masked read-only employee directory, decide Employees' leave and overtime, own leave and overtime |
-| Employee | Own profile (including own classification), own leave balance and requests, own overtime entries |
+| Admin (exactly one, management-only) | Create/edit employees, salary history, holidays and their classification, mark a calendar year Complete or reopen it, company payroll settings and the one-time forfeiture-policy declaration, declare occupational classifications, yearly leave entitlements (reason required), decide the Payroll Officer's leave and overtime; in payroll: declare that no unsupported wage items apply, send back, approve, reopen, and record the external payment. Cannot submit overtime or payroll |
+| Payroll Officer (exactly one, also an employee) | Masked read-only employee directory, decide Employees' leave and overtime, own leave and overtime; in payroll: prepare and calculate runs, declare the month-end inputs, submit a run for approval, see readiness, revisions and breakdowns; own payslips. Cannot approve or record payment |
+| Employee | Own profile (including own classification), own leave balance and requests, own overtime entries, own Paid-month payslips and PDF, own notifications |
 
 ## Prerequisites
 Java 21, Node 24.15 or later in the 24 line (tested on 24.21; see `frontend/package.json` engines) with npm, and Docker with Compose. Maven is provided by the wrapper (`backend/mvnw`).
@@ -100,51 +122,64 @@ Substitute days, Payslips and the notification bell. Start the backend with `APP
 `APP_SEED_ENABLED=true`) to seed the synthetic payroll fixtures; they are insert-if-missing, audited, never change an existing row
 and are reported in the startup log. Walk-throughs for each role: [docs/browser-flows.md](docs/browser-flows.md).
 
+**What is built:** versioned statutory rules (EPF, SOCSO, EIS, SKBBK and PCB tables as classpath resources with recorded checks);
+pure calculators and a source reader; Draft runs with immutable, checksummed calculation revisions and a comparison between
+revisions; readiness checks that name the employees a check is about; the Officer's and Admin's audited declarations; submit
+(opening at 18:00 Asia/Kuala_Lumpur on the final scheduled working day), send back, approve (the exact reviewed revision, creating a
+wage-register record), reopen, and record the **external** payment; payroll month locks that refuse leave, overtime, calendar and
+employee changes in a Submitted, Approved or Paid month; idempotent lifecycle calls; in-app notifications; and employee payslips
+generated as PDFs by a durable document worker.
+
 **What is deliberately not supplied, and what that means**
 - **The 2026 demo calendar is the owner-approved synthetic set, not an assurance.** The fixtures seed twelve Draft holidays (five
   mandatory, six selected and the 20 March additional day; 2 June is derived by the rules). The seeder never declares the notice or
   completes the year: the Admin confirms the notice and completes it through the normal flow. It does not claim the calendar meets
-  the Employment Act for any real employer; the Selangor State list and other open items are in
-  `planning/PAYROLL_CALENDAR_2026_PROPOSAL.md`.
+  the Employment Act for any real employer; the Selangor State holiday list and other unresolved evidence details are retained in
+  unpublished local research notes, which public readers cannot inspect.
 - **Payslip PDFs.** The bilingual glossary `PSG-2026-01` is released by the forward-only migration V14 (reviewer
   `PROJECT_OWNER_SELF_REVIEW`, review time 2026-11-16 22:25:44 Asia/Kuala_Lumpur). **That is the project owner's self-review of
   AI-assisted wording, not an independent translation, legal certification or assurance of statutory compliance.** The PDF fonts are
   bundled: Noto Sans Regular and Bold 2.015 under the SIL Open Font License 1.1 (see
   [docs/third-party-notices.md](docs/third-party-notices.md)), embedded in each PDF. Every money value prints as `RM <amount>`. The
-  document worker is off by default (`HRPAYROLL_DOCUMENTS_WORKER_ENABLED=true` starts it), so until it runs a Paid month shows
-  "being prepared". The renderer fails closed on a character the fonts lack (for example Chinese, Arabic or Thai names): the
-  document stays pending and nothing is substituted or dropped. V14 has been applied to the separate demo database only; the
-  ordinary owner database is migrated only when the owner runs `scripts\migrate.ps1`.
-- **No separate demo database** exists; creating `hrpayroll_demo` needs the owner's approval.
+  document worker is off by default, so until it runs a Paid month shows "being prepared". The renderer fails closed on a character
+  the fonts lack (for example Chinese, Arabic or Thai names): the document stays pending and nothing is substituted or dropped.
+  V14 was applied to the separate demo database; it reaches the ordinary owner database only when the owner runs
+  `scripts\migrate.ps1`.
 - A payslip appears only after the **external** payment is recorded; this application does not execute payments or produce bank
   files, and it is **not a guarantee of statutory compliance** (the statutory tables are taken from retained sources with recorded
   checks and have not been reviewed by an authority).
 - Employees B and C stay deliberately incomplete or unsupported and block payroll for the months they join.
 
 ## The separate demo database (`hrpayroll_demo`)
-A second, local-only database for a fuller synthetic demonstration, created beside (never inside) the ordinary one. The script's
-target name is a constant and it fails closed on anything else; it never drops, truncates, recreates or seeds the ordinary database.
+A second, local-only database for a fuller synthetic demonstration, created beside (never inside) the ordinary one on the owner's
+approval. It exists on the owner's machine, with migrations V1 to V14 applied, the demo plan seeded and the 2026 calendar completed
+through the Admin flow. The script's target name is a constant and it fails closed on anything else; it never drops, truncates,
+recreates or seeds the ordinary database.
 ```powershell
 docker compose up -d
-scripts\demo-db.ps1 -Action Create     # creates hrpayroll_demo if absent, applies migrations V1-V14 to it alone
+scripts\demo-db.ps1 -Action Create     # creates hrpayroll_demo if absent, applies pending migrations (V1-V14) to it alone
 scripts\demo-db.ps1 -Action Run -Port 8099 [-OffsetDays 300]   # backend against the demo database, seeds the demo plan
 scripts\demo-db.ps1 -Action Status     # exists? migrations applied? accounts? (no secrets)
 ```
 Its credentials live in `.local\demo-credentials.txt` (base accounts) and `.local\demo-plan-credentials.txt` (the six plan
 employees), both git-ignored, never overwritten and never printed. The plan adds a full-year RM2,600 and RM5,500 employee, a RM3,100
 mid-month joiner (16 August), a RM3,100 employee with two approved unpaid working days in August, a RM2,600 overtime-case employee and
-a RM3,100 leaver (last day 16 August), reproducing the reviewed worked examples WE-01, WE-04, WE-P01 to WE-P03 (and WE-02 once overtime
-can be approved). Employees B and C stay deliberately incomplete or unsupported. What still cannot be demonstrated, and why, is in
-[docs/browser-flows.md](docs/browser-flows.md).
+a RM3,100 leaver (last day 16 August), reproducing the reviewed worked examples WE-01, WE-04, WE-P01 to WE-P03 and WE-02.
+Employees B and C stay deliberately incomplete or unsupported. On 2026-11-16 the demo database was taken end to end through the
+API: January 2026 calculated, both declarations, submitted, approved and recorded as paid, seven payslips generated by the document
+worker (enabled for that run only), and one downloaded by its employee and inspected. That run is a synthetic demonstration, not
+evidence of compliance. Which flows can and cannot be demonstrated, and why, is in [docs/browser-flows.md](docs/browser-flows.md).
 
 ## Tests and checks
 ```bash
 (cd backend && sh ./mvnw -B verify)    # Testcontainers starts real PostgreSQL; Docker must be running
 (cd frontend && npm ci && npm run lint && npm test && npm run typecheck && npm run build)
 ```
-Details, scope and limits: [docs/testing.md](docs/testing.md).
+Details, scope and limits: [docs/testing.md](docs/testing.md). GitHub CI (`.github/workflows/ci.yml`) runs the same backend and
+frontend checks on pull requests and on `main`.
 
 ## Documentation
-[Architecture](docs/architecture.md) · [Configuration](docs/configuration.md) · [Testing](docs/testing.md) ·
+[Architecture](docs/architecture.md) · [Configuration](docs/configuration.md) · [Testing](docs/testing.md) · [Browser flows](docs/browser-flows.md) ·
+[Third-party notices](docs/third-party-notices.md) ·
 [Engineering readiness](docs/engineering-readiness.md) · [Dependency advisories](docs/dependency-advisories.md) · [Collaboration playbook](docs/collaboration-playbook.md) ·
 [Security policy](SECURITY.md)

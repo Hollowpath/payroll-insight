@@ -1,6 +1,8 @@
 # Architecture
 
-What exists today. Planned AWS, AI and payroll components are **not** built and are not described as present.
+What exists today (migrations V1 to V14, merged into `main` on 2026-11-16 by pull requests #7 and #8). The payroll components below are
+built; the planned AWS and AI components are **not** built and are not described as present. Everything is local and synthetic-data
+only, for a supported 2026 profile, and is not certified payroll software or legal or statutory assurance.
 
 ## Overview
 - **Backend:** Java 21, Spring Boot 4.1 (Spring Framework 7, Spring Security 7, Hibernate 7, Jackson 3), stateless bearer tokens, Spring
@@ -8,12 +10,22 @@ What exists today. Planned AWS, AI and payroll components are **not** built and 
   (local profile).
 - **Frontend:** React 19 and TypeScript (pinned to 6.0.x, see [engineering-readiness](engineering-readiness.md)), Vite, React
   Router. The access token lives only in memory (lost on reload); Vite proxies `/api` to the backend.
-- **Database:** PostgreSQL 16 (Docker Compose, loopback only). Tests use the same image through Testcontainers.
+- **Database:** PostgreSQL 16 (Docker Compose, loopback only). Tests use the same image through Testcontainers. The ordinary local
+  database and the separate demo database `hrpayroll_demo` are distinct; the demo database has V1 to V14 applied, and the
+  ordinary owner database was last observed (2026-11-16) at V1 to V4 only, migrated by the owner with `scripts\migrate.ps1`.
+- **PDF and fonts:** Apache PDFBox 3 with the bundled Noto Sans Regular and Bold (SIL OFL 1.1), embedded as subsets
+  ([third-party notices](third-party-notices.md)).
 
 Backend packages under `com.portfolio.hrpayroll`: `security` (local JWT, role gates), `identity` (login identities, one Admin
 and one Officer enforced by unique indexes), `employee` (records, salary history, masked projections), `leave` (holidays,
-allocations, requests, approvals, calendar-year status), `overtime` (entries, eligibility, decisions, pay calculator seam),
-`audit` (append-only events), `seed` (synthetic accounts), `common` (errors, clock).
+allocations, requests, approvals, calendar-year status), `overtime` (entries, eligibility, decisions, the pay calculator used by payroll),
+`audit` (append-only events), `notification` (in-app notifications), `seed` (synthetic accounts, payroll fixtures, the demo plan and its
+calendar reconciler, which refuses any database not named exactly `hrpayroll_demo`), `common` (errors, the business and operational
+clocks). The `payroll` package holds `calc` (wage bases, basic pay, day counts, EPF, SOCSO, EIS, SKBBK and PCB calculators),
+`statutory` (versioned rule catalogue loaded from classpath CSV resources), `source` (reads leave, overtime, salary and
+declarations into per-employee month inputs), `run` (runs, revisions, readiness, lifecycle, wage register, locks, idempotency,
+missed-window rule), `web` (payroll views and the employee payslip endpoints) and `document` (glossary registry, document service
+and worker, local document store, PDF renderer, fonts).
 
 ## Authentication and authorization
 - Local profile only: HS256 tokens (15 minutes) signed with a locally generated secret. Any other Spring profile refuses to start.
@@ -40,8 +52,11 @@ allocations, requests, approvals, calendar-year status), `overtime` (entries, el
 - Rejecting a request requires a nonblank reason (trimmed, at most 500 characters, stored and audited); the check runs
   after the authorization and stale-state checks and before any write. The approval note is optional. Holiday changes that
   would affect pending or approved leave are refused, and approved leave cannot be cancelled.
-- `PayrollMonthGuard` is the seam where future payroll month locks will attach. Its only implementation allows everything,
-  so **month-lock enforcement does not exist**.
+- `PayrollMonthGuard` is the payroll month lock. Its implementation, `PayrollRunMonthGuard`, is called inside each source change's
+  own transaction (leave, overtime, calendar, substitute-day, salary, classification, employment-date, jurisdiction, tax and
+  contribution-history changes), takes the month advisory locks in ascending order, applies the missed-window rule, and refuses
+  the change when the month's run is SUBMITTED, APPROVED or PAID (a Submitted or Approved month must be sent back or reopened
+  first; a Paid month is never rewritten). A month with no run or a DRAFT run stays open and the Draft is recalculated.
 
 ## Overtime model (normal working days only)
 Implementation description, not legal advice or assurance. Migration `V4__overtime_foundation.sql` adds `overtime_entry`,
@@ -70,18 +85,61 @@ are not updatable).
 - **API:** `POST /api/overtime/requests` and `GET /api/overtime/my/requests` (Employee, Officer), `GET /api/overtime/approvals`
   (`status` absent = PENDING, `PENDING` or `ALL` in any case; an empty or other value is 400), approve/reject endpoints
   (Officer, Admin by routing), and the `overtimePendingCount` on `GET /api/approvals`. Responses carry hours and status only.
-- **Pay arithmetic exists only as a pure calculator** (`OvertimePayCalculator`, `OvertimePayInputs`), unit- and
-  integration-tested and called by no endpoint, job or persistence. One line is worth monthly basic ÷ 26 ÷ 8 × 1.5 × minutes ÷ 60,
+- **Pay arithmetic** lives in a pure calculator (`OvertimePayCalculator`, `OvertimePayInputs`) that the payroll calculation now
+  calls for approved overtime; the overtime endpoints themselves still expose hours and status only and never an amount. One
+  line is worth monthly basic ÷ 26 ÷ 8 × 1.5 × minutes ÷ 60,
   computed exactly as basic cents × 3 × minutes ÷ 24,960 cents. A month's lines are summed as an exact integer numerator over
   that single denominator and **rounded up once to the next sen** (never per line); an empty month is RM0.00.
-- **Payroll month lock:** `PayrollMonthGuard` has `SUBMIT_OVERTIME`/`APPROVE_OVERTIME` hooks, tested with a controllable
-  guard, but the only production implementation allows everything because payroll runs do not exist. **No end-to-end month-lock
-  protection exists.**
+- **Payroll month lock:** `PayrollMonthGuard` has `SUBMIT_OVERTIME`/`APPROVE_OVERTIME` hooks. In production they are enforced by
+  `PayrollRunMonthGuard` (see the leave model); some overtime tests still use a controllable test guard, and the lifecycle
+  integration tests exercise the real guard against payroll runs.
 - **Frontend:** an Overtime page (Employee, Officer; the Admin has neither the link nor the page), overtime and leave in
   separate sections of the Approvals page with a navigation badge that adds the two pending counts, the read-only own
   classification on the profile, classification management on the Admin's employee page, and Draft/Complete controls on the
   holidays page.
 
+## Payroll model (calendar year 2026, supported profile only)
+Implementation description, not legal advice or assurance. Migrations: V5 (company settings, forfeiture policy, work jurisdiction, tax
+declarations, contribution history), V6 (notifications), V7 and V8 (typed holidays, calendar completion, substitute days), V9
+(administrative overtime invalidation), V10 (statutory rule versions), V11 (runs, revisions, employee results, component lines,
+idempotency records), V12 (declarations, wage-register records, payment records, run events), V13 (glossary registry, payslip
+documents, document jobs), V14 (release of glossary `PSG-2026-01`).
+- **Scope:** the supported profile is a monthly-paid employee in the confirmed 2026 profile; basic pay, approved normal-day overtime,
+  EPF, SOCSO, EIS, SKBBK and PCB only. Allowances, bonuses, advances, rest-day or public-holiday work and other cases are not
+  modelled; an employee outside the profile blocks readiness rather than being estimated. Employer contributions are shown for
+  information only and are not deducted.
+- **Statutory rules:** EPF, SOCSO (before and after the SKBBK phase), EIS and the PCB table are classpath CSV resources with recorded
+  source checks and a `statutory_rule_versions` row each; startup validates them. They have not been reviewed by an authority.
+- **Runs and revisions:** the Payroll Officer prepares a Draft run for a month (earlier months must be Paid first) and calculates it
+  into a new immutable revision with a canonical checksum; earlier revisions are kept and can be compared. Recalculation clears
+  the declarations. Lifecycle calls carry an `Idempotency-Key` and replay the stored response.
+- **Readiness and lifecycle:** readiness lists every check with its reason and the employees it concerns (settings, forfeiture
+  policy, complete calendar, prior months paid, classification, jurisdiction, pending requests, substitute days, declarations).
+  The Officer declares the month-end inputs and the Admin declares no unsupported wage items; the Officer submits (from 18:00 on
+  the final scheduled working day, inside the wage month); the Admin approves the exact reviewed revision (creating the
+  wage-register record), may send back or reopen with a reason, and records the actual payment date of the **external** payment.
+  A month whose payment window is missed is blocked (D-81). Nothing executes a payment or writes a bank file.
+- **Notifications:** transactional in-app notifications (the Admin on submission; the Officer on send-back, approval, reopening and
+  payment; Employees when a payslip is available), written in the same transaction as the event.
+- **Payslips:** a payslip document row is created PENDING in the payment transaction. The durable document worker (off by default;
+  `HRPAYROLL_DOCUMENTS_WORKER_ENABLED`) claims jobs with leases and tokens, renders the PDF from the immutable snapshot and the
+  released glossary, writes it to the private local document store with a conditional finalisation, and notifies the Employee. The
+  employee downloads only their own document; the first view is recorded once. Retries never change an issued document.
+- **Glossary and renderer:** the glossary registry (`payslip_glossary_version`) is append-only reference data with no runtime write
+  path; a release is usable only while its classpath resource's SHA-256 equals the recorded checksum and it defines both languages
+  for all 31 fields. `PSG-2026-01` (V14, reviewer `PROJECT_OWNER_SELF_REVIEW`) is the owner's self-review of AI-assisted wording.
+  PDFBox sets Noto Sans (embedded subsets, hash-checked), prints every money value as `RM <amount>`, wraps rather than overlaps, and
+  fails closed on any character the fonts lack, control characters or malformed text: the document stays pending, nothing is
+  substituted. Output is deterministic from the snapshot, glossary and issue timestamp.
+- **Clocks:** a business clock (offsettable in the local profile only, for demonstrations) decides payroll dates and cut-offs; an
+  operational clock (always real) is used for leases, backoff and file ages.
+- **Synthetic demonstration:** `seed` holds the payroll fixture seeder, the demo plan and a calendar reconciler; the plan and
+  reconciler refuse any database whose live `current_database()` is not exactly `hrpayroll_demo`. `scripts/demo-db.ps1` creates and
+  runs that database; it never touches the ordinary one.
+
 ## Not built
-Payroll calculation and lifecycle, payroll persistence and any pay endpoint or displayed overtime pay, payslips, AI features,
-AWS infrastructure, application container image, outbound email or notifications, an in-app audit viewer, month-lock enforcement.
+AWS infrastructure and deployment, infrastructure as code, an application container image, AI features, payment execution and bank
+files, outbound email, a hosted identity provider, MFA, token refresh and revocation, login throttling, an in-app audit viewer,
+payroll beyond the supported 2026 profile (other years, rest-day and public-holiday work, allowances and other wage items,
+statutory returns and forms), independent translation or legal review of the glossary, fonts for scripts other than Latin, Greek and
+Cyrillic, and any accessibility, load or backup/restore verification.
