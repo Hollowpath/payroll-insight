@@ -40,7 +40,8 @@ backend never starts if provisioning or migration fails.
 
 ## Credential separation
 - The PostgreSQL owner credentials (`POSTGRES_*`) reach only the `postgres` service and the one-shot `migrate` service.
-- `migrate` first runs `runtime_role.sql` to create or re-sync `hrpayroll_app` (its password arrives through standard input,
+- `migrate` first runs `runtime_role.sql` (through the shared `provision-role.sh`, which also requires the session's secret-safe
+  logging settings and stops without them) to create or re-sync `hrpayroll_app` (its password arrives through standard input,
   never a command-line argument), then applies all pending Flyway migrations as the owner (these include the hosted-authentication tables and an unreachable, login-less cleanup role, which the local stack never uses). Application-startup Flyway stays off.
 - The backend receives only `DB_URL`, `DB_USERNAME` (`hrpayroll_app`), `DB_PASSWORD` and `APP_AUTH_LOCAL_JWT_SECRET`, plus
   non-secret settings. Secrets are never build arguments and are not baked into images. `APP_DB_USER` must be
