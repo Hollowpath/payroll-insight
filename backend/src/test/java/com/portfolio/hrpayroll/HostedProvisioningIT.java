@@ -433,6 +433,7 @@ class HostedProvisioningIT extends IntegrationTestBase {
         assertThat(provisioning.linkOfficer(ISSUER, officerSubject, att())).isEqualTo(Result.CREATED);      // the retry simply works
     }
 
+
     @Test
     void concurrentAdminProvisioningCreatesOneAdminOneLinkOneAudit() throws Exception {
         List<Object> different = concurrently(8, () -> provisionAdmin(subject()));
@@ -443,8 +444,9 @@ class HostedProvisioningIT extends IntegrationTestBase {
         OWNER_JDBC.execute("TRUNCATE audit_event, user_identity CASCADE");
         String same = subject();
         List<Object> sameSubject = concurrently(8, () -> provisionAdmin(same));
-        assertThat(sameSubject.stream().filter(o -> o == Result.CREATED)).hasSize(1);
-        assertThat(sameSubject.stream().filter(o -> o == Result.NO_CHANGE)).hasSize(7);
+        // The contract: exactly one creation and seven idempotent repeats, whatever the interleaving (no refusal for the same subject).
+        assertThat(sameSubject.stream().filter(o -> o == Result.CREATED)).as("outcomes: " + sameSubject).hasSize(1);
+        assertThat(sameSubject.stream().filter(o -> o == Result.NO_CHANGE)).as("outcomes: " + sameSubject).hasSize(7);
         assertThat(state()).isEqualTo("1/1/1");
         assertNoSubjectAnywhere();
     }

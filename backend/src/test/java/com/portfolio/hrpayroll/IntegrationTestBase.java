@@ -38,7 +38,13 @@ import org.testcontainers.containers.PostgreSQLContainer;
 @AutoConfigureMockMvc
 @ActiveProfiles("local")
 public abstract class IntegrationTestBase {
-    static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine");
+    /**
+     * Spring's test context cache keeps up to 32 application contexts alive for the whole run, and each one owns its own connection
+     * pool. The server default (100 connections) is therefore too tight for a suite with many distinct contexts, so the test server
+     * gets explicit headroom. This is a test-container setting only; the application's own pool settings are untouched.
+     */
+    static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine")
+            .withCommand("postgres", "-c", "max_connections=300");
     static final String TEST_SECRET = UUID.randomUUID() + "-" + UUID.randomUUID();
     static final String RUNTIME_ROLE = "hrpayroll_app";
     static final String RUNTIME_PASSWORD = PasswordGenerator.generate();
@@ -95,6 +101,10 @@ public abstract class IntegrationTestBase {
         registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
         registry.add("spring.datasource.username", () -> RUNTIME_ROLE);
         registry.add("spring.datasource.password", () -> RUNTIME_PASSWORD);
+        // Test contexts are cached and mostly idle: keep one warm connection each and let extra ones retire after the shortest idle
+        // time Hikari allows (the maximum pool size stays at its default, so concurrency tests behave as before).
+        registry.add("spring.datasource.hikari.minimum-idle", () -> "1");
+        registry.add("spring.datasource.hikari.idle-timeout", () -> "10000");
         registry.add("app.auth.local.jwt-secret", () -> TEST_SECRET);
     }
 

@@ -92,11 +92,15 @@ public class HostedProvisioning {
         requireNoEvidenceOfLocalUse();
 
         Optional<UUID> existing = activeAccount("ADMIN");
-        if (existing.isPresent()) {
-            if (activeLinkSubject(existing.get()).filter(subject::equals).isPresent()) return Result.NO_CHANGE;
-            throw new ProvisioningRefused(Reason.ADMIN_EXISTS);       // replacing a lost Admin sign-in awaits the owner's decision
+        if (existing.isPresent()) return existingAdminOutcome(existing.get(), subject);
+        if (links.findActive(issuer, subject).isPresent()) {
+            // Either another account holds this subject, or a concurrent run created THIS Admin (account and link commit together)
+            // between the check above and this one: each statement sees the latest committed state, so look at the Admin again
+            // before refusing. Without this a same-subject repeat could be refused instead of being the idempotent no-op.
+            Optional<UUID> justCreated = activeAccount("ADMIN");
+            if (justCreated.isPresent()) return existingAdminOutcome(justCreated.get(), subject);
+            throw new ProvisioningRefused(Reason.SUBJECT_IN_USE);
         }
-        if (links.findActive(issuer, subject).isPresent()) throw new ProvisioningRefused(Reason.SUBJECT_IN_USE);
 
         UUID account = UUID.randomUUID();
         jdbc.update("INSERT INTO user_identity (id, email, password_hash, role, employee_id, display_name, active, created_at) "
@@ -107,6 +111,12 @@ public class HostedProvisioning {
         audit.record(OPERATOR, "HOSTED_ADMIN_PROVISIONED", "USER_IDENTITY", account, summary);
         log.info("hosted provisioning: admin provisioned");
         return Result.CREATED;
+    }
+
+    /** An Admin already exists: the same subject is the idempotent no-op; anything else waits for the owner's recovery decision. */
+    private Result existingAdminOutcome(UUID admin, String subject) {
+        if (activeLinkSubject(admin).filter(subject::equals).isPresent()) return Result.NO_CHANGE;
+        throw new ProvisioningRefused(Reason.ADMIN_EXISTS);           // replacing a lost Admin sign-in awaits the owner's decision (OQ-H-9)
     }
 
     private Result doLinkOfficer(String suppliedIssuer, String subject, Attestation attestation) {
