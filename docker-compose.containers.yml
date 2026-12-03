@@ -1,0 +1,111 @@
+# LOCAL, SYNTHETIC-DATA container stack (PostgreSQL, one-shot migration, backend, frontend). Not production-ready and not
+# internet-safe: authentication is development-only. The existing database-only docker-compose.yml is unchanged.
+# Credentials come from the git-ignored .env (names in .env.example); nothing here has a usable secret default.
+# Usage: docker compose -f docker-compose.containers.yml up -d --build   (see docs/containers.md)
+name: hrpayroll-containers
+
+x-hardening: &hardening
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+
+services:
+  postgres:
+    <<: *hardening
+    image: postgres:16.15-alpine3.24@sha256:aa6cb33cf4c19c765cefcf48d96176258800870a9a1e930ad126200f9d825139
+    # The entrypoint starts as root to prepare the data directory, then drops to the postgres user.
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-hrpayroll}
+      POSTGRES_USER: ${POSTGRES_USER:-hrpayroll}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Create .env from .env.example (see docs/containers.md)}
+    # No published ports: only the other services on this project's private network can reach it.
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    tmpfs:
+      - /tmp
+      - /run/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  # One-shot: provisions hrpayroll_app (runtime_role.sql), then applies Flyway migrations as the owner. The ONLY service
+  # besides postgres that receives owner credentials.
+  migrate:
+    <<: *hardening
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+      target: migrate
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-hrpayroll}
+      POSTGRES_USER: ${POSTGRES_USER:-hrpayroll}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Create .env from .env.example (see docs/containers.md)}
+      APP_DB_USER: ${APP_DB_USER:-hrpayroll_app}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?Create .env from .env.example (see docs/containers.md)}
+    tmpfs:
+      - /tmp
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  # Receives only the restricted role and its local JWT secret. No owner or migration variables.
+  backend:
+    <<: *hardening
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+      target: runtime
+    environment:
+      SPRING_PROFILES_ACTIVE: local
+      DB_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-hrpayroll}
+      DB_USERNAME: ${APP_DB_USER:-hrpayroll_app}
+      DB_PASSWORD: ${APP_DB_PASSWORD:?Create .env from .env.example (see docs/containers.md)}
+      APP_AUTH_LOCAL_JWT_SECRET: ${APP_AUTH_LOCAL_JWT_SECRET:?Create .env from .env.example (see docs/containers.md)}
+      HRPAYROLL_DOCUMENTS_ROOT: /app/data/documents
+      # Off unless explicitly enabled in .env or the shell.
+      HRPAYROLL_DOCUMENTS_WORKER_ENABLED: ${HRPAYROLL_DOCUMENTS_WORKER_ENABLED:-false}
+      APP_SEED_ENABLED: ${APP_SEED_ENABLED:-false}
+      APP_SEED_CREDENTIALS_FILE: /run/seed/seed-credentials.txt
+    volumes:
+      - documents:/app/data/documents
+      - seed-credentials:/run/seed
+    tmpfs:
+      - /tmp
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/actuator/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 40s
+
+  frontend:
+    <<: *hardening
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    ports:
+      - "127.0.0.1:${WEB_PORT:-8081}:8080"
+    tmpfs:
+      - /tmp
+    depends_on:
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/ || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+
+volumes:
+  pgdata:
+  documents: # private payslip PDFs; survives `down`, removed only by `down -v`
+  seed-credentials: # only written when APP_SEED_ENABLED=true
