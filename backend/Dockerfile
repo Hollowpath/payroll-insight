@@ -33,7 +33,10 @@ COPY --from=jre /opt/java/openjdk /opt/java/openjdk
 COPY --from=flyway-cli /flyway /flyway
 COPY backend/src/main/resources/db/migration /migrations
 COPY backend/src/main/resources/db/provisioning/runtime_role.sql /provisioning/runtime_role.sql
-COPY backend/docker/migrate.sh /usr/local/bin/migrate.sh
+# The cleanup role's script ships in the image but is never run by the default entrypoint: hosted deployments run it as an explicit
+# step, `--entrypoint sh <image> /usr/local/bin/provision-maintenance.sh` (docs/hosted-runbook.md, "Database setup order").
+COPY backend/src/main/resources/db/provisioning/maintenance_role.sql /provisioning/maintenance_role.sql
+COPY backend/docker/provision-role.sh backend/docker/provision-maintenance.sh backend/docker/migrate.sh /usr/local/bin/
 ENV JAVA_HOME=/opt/java/openjdk PATH=/opt/java/openjdk/bin:/flyway:$PATH HOME=/tmp
 USER postgres
 ENTRYPOINT ["sh", "/usr/local/bin/migrate.sh"]

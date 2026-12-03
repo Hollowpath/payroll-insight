@@ -44,6 +44,67 @@ The hosted database must never have run local mode. Startup (and the operator co
 audit evidence of local seeding or password changes. Run the migrations first (V15 adds the hosted tables); the application connects as
 the restricted runtime role, not the owner.
 
+## Database setup order
+
+The same order serves a fresh database and an upgrade (the migrations are forward-only; an upgrade just applies the newer ones). It was
+rehearsed on disposable PostgreSQL 16 with a **non-superuser** migration account (`HostedDatabaseSetupIT`); the real RDS check is at the end.
+
+**The migration account** is a normal login role that owns the hosted database and has `CREATEROLE`, and nothing else (no superuser, no
+`CREATEDB`, no replication). On RDS this is the master user, or a role it creates. Creating it, the dedicated database, and the grant below
+is privileged, one-time work done outside this repository (it is an AWS and database-administration step, not an application one).
+PostgreSQL 16 lets such an account alter only roles it created or holds `ADMIN OPTION` on; if a role was created by anyone else, a
+privileged user must run `GRANT hrpayroll_app TO <account> WITH ADMIN OPTION` (or `hrpayroll_maint`) first.
+
+| Step | Who | What | Notes |
+|---|---|---|---|
+| 0 | privileged user, once | Create the migration account and the hosted database (owned by it). `GRANT SET ON PARAMETER log_min_error_statement, log_error_verbosity, log_statement, log_min_duration_statement TO <account>` (PostgreSQL 15+). | Not needed for a superuser. See "Secret-safe logging". |
+| 1 | migration account | **`migrate` image, default entrypoint**: provisions `hrpayroll_app` (`runtime_role.sql`, password from `APP_DB_PASSWORD`), then runs Flyway. | Every database, local stack included. Needs `POSTGRES_HOST`, `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `APP_DB_PASSWORD`. |
+| 2 | migration account | **Explicit hosted step**: `--entrypoint sh <migrate image> /usr/local/bin/provision-maintenance.sh` with `MAINT_DB_PASSWORD` and the same connection variables. Gives `hrpayroll_maint` its login and `CONNECT` on this one database. | Hosted database only; never run by `migrate.sh`, the local stack or CI paths. Safe before or after step 1's Flyway. Repeatable (also rotates the password). |
+| 3 | deployment | Start the web application as `hrpayroll_app` and schedule the cleanup command as `hrpayroll_maint` (see Cleanup command). | The application never receives migration or maintenance credentials except the cleanup job, which gets only its own. |
+
+Passwords are at least 16 characters of letters, digits and `. _ ~ -` (random hex is recommended); anything else is rejected before a
+single byte reaches the database. Flyway migrations V1–V14 and every other released migration are unchanged. V2 revokes `PUBLIC` access to the database it
+migrates, so a database is isolated from `hrpayroll_maint` once its migrations have run.
+
+**Non-superuser behavior (found in the rehearsal).** `ALTER ROLE` by a `CREATEROLE` account cannot restate `SUPERUSER`, `REPLICATION` or
+`BYPASSRLS`, even to switch them off. So when the connecting account is not a superuser, the provisioning SQL changes only the login and
+password of an existing role and then **refuses** a role that has any privileged attribute (nothing is changed), instead of silently
+repairing it. A superuser keeps the earlier behavior (it re-states every restriction).
+
+### Secret-safe logging
+
+Provisioning sends a password inside SQL, which PostgreSQL could write to its log (the statement, or the statement in an error). Each run
+therefore first sets `log_min_error_statement='panic'`, `log_error_verbosity='terse'`, `log_statement='none'` and
+`log_min_duration_statement=-1` for the session. Changing these needs superuser or, on PostgreSQL 15 and later, `GRANT SET ON PARAMETER`
+for the migration account (step 0). **There is no way to skip them: if they cannot be applied, the run stops before the password is
+sent**, exits 1, and says which privilege is missing (the message names only parameters). The script's own psql output is discarded
+afterwards, so a later failure prints only a generic message. The rehearsal runs the server with `log_statement=all` and proves the
+passwords are absent from its log after a successful run, a refusal, and a failure after the password was sent, and that the same log
+does reveal a secret when the protections are absent.
+
+Limits: this covers the provisioning step's statements. It does not cover other tools, a log that records connections or parameters
+at the platform level, or extensions that keep query text; check the target platform's logging (see the RDS check below).
+
+### Rehearsal result and the remaining RDS check
+
+Tested on disposable PostgreSQL 16 with a non-superuser migration account: fresh installation and an upgrade from V14 (the last
+release before hosted authentication) to the latest, runtime-role provisioning, Flyway, the explicit maintenance step, a password
+rotation, the web application starting as `hrpayroll_app`, the cleanup command running as `hrpayroll_maint`, and `hrpayroll_maint`
+being refused by a second database in the same cluster that never received step 2.
+
+**Still to verify on real RDS for PostgreSQL 16** (nothing here has run on RDS):
+
+1. The master user (a member of `rds_superuser`, not a superuser) can create `hrpayroll_app` and `hrpayroll_maint`, alter them afterwards,
+   and run `GRANT CONNECT ON DATABASE` (steps 1 and 2).
+2. Which of the four log settings the migration account may set, or have granted with `GRANT SET ON PARAMETER`. If RDS refuses, the scripts
+   stop (fail closed); the options are then an RDS-supported grant, or fixing the values in the DB parameter group (an owner decision;
+   the script would still check by trying to set them).
+3. V3's `CREATE EXTENSION btree_gist` and V2's `REVOKE ... ON DATABASE` work for the database owner on RDS.
+4. What the RDS log configuration does with statements: log parameters in the DB parameter group, the log export to CloudWatch, and
+   `pg_stat_statements` (which keeps query text) must not retain a password.
+5. TLS to the database: connect with `sslmode=require` or stricter (`PGSSLMODE` for the scripts, the JDBC URL for the application).
+6. Network path from the migration job and the cleanup job to the private instance.
+
 ## Operator command
 
 Run once per step, with `SPRING_PROFILES_ACTIVE=hosted,operator` and the database settings. Input is environment variables (so a subject
@@ -79,7 +140,8 @@ settings, one run, then the process ends). It is not scheduled by this repositor
   `refused reason=NOT_MAINTENANCE_ROLE`) if the session is any other role. Migration V18 makes sure the role exists (`NOLOGIN`) and
   grants it exactly SELECT and DELETE on `auth_session` and `auth_login_transaction` in that database; nothing else (no access to
   links, accounts or audit rows). V18 grants no CONNECT and no login.
-- **Provisioning boundary.** A role is cluster-wide, a database is not. In the **hosted database only**, a privileged user runs
+- **Provisioning boundary.** (The deployment path is "Database setup order" above: `provision-maintenance.sh` wraps the same SQL.)
+  A role is cluster-wide, a database is not. In the **hosted database only**, a privileged user runs
   `db/provisioning/maintenance_role.sql` with `SELECT set_config('app.maintenance_role_password', '<random 16+ characters>', false);`
   set on the same session (same pattern as the runtime role; the password is in no migration). It creates the role if missing, sets
   the login and password (idempotent), and grants CONNECT on that database alone. Run it before or after the migrations.
@@ -105,6 +167,7 @@ settings, one run, then the process ends). It is not scheduled by this repositor
 |---|---|
 | Hosted startup refusals, settings validation, operator command, sign-in, Officer link and logout with the stub | Tested (`HostedStartupTest`, `HostedStartupIT`, `HostedRuntimeSettingsTest`, `HostedStartupChecksTest`) |
 | Cleanup retention, order, batches, privileges; V18 fresh, V17 upgrade, shared cluster, owner without CREATEROLE | Tested (`HostedCleanupIT`, `HostedMigrationPathsIT`) |
+| Setup order with a non-superuser migration account: fresh and V14 upgrade, runtime and maintenance provisioning, log protections (required, fail closed), startup, cleanup, shared-cluster isolation | Tested on disposable PostgreSQL 16 (`HostedDatabaseSetupIT`); **not yet on RDS** (checklist under "Database setup order") |
 | Real Cognito sign-in, validation, revocation, logout | Two disposable spikes (`docs/hosted-cognito-spike.md`); cost unverified in billing |
 | Real pool, domain and callback configuration; production secrets; TLS and proxy; scheduling the cleanup; Admin/Officer replacement; `return_path` restoration | **Pending**, not done |
 
@@ -116,6 +179,6 @@ real-Cognito spike. The automated startup checks are `HostedRuntimeSettingsTest`
 
 ## Deployment blockers (not done)
 
-Billing confirmation for both Cognito spikes (unverified); scheduling the cleanup command and provisioning its role in the hosted database; Admin and Officer
+Billing confirmation for both Cognito spikes (unverified); the RDS verification of the database setup path (see "Database setup order"); scheduling the cleanup command (its role provisioning is the explicit step 2, tested on disposable PostgreSQL only); Admin and Officer
 replacement (OQ-H-9); the real pool, domain and callback configuration and production secret handling; production TLS and reverse
 proxy; `return_path` is not restored after sign-in. No AWS resource is created by this repository's change.
