@@ -50,6 +50,12 @@ export { ApiError, setAccessToken, setUnauthorizedHandler };
 export type { Downloaded } from './http';
 
 export const api = {
+  /** The backend's own statement of how users sign in; the SPA never infers it. */
+  authMode: () => request<{ mode: string }>('/auth/mode'),
+  /** Hosted mode: the signed-in user for the session cookie (401 when there is none). */
+  sessionMe: () => request<Me>('/auth/me'),
+  /** Hosted mode: CSRF-protected; resolves with the provider logout URL only after the session was revoked. */
+  hostedLogout: () => request<{ logoutUrl?: string }>('/auth/logout', { method: 'POST' }),
   login: (email: string, password: string) =>
     request<LoginResponse>('/auth/login', { method: 'POST', ...json({ email, password }) }),
   me: () => request<Me>('/me'),

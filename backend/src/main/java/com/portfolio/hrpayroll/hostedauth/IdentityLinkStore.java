@@ -1,0 +1,55 @@
+package com.portfolio.hrpayroll.hostedauth;
+
+import com.portfolio.hrpayroll.common.OperationalClock;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.util.UUID;
+import org.springframework.jdbc.core.JdbcTemplate;
+
+/**
+ * Persistence for provider identity links. A plain class (not a bean): hosted startup stays disabled, and nothing wires this
+ * into the application in this slice.
+ */
+public class IdentityLinkStore {
+    private final JdbcTemplate jdbc;
+    private final OperationalClock clock;
+
+    public IdentityLinkStore(JdbcTemplate jdbc, OperationalClock clock) {
+        this.jdbc = jdbc;
+        this.clock = clock;
+    }
+
+    /** Creates an ACTIVE link. A second active link for the same (issuer, subject) or account violates a unique index. */
+    public UUID create(UUID userIdentityId, String issuer, String subject, UUID createdBy) {
+        UUID id = UUID.randomUUID();
+        jdbc.update("INSERT INTO identity_link (id, user_identity_id, issuer, subject, status, created_at, created_by) "
+                + "VALUES (?, ?, ?, ?, 'ACTIVE', ?, ?)", id, userIdentityId, issuer, subject, now(), createdBy);
+        return id;
+    }
+
+    /** The ACTIVE link for a provider identity, only if its account is active. Empty for an unknown, revoked or inactive identity. */
+    public java.util.Optional<UUID> findActive(String issuer, String subject) {
+        return jdbc.query("SELECT l.id FROM identity_link l JOIN user_identity u ON u.id = l.user_identity_id "
+                + "WHERE l.issuer = ? AND l.subject = ? AND l.status = 'ACTIVE' AND u.active",
+                (rs, n) -> rs.getObject("id", UUID.class), issuer, subject).stream().findFirst();
+    }
+
+    /**
+     * Revokes an ACTIVE link and, in the same statement, marks its live sessions LINK_REVOKED. The marking is hygiene; the
+     * per-request lookup (SessionStore) is the authority. Returns false if the link was not active.
+     */
+    public boolean revoke(UUID linkId, UUID revokedBy, String reason) {
+        OffsetDateTime now = now();
+        Long revoked = jdbc.queryForObject("""
+                WITH r AS (UPDATE identity_link SET status = 'REVOKED', revoked_at = ?, revoked_by = ?, revoke_reason = ?
+                           WHERE id = ? AND status = 'ACTIVE' RETURNING id),
+                     s AS (UPDATE auth_session SET revoked_at = ?, revoked_reason = 'LINK_REVOKED'
+                           WHERE identity_link_id IN (SELECT id FROM r) AND revoked_at IS NULL)
+                SELECT count(*) FROM r""", Long.class, now, revokedBy, reason, linkId, now);
+        return revoked != null && revoked == 1;
+    }
+
+    private OffsetDateTime now() {
+        return OffsetDateTime.ofInstant(clock.clock().instant(), ZoneOffset.UTC);
+    }
+}

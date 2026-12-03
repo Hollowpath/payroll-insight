@@ -116,26 +116,38 @@ function EmployeeForm({ initial, existing }: { initial: EmployeeFormValues; exis
   }
 
   if (created) {
+    // Hosted mode creates the account without a password (initialPassword is null): there is nothing to record, and the person
+    // can sign in only after an Admin links their organization account.
+    const passwordless = created.initialPassword === null;
     return (
       <section className="card" aria-live="polite">
         <h1>Employee created</h1>
+        {passwordless ? (
+          <p>
+            <strong>{created.employee.fullName}</strong> ({created.employee.employeeNo}) has no password. They can sign in with
+            their organization account once it has been linked to this employee.
+          </p>
+        ) : (
+          <>
+            <p>
+              <strong>{created.employee.fullName}</strong> ({created.employee.employeeNo}) can now sign in with{' '}
+              {created.employee.loginEmail}.
+            </p>
+            <p className="warning" role="alert">
+              This one-time password is shown only now. It is not stored or emailed, so give it to the employee through a
+              secure channel and do not paste it elsewhere.
+            </p>
+            <p>
+              Initial password: <code data-testid="initial-password">{created.initialPassword}</code>
+            </p>
+            <label>
+              <input type="checkbox" checked={acknowledged} onChange={(e) => setAcknowledged(e.target.checked)} /> I have
+              recorded the password
+            </label>
+          </>
+        )}
         <p>
-          <strong>{created.employee.fullName}</strong> ({created.employee.employeeNo}) can now sign in with{' '}
-          {created.employee.loginEmail}.
-        </p>
-        <p className="warning" role="alert">
-          This one-time password is shown only now. It is not stored or emailed, so give it to the employee through a
-          secure channel and do not paste it elsewhere.
-        </p>
-        <p>
-          Initial password: <code data-testid="initial-password">{created.initialPassword}</code>
-        </p>
-        <label>
-          <input type="checkbox" checked={acknowledged} onChange={(e) => setAcknowledged(e.target.checked)} /> I have
-          recorded the password
-        </label>
-        <p>
-          <button type="button" className="button primary" disabled={!acknowledged}
+          <button type="button" className="button primary" disabled={!passwordless && !acknowledged}
                   onClick={() => navigate(`/employees/${created.employee.id}`)}>
             Continue to employee
           </button>

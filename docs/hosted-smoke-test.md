@@ -1,0 +1,69 @@
+# Hosted sign-in browser smoke test
+
+A disposable, local, test-only check that the hosted sign-in works in a real browser across two sites. It is **not** part of the normal
+test suites, it never touches AWS or a real identity provider, and it uses synthetic data only.
+
+## What runs
+
+| Piece | Where |
+| --- | --- |
+| PostgreSQL | disposable Testcontainers instance, accessed as the restricted `hrpayroll_app` role |
+| Integrated hosted backend + provider stub | `HostedSmokeHarness` (test source only, gated by `-Dsmoke.harness=true`), backend on `127.0.0.1:18081` |
+| Built SPA + reverse proxy | nginx container, local HTTPS, throwaway self-signed certificate |
+| App site | `https://app.localhost:8443` (SPA and `/api/` on one origin) |
+| Provider site | `https://127.0.0.1:9443` (an IP address, so certainly cross-site from the app); nginx forwards only `/authorize` and `/logout` |
+| Browser | system Chrome driven by `playwright-core` (`smoke/`) |
+
+The production startup guard is untouched: the harness supplies hosted wiring only inside a test `@TestConfiguration`, and the hosted
+beans are not stereotype-annotated, so no production profile can enable them.
+
+## Run it
+
+Prerequisites: Docker, Chrome, Node, `openssl`, a JDK (the Maven wrapper is used). Set `SMOKE_BROWSER` if Chrome is not in its default
+location.
+
+```
+cd smoke
+npm install        # first time only
+node run.mjs
+```
+
+The runner builds the SPA, starts the harness, writes certificates, logs and `report.json` under `.local/smoke/` (git-ignored), starts
+nginx, runs the checks and tears everything down. Exit code 0 means every check passed. The report holds names, flags, statuses and
+paths only; it contains no cookie values, codes, states, tokens or subjects.
+
+## Checks
+
+1. The backend reports hosted mode; opening a protected route unauthenticated shows the SPA's sign-in screen, no password form and no automatic provider redirect.
+2. Sign-in crosses to the provider site and back; the callback carries the Lax `__Host-hrp_tx` binder and no session cookie.
+3. Binder attributes: `__Host-`, Secure, HttpOnly, SameSite=Lax, Path=/, no Domain; cleared after the callback.
+4. Session cookie attributes in the browser: `__Host-hrp_session`, Secure, HttpOnly, SameSite=Strict, Path=/, host-only, about 15 minutes; `XSRF-TOKEN` Secure and readable by the SPA; nothing in local or session storage.
+5. The first same-origin API call (`/api/auth/me`) carries the Strict session cookie and no Authorization header.
+6. SameSite=Strict is enforced: a top-level navigation started from a page on the provider site carries no session cookie.
+7. Reload restores the session without starting another sign-in.
+8. A normal write through the SPA sends `X-XSRF-TOKEN` equal to the cookie and succeeds; the created employee has no password.
+9. A write without the header is rejected with `urn:hrpayroll:problem:csrf-refused`, changes nothing and leaves the session intact.
+10. First Officer sequence (below): refused before the link, then signs in as `PAYROLL_OFFICER`.
+11. Logout is a CSRF-protected POST, follows the provider logout and returns to the signed-out sign-in screen with the cookie cleared.
+12. A copy of the session cookie, replayed in a fresh browser after logout, gets 401 on reads, writes and session restore.
+
+## First-Officer provisioning sequence
+
+1. **Operator** provisions the first Admin from outside the application (operator-only, with evidence and attestation; the application cannot create an Admin).
+2. **Admin** signs in with their organization account and creates the Officer through the normal employee form. In hosted mode the account is created without a password.
+3. A provider account is created for the intended, different person. Until linked, that person's sign-in is refused (check 10) and there is no automatic retry loop.
+4. **Operator** links the provider subject to the Officer account, again with evidence and attestation. Officer links are operator-only.
+5. The Officer signs in. The Admin may then link Employee accounts through the Admin API (Employee links only).
+
+## Recorded run
+
+2026-12-03, Chrome 158.0.8127.89 (headless, `playwright-core` 1.65.2), Windows 11, nginx 1.31 unprivileged container: 12 of 12 checks ran and
+passed.
+
+## Limits
+
+- Certificate errors are ignored by the harness (self-signed certificate).
+- `return_path` is not passed, so a protected route is not restored after sign-in; the app lands on the default page.
+- In the stub, the `/authorize` redirect chain is started by the app page, so Chrome counts the callback as same-site-initiated and also sends the Strict session cookie there. Check 6 therefore probes a navigation started from the provider site, which is how a real provider page behaves.
+- Headless Chrome only; no Firefox or Safari.
+- Live Cognito and AWS are untested and are a separately authorized step.

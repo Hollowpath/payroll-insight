@@ -1,6 +1,6 @@
 # Architecture
 
-What exists today (migrations V1 to V14, merged into `main` on 2026-11-16 by pull requests #7 and #8). The payroll components below are
+What exists today (payroll baseline: migrations V1 to V14, merged into `main` on 2026-11-16 by pull requests #7 and #8). The payroll components below are
 built; the planned AWS and AI components are **not** built and are not described as present. Everything is local and synthetic-data
 only, for a supported 2026 profile, and is not certified payroll software or legal or statutory assurance.
 
@@ -11,7 +11,7 @@ only, for a supported 2026 profile, and is not certified payroll software or leg
 - **Frontend:** React 19 and TypeScript (pinned to 6.0.x, see [engineering-readiness](engineering-readiness.md)), Vite, React
   Router. The access token lives only in memory (lost on reload); Vite proxies `/api` to the backend.
 - **Database:** PostgreSQL 16 (Docker Compose, loopback only). Tests use the same image through Testcontainers. The ordinary local
-  database and the separate demo database `hrpayroll_demo` are distinct; the demo database has V1 to V14 applied, and the
+  database and the separate demo database `hrpayroll_demo` are distinct; the demo database had V1 to V14 applied when last observed (the script applies any pending migrations), and the
   ordinary owner database was last observed (2026-11-16) at V1 to V4 only, migrated by the owner with `scripts\migrate.ps1`.
 - **PDF and fonts:** Apache PDFBox 3 with the bundled Noto Sans Regular and Bold (SIL OFL 1.1), embedded as subsets
   ([third-party notices](third-party-notices.md)).
@@ -32,13 +32,24 @@ and worker, local document store, PDF renderer, fonts).
 - The role is re-read from the database on every request; the token carries no authority.
 - Roles are enforced on the server twice: URL rules in `SecurityConfig` and `@PreAuthorize` on controllers. Responses are
   role-specific projections: the Payroll Officer receives a masked identity number and no contact details or date of birth.
-- Not implemented: login throttling, token refresh/revocation, MFA, a hosted identity provider.
+- **Hosted authentication is implemented and verified in isolated tests; deployment is pending.** A second mode (profile `hosted`) uses a
+  confidential OIDC client (Amazon Cognito), an opaque server-side session cookie (15-minute absolute expiry), a CSRF token, and
+  explicit `(issuer, subject)` identity links. Exactly one mode starts; hosted has no local password, bearer, seeding or demo path.
+  The first Admin and Officer link come from a one-shot operator command, and a one-shot cleanup command (dedicated `hrpayroll_maint`
+  role, 24-hour retention) removes finished sessions and transactions while keeping links and audit rows. It has run against
+  PostgreSQL with a local provider stub and, in two disposable spikes, a real Cognito pool; nothing is deployed. See
+  `docs/hosted-runbook.md` and `planning/HOSTED_AUTH_DESIGN.md`.
+- Not implemented: login throttling, MFA, a deployed identity provider, replacement or recovery of the Admin or Officer link
+  (pending the owner's recovery decision).
 
 ## Database roles and migrations
 - The **owner** creates the restricted role (`db/provisioning/runtime_role.sql`) and runs Flyway (`db/migration`). The running
-  backend connects only as the **runtime role**: it owns no objects, cannot alter the schema, and has no DELETE/TRUNCATE
-  (the single exception is `holiday`, configuration whose changes are audited). It cannot update or delete audit, salary
-  history, allocation history or leave-month rows. Flyway is disabled at runtime.
+  backend connects only as the **runtime role**: it owns no objects, cannot alter the schema, and has no TRUNCATE and no DELETE
+  except on `holiday` (configuration whose changes are audited) and `leave_request_month` (granted by V8; the earlier text here
+  said leave-month rows could not be deleted, which was out of date). It cannot update or delete audit, salary history or allocation
+  history. Flyway is disabled at runtime.
+- A separate **maintenance role** (`hrpayroll_maint`, V18, NOLOGIN until the owner runs `db/provisioning/maintenance_role.sql`) has only
+  SELECT and DELETE on the two hosted session tables and runs the one-shot hosted cleanup command; the runtime role cannot delete them.
 - `audit_event` is also protected by a trigger that rejects UPDATE/DELETE.
 - Every business change writes its audit row in the same transaction (`AuditService` uses MANDATORY propagation).
 
@@ -139,7 +150,7 @@ documents, document jobs), V14 (release of glossary `PSG-2026-01`).
 
 ## Not built
 AWS infrastructure and deployment, infrastructure as code, an application container image, AI features, payment execution and bank
-files, outbound email, a hosted identity provider, MFA, token refresh and revocation, login throttling, an in-app audit viewer,
+files, outbound email, a deployed hosted identity provider (the hosted mode itself is built; see above), MFA, login throttling, an in-app audit viewer,
 payroll beyond the supported 2026 profile (other years, rest-day and public-holiday work, allowances and other wage items,
 statutory returns and forms), independent translation or legal review of the glossary, fonts for scripts other than Latin, Greek and
 Cyrillic, and any accessibility, load or backup/restore verification.

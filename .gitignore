@@ -78,3 +78,6 @@ coverage/
 *.tsbuildinfo
 test-results/
 playwright-report/
+
+# Browser smoke harness (docs/hosted-smoke-test.md): its dependencies; certificates and run output live under .local/ (already ignored)
+smoke/node_modules/

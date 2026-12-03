@@ -1,0 +1,284 @@
+import { render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router-dom';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { App } from './App';
+import { AuthProvider } from './auth';
+import { csrfToken, isCsrfRefusal, request, setAccessToken, setHostedMode } from './http';
+import { browser } from './navigation';
+import { admin, count, mockApi, officer, only, type Call, type Handler } from './test-harness';
+
+const hostedMode: Handler = () => ({ status: 200, body: { mode: 'hosted' } });
+const meAs = (user: object): Handler => () => ({ status: 200, body: user });
+const unauthenticated: Handler = () => ({ status: 401, body: { title: 'Unauthorized', detail: 'Sign in required.' } });
+const csrfRefusal: Handler = () => ({ status: 403, body: { type: 'urn:hrpayroll:problem:csrf-refused', title: 'Forbidden', detail: 'Any wording at all.' } });
+const LOGOUT_URL = 'https://idp.example.invalid/logout?client_id=synthetic&logout_uri=https%3A%2F%2Fapp.example.invalid%2Fsignin';
+
+let go: ReturnType<typeof vi.spyOn>;
+
+function open(path: string) {
+  render(
+    <MemoryRouter initialEntries={[path]}>
+      <AuthProvider>
+        <App />
+      </AuthProvider>
+    </MemoryRouter>,
+  );
+  return userEvent.setup();
+}
+
+const noAuthMaterial = (calls: Call[]) => calls.every((c) => !c.headers.has('Authorization'));
+const storageEmpty = () => expect([localStorage.length, sessionStorage.length]).toEqual([0, 0]);
+
+beforeEach(() => {
+  go = vi.spyOn(browser, 'go').mockImplementation(() => {});
+  document.cookie = 'XSRF-TOKEN=csrf-one; path=/';
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+  go.mockRestore();
+  setHostedMode(false);
+  setAccessToken(null);
+  document.cookie = 'XSRF-TOKEN=; path=/; max-age=0';
+  localStorage.clear();
+  sessionStorage.clear();
+});
+
+describe('mode discovery', () => {
+  it('shows a retryable error, never the password form, when the mode cannot be read', async () => {
+    let healthy = false;
+    const calls = mockApi({
+      'GET /api/auth/mode': () => (healthy ? { status: 200, body: { mode: 'local' } } : { status: 500, body: { title: 'Error', detail: 'boom' } }),
+    });
+    const user = open('/login');
+    expect(await screen.findByRole('alert')).toHaveTextContent(/could not reach the sign-in service/i);
+    expect(screen.queryByLabelText('Email')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Password')).not.toBeInTheDocument();
+    healthy = true;
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByLabelText('Email')).toBeInTheDocument();
+    expect(count(calls, 'GET /api/auth/mode')).toBe(2);
+  });
+
+  it('treats a network failure and an unrecognised mode the same way', async () => {
+    mockApi({ 'GET /api/auth/mode': () => ({ status: 200, body: { mode: 'something-else' } }) });
+    open('/login');
+    expect(await screen.findByRole('button', { name: 'Try again' })).toBeInTheDocument();
+    expect(screen.queryByLabelText('Email')).not.toBeInTheDocument();
+    vi.unstubAllGlobals();
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('offline'); }));
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByRole('button', { name: 'Try again' })).toBeInTheDocument();
+    expect(screen.queryByLabelText('Email')).not.toBeInTheDocument();
+  });
+
+  it('keeps the local password flow working', async () => {
+    const calls = mockApi({
+      'POST /api/auth/login': () => ({ status: 200, body: { accessToken: 'token-for-test', tokenType: 'Bearer', expiresInSeconds: 900, user: officer } }),
+    });
+    const user = open('/login');
+    await user.type(await screen.findByLabelText('Email'), 'someone@example.invalid');
+    await user.type(screen.getByLabelText('Password'), 'not-a-real-password');
+    await user.click(screen.getByRole('button', { name: 'Sign in' }));
+    await screen.findByRole('navigation', { name: 'Main' });
+    expect(count(calls, 'GET /api/auth/me')).toBe(0);                 // local mode never restores from a cookie
+    await waitFor(() => expect(calls.find((c) => c.key.startsWith('GET /api/employees'))?.headers.get('Authorization')).toBe('Bearer token-for-test'));
+    storageEmpty();
+  });
+});
+
+describe('hosted sign-in and restore', () => {
+  it('starts sign-in only when the user asks, by navigating to the backend login', async () => {
+    const calls = mockApi({ 'GET /api/auth/mode': hostedMode, 'GET /api/auth/me': unauthenticated });
+    const user = open('/login');
+    const button = await screen.findByRole('button', { name: /sign in with your organization account/i });
+    expect(screen.queryByLabelText('Password')).not.toBeInTheDocument();
+    expect(go).not.toHaveBeenCalled();                                // no automatic redirect
+    await user.click(button);
+    expect(go).toHaveBeenCalledExactlyOnceWith('/api/auth/hosted/login');
+    expect(count(calls, 'POST /api/auth/login')).toBe(0);
+  });
+
+  it('restores the signed-in user after a reload from the session cookie alone', async () => {
+    const calls = mockApi({ 'GET /api/auth/mode': hostedMode, 'GET /api/auth/me': meAs(officer) });
+    open('/employees');                                               // a protected route opened directly
+    expect(await screen.findByRole('navigation', { name: 'Main' })).toBeInTheDocument();
+    expect(screen.getByText(/Synthetic Officer/)).toBeInTheDocument();
+    await waitFor(() => expect(count(calls, 'GET /api/employees?page=0&size=20')).toBeGreaterThan(0));
+    expect(noAuthMaterial(calls)).toBe(true);
+    expect(go).not.toHaveBeenCalled();
+    storageEmpty();
+  });
+
+  it('sends a protected route opened without a session to the sign-in screen, without starting a sign-in', async () => {
+    mockApi({ 'GET /api/auth/mode': hostedMode, 'GET /api/auth/me': unauthenticated });
+    open('/payroll');
+    expect(await screen.findByRole('button', { name: /sign in with your organization account/i })).toBeInTheDocument();
+    expect(screen.queryByRole('navigation', { name: 'Main' })).not.toBeInTheDocument();
+    expect(go).not.toHaveBeenCalled();
+  });
+
+  it('shows a retry, not the sign-in screen, when the session lookup itself fails', async () => {
+    let healthy = false;
+    mockApi({
+      'GET /api/auth/mode': hostedMode,
+      'GET /api/auth/me': () => (healthy ? { status: 200, body: admin } : { status: 503, body: { title: 'Unavailable', detail: 'down' } }),
+    });
+    const user = open('/employees');
+    expect(await screen.findByRole('button', { name: 'Try again' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /sign in with your organization account/i })).not.toBeInTheDocument();
+    healthy = true;
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByRole('navigation', { name: 'Main' })).toBeInTheDocument();
+  });
+
+  it('ends the session on a 401 mid-use and says so, without starting a sign-in', async () => {
+    let expired = false;
+    mockApi({
+      'GET /api/auth/mode': hostedMode,
+      'GET /api/auth/me': meAs(admin),
+      'GET /api/employees': () => (expired ? { status: 401, body: { title: 'Unauthorized', detail: 'Expired.' } }
+        : { status: 200, body: { items: [], page: 0, size: 20, totalElements: 0, totalPages: 0 } }),
+    });
+    const user = open('/employees');
+    await screen.findByRole('navigation', { name: 'Main' });
+    expired = true;
+    await user.type(screen.getByLabelText('Search by name or employee number'), 'x');
+    await user.click(screen.getByRole('button', { name: 'Search' }));
+    expect(await screen.findByText('Your session has ended. Please sign in again.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /sign in with your organization account/i })).toBeInTheDocument();
+    expect(go).not.toHaveBeenCalled();
+  });
+});
+
+describe('CSRF header', () => {
+  it('echoes the current XSRF-TOKEN cookie on unsafe requests only, never a bearer token', async () => {
+    setHostedMode(true);
+    setAccessToken('local-token-must-be-ignored');
+    const calls = mockApi({
+      'POST /api/x': () => ({ status: 204 }),
+      'GET /api/x': () => ({ status: 200, body: {} }),
+      'DELETE /api/x': () => ({ status: 204 }),
+    });
+    await request('/x');
+    await request('/x', { method: 'POST' });
+    document.cookie = 'XSRF-TOKEN=csrf%2Ftwo; path=/';                // rotated at the next sign-in: read fresh every time
+    await request('/x', { method: 'DELETE' });
+    expect(csrfToken()).toBe('csrf/two');
+    expect(only(calls, 'GET /api/x')[0].headers.has('X-XSRF-TOKEN')).toBe(false);
+    expect(only(calls, 'POST /api/x')[0].headers.get('X-XSRF-TOKEN')).toBe('csrf-one');
+    expect(only(calls, 'DELETE /api/x')[0].headers.get('X-XSRF-TOKEN')).toBe('csrf/two');
+    expect(noAuthMaterial(calls)).toBe(true);
+  });
+
+  it('does not send the header in local mode', async () => {
+    const calls = mockApi({ 'POST /api/x': () => ({ status: 204 }) });
+    setAccessToken('t');
+    await request('/x', { method: 'POST' });
+    expect(calls[0].headers.has('X-XSRF-TOKEN')).toBe(false);
+    expect(calls[0].headers.get('Authorization')).toBe('Bearer t');
+  });
+
+  it('tells a CSRF refusal apart from a session that ended and from an ordinary 403', async () => {
+    setHostedMode(true);
+    mockApi({
+      'POST /api/csrf': csrfRefusal,
+      'POST /api/role': () => ({ status: 403, body: { title: 'Forbidden', detail: 'Access is denied.' } }),
+      'POST /api/origin': () => ({ status: 403, body: { type: 'urn:hrpayroll:problem:origin-refused', title: 'Forbidden', detail: 'The request origin is not allowed.' } }),
+      'POST /api/lookalike': () => ({ status: 403, body: { title: 'Forbidden', detail: 'The CSRF token is missing or invalid.' } }),   // right words, no type
+      'POST /api/expired': unauthenticated,
+    });
+    const csrf = await request('/csrf', { method: 'POST' }).catch((e: unknown) => e);
+    const role = await request('/role', { method: 'POST' }).catch((e: unknown) => e);
+    const expired = await request('/expired', { method: 'POST' }).catch((e: unknown) => e);
+    const origin = await request('/origin', { method: 'POST' }).catch((e: unknown) => e);
+    const lookalike = await request('/lookalike', { method: 'POST' }).catch((e: unknown) => e);
+    // Only the stable type counts: not the wording, and not another 403 type.
+    expect([csrf, role, expired, origin, lookalike].map(isCsrfRefusal)).toEqual([true, false, false, false, false]);
+  });
+
+  it('keeps the user signed in after a CSRF refusal', async () => {
+    mockApi({ 'GET /api/auth/mode': hostedMode, 'GET /api/auth/me': meAs(admin), 'POST /api/auth/logout': csrfRefusal });
+    const user = open('/employees');
+    await user.click(await screen.findByRole('button', { name: 'Sign out' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(/could not be completed/i);
+    expect(screen.getByRole('navigation', { name: 'Main' })).toBeInTheDocument();
+    expect(screen.queryByText('Your session has ended. Please sign in again.')).not.toBeInTheDocument();
+  });
+});
+
+describe('hosted logout', () => {
+  it('posts with the CSRF header, clears state, and only then follows the provider logout URL', async () => {
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const calls = mockApi({
+      'GET /api/auth/mode': hostedMode,
+      'GET /api/auth/me': meAs(admin),
+      'POST /api/auth/logout': async () => { await gate; return { status: 200, body: { logoutUrl: LOGOUT_URL } }; },
+    });
+    const user = open('/employees');
+    await user.click(await screen.findByRole('button', { name: 'Sign out' }));
+    await waitFor(() => expect(count(calls, 'POST /api/auth/logout')).toBe(1));
+    expect(go).not.toHaveBeenCalled();                                // nothing happens before the server confirms
+    expect(screen.getByRole('navigation', { name: 'Main' })).toBeInTheDocument();
+    release();
+    await waitFor(() => expect(go).toHaveBeenCalledExactlyOnceWith(LOGOUT_URL));
+    expect(only(calls, 'POST /api/auth/logout')[0].headers.get('X-XSRF-TOKEN')).toBe('csrf-one');
+    await waitFor(() => expect(screen.queryByRole('navigation', { name: 'Main' })).not.toBeInTheDocument());
+    storageEmpty();
+  });
+
+  it('shows a retryable error on failure, stays signed in, and navigates nowhere', async () => {
+    let healthy = false;
+    mockApi({
+      'GET /api/auth/mode': hostedMode,
+      'GET /api/auth/me': meAs(admin),
+      'POST /api/auth/logout': () => (healthy ? { status: 200, body: { logoutUrl: LOGOUT_URL } }
+        : { status: 500, body: { title: 'Error', detail: 'Sign-out could not be completed.' } }),
+    });
+    const user = open('/employees');
+    await user.click(await screen.findByRole('button', { name: 'Sign out' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(/still signed in/i);
+    expect(screen.getByRole('navigation', { name: 'Main' })).toBeInTheDocument();
+    expect(go).not.toHaveBeenCalled();
+    healthy = true;
+    await user.click(screen.getByRole('button', { name: 'Sign out' }));
+    await waitFor(() => expect(go).toHaveBeenCalledExactlyOnceWith(LOGOUT_URL));
+    expect(screen.queryByText(/still signed in/i)).not.toBeInTheDocument();
+  });
+
+  it('does not follow a logout URL that is not absolute https', async () => {
+    for (const url of ['javascript:alert(1)', '/relative', 'http://idp.example.invalid/logout', 42]) {
+      mockApi({ 'GET /api/auth/mode': hostedMode, 'GET /api/auth/me': meAs(admin), 'POST /api/auth/logout': () => ({ status: 200, body: { logoutUrl: url } }) });
+      const user = open('/employees');
+      await user.click(await screen.findByRole('button', { name: 'Sign out' }));
+      await screen.findByRole('button', { name: /sign in with your organization account/i });
+      expect(go).not.toHaveBeenCalled();
+      document.body.innerHTML = '';
+    }
+  });
+});
+
+describe('sign-in outcome screens', () => {
+  it.each([
+    ['/signin/not-authorized', /not authorized/i],
+    ['/signin/error', /sign-in failed/i],
+  ])('%s is generic and never starts a sign-in by itself', async (path, heading) => {
+    const calls = mockApi({ 'GET /api/auth/mode': hostedMode, 'GET /api/auth/me': unauthenticated });
+    const user = open(path);
+    expect(await screen.findByRole('heading', { name: heading })).toBeInTheDocument();
+    const button = await screen.findByRole('button', { name: 'Sign in again' });
+    expect(document.body.textContent).not.toMatch(/sub-|subject|@/i);   // nothing about the account
+    expect(go).not.toHaveBeenCalled();
+    expect(count(calls, 'GET /api/auth/mode')).toBe(1);               // no polling, no loop
+    await user.click(button);
+    expect(go).toHaveBeenCalledExactlyOnceWith('/api/auth/hosted/login');
+  });
+
+  it('offers a way back to the local form in local mode instead of a hosted sign-in', async () => {
+    mockApi({});
+    open('/signin/not-authorized');
+    expect(await screen.findByRole('link', { name: 'Back to sign in' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Sign in again' })).not.toBeInTheDocument();
+  });
+});

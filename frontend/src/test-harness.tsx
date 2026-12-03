@@ -15,6 +15,7 @@ export function mockApi(routes: Record<string, Handler>) {
   const calls: Call[] = [];
   const all: Record<string, Handler> = {
     'GET /api/employees': () => ({ status: 200, body: { items: [], page: 0, size: 20, totalElements: 0, totalPages: 0 } }),
+    'GET /api/auth/mode': () => ({ status: 200, body: { mode: 'local' } }),
     'GET /api/approvals': () => ({ status: 200, body: { items: [], pendingCount: 0 } }),
     'GET /api/notifications': () => ({ status: 200, body: { unreadCount: 0, notifications: [] } }),
     ...routes,

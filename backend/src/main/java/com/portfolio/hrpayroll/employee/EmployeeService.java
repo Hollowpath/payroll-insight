@@ -100,6 +100,19 @@ public class EmployeeService {
      */
     @Transactional
     public CreatedEmployeeView create(CreateEmployeeRequest r, Actor actor, String rawPassword) {
+        return createAccount(r, actor, rawPassword);
+    }
+
+    /**
+     * Hosted mode: the account is created with no password (sign-in is by a provider identity linked afterwards) and nothing is
+     * generated or returned. Everything else is identical to {@link #create(CreateEmployeeRequest, Actor)}.
+     */
+    @Transactional
+    public CreatedEmployeeView createPasswordless(CreateEmployeeRequest r, Actor actor) {
+        return createAccount(r, actor, null);
+    }
+
+    private CreatedEmployeeView createAccount(CreateEmployeeRequest r, Actor actor, String rawPassword) {
         Map<String, String> errors = new LinkedHashMap<>();
         if (r.role() == Role.ADMIN) {
             errors.put("role", "The Admin account cannot be created here.");
@@ -136,7 +149,7 @@ public class EmployeeService {
         e.applyDeclarations(new TaxDeclarations(r.taxResidency(), r.maritalStatus(), r.dependants()));
 
         UserIdentity identity = new UserIdentity(UUID.randomUUID(), r.loginEmail().trim().toLowerCase(Locale.ROOT),
-                encoder.encode(rawPassword), r.role(), e.id, null, now);
+                rawPassword == null ? null : encoder.encode(rawPassword), r.role(), e.id, null, now);
         SalaryVersion initial = new SalaryVersion(e.id, startOfMonth(r.joinDate()), r.monthlyBasicSalary(),
                 "Initial salary", now, actor.userId());
         try {

@@ -49,7 +49,7 @@ public final class EmployeeViews {
 
     public record PageView<T>(List<T> items, int page, int size, long totalElements, int totalPages) {}
 
-    /** The generated first password is returned exactly once, to the Admin, and is never stored or logged. */
+    /** Local mode: the generated first password, returned exactly once to the Admin and never stored or logged. Hosted mode: null. */
     public record CreatedEmployeeView(AdminEmployeeView employee, String initialPassword) {}
 
     public record AuditEntryView(UUID id, Instant occurredAt, String actor, String action,

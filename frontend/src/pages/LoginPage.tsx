@@ -3,9 +3,10 @@ import { Navigate } from 'react-router-dom';
 import { ApiError } from '../api';
 import { useAuth } from '../auth';
 import { Field } from '../components';
+import { AuthLoading, AuthUnavailable } from './SignInScreens';
 
 export function LoginPage() {
-  const { user, login, notice } = useAuth();
+  const { status, user, login, notice, startHostedSignIn } = useAuth();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -13,6 +14,22 @@ export function LoginPage() {
 
   // "/" resolves to the signed-in role's home page (Landing in App.tsx).
   if (user) return <Navigate to="/" replace />;
+  // Until the backend has stated the mode, no sign-in UI is shown, and a failed discovery never selects the password form.
+  if (status === 'loading') return <AuthLoading />;
+  if (status === 'error') return <AuthUnavailable />;
+  if (status === 'hosted') {
+    return (
+      <main className="card narrow">
+        <h1>Sign in</h1>
+        {notice && (
+          <p role="status" className="state">
+            {notice}
+          </p>
+        )}
+        <button type="button" className="button primary" onClick={startHostedSignIn}>Sign in with your organization account</button>
+      </main>
+    );
+  }
 
   async function submit(e: FormEvent) {
     e.preventDefault();
