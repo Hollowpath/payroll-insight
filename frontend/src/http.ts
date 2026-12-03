@@ -5,12 +5,15 @@ export class ApiError extends Error {
   readonly status: number;
   readonly title: string;
   readonly fieldErrors: Record<string, string>;
+  /** The problem's stable machine-readable type (a URN), when the server gave one. Decisions key on this, never on the text. */
+  readonly type: string | null;
 
-  constructor(status: number, title: string, detail: string, fieldErrors: Record<string, string> = {}) {
+  constructor(status: number, title: string, detail: string, fieldErrors: Record<string, string> = {}, type: string | null = null) {
     super(detail || title);
     this.status = status;
     this.title = title;
     this.fieldErrors = fieldErrors;
+    this.type = type;
   }
 }
 
@@ -26,6 +29,43 @@ export function setUnauthorizedHandler(handler: (() => void) | null): void {
   onUnauthorized = handler;
 }
 
+// Hosted mode: the session is an HttpOnly same-origin cookie the script never sees. No bearer token is ever attached, and the
+// CSRF token (a readable cookie) is echoed in a header on unsafe requests. Nothing is written to browser storage in either mode.
+let hosted = false;
+
+export function setHostedMode(on: boolean): void {
+  hosted = on;
+}
+
+const CSRF_COOKIE = 'XSRF-TOKEN';
+const CSRF_HEADER = 'X-XSRF-TOKEN';
+
+/** The current CSRF token, read fresh from the cookie on every call (the server rotates it at sign-in). */
+export function csrfToken(): string | null {
+  for (const part of document.cookie.split(';')) {
+    const eq = part.indexOf('=');
+    if (eq > 0 && part.slice(0, eq).trim() === CSRF_COOKIE) {
+      const value = part.slice(eq + 1).trim();
+      try {
+        return value ? decodeURIComponent(value) : null;
+      } catch {
+        return null;
+      }
+    }
+  }
+  return null;
+}
+
+const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
+
+/** The backend's stable problem type for a refused CSRF token (see HostedSessionFilter.CSRF_PROBLEM_TYPE). */
+export const CSRF_PROBLEM_TYPE = 'urn:hrpayroll:problem:csrf-refused';
+
+/** A 403 the server gave because the CSRF token check failed: the session may still be valid, so it is not "signed out". */
+export function isCsrfRefusal(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 403 && error.type === CSRF_PROBLEM_TYPE;
+}
+
 /**
  * Sends one request and returns the successful response. Every failure becomes an {@link ApiError}: a network failure
  * (status 0), and any non-2xx reply, whose problem-JSON body is read when there is one. A 401 while signed in also
@@ -35,26 +75,34 @@ async function send(path: string, init: RequestInit, accept: string): Promise<Re
   const headers = new Headers(init.headers);
   headers.set('Accept', accept);
   if (init.body) headers.set('Content-Type', 'application/json');
-  if (accessToken) headers.set('Authorization', `Bearer ${accessToken}`);
+  if (hosted) {
+    if (!SAFE_METHODS.has((init.method ?? 'GET').toUpperCase())) {
+      const token = csrfToken();
+      if (token) headers.set(CSRF_HEADER, token);
+    }
+  } else if (accessToken) {
+    headers.set('Authorization', `Bearer ${accessToken}`);
+  }
 
   let response: Response;
   try {
-    response = await fetch(`/api${path}`, { ...init, headers });
+    response = await fetch(`/api${path}`, { ...init, headers, credentials: 'same-origin' });
   } catch {
     throw new ApiError(0, 'Network error', 'The server could not be reached. Is the backend running?');
   }
 
-  if (response.status === 401 && accessToken) {
+  // Only a 401 ends a session; the handler decides whether anyone was signed in (the first /auth/me of a page load is a normal 401).
+  if (response.status === 401 && (hosted || accessToken)) {
     onUnauthorized?.();
   }
   if (!response.ok) {
-    let body: { title?: string; detail?: string; errors?: Record<string, string> } = {};
+    let body: { type?: string; title?: string; detail?: string; errors?: Record<string, string> } = {};
     try {
       body = await response.json();
     } catch {
       /* non-JSON error body */
     }
-    throw new ApiError(response.status, body.title ?? 'Request failed', body.detail ?? 'The request failed.', body.errors);
+    throw new ApiError(response.status, body.title ?? 'Request failed', body.detail ?? 'The request failed.', body.errors, typeof body.type === 'string' ? body.type : null);
   }
   return response;
 }

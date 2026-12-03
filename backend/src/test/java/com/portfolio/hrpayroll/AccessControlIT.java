@@ -31,6 +31,11 @@ class AccessControlIT extends IntegrationTestBase {
     }
 
     @Test
+    void theAuthModeIsPublicAndReportsLocal() throws Exception {
+        mvc.perform(get("/api/auth/mode")).andExpect(status().isOk()).andExpect(jsonPath("$.mode").value("local"));
+    }
+
+    @Test
     void loginFailureIsGenericForWrongPasswordAndUnknownEmail() throws Exception {
         Accounts acc = seedAccounts();
         String wrongPassword = json.writeValueAsString(Map.of("email", acc.adminEmail(), "password", "wrong-password-1"));

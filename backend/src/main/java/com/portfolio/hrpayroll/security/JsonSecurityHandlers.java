@@ -17,7 +17,7 @@ import org.springframework.stereotype.Component;
 
 /** Same problem shape as the controller errors, for failures raised before a controller runs. */
 @Component
-@Profile("local")
+@Profile({"local", "hosted"})
 class JsonSecurityHandlers implements AuthenticationEntryPoint, AccessDeniedHandler {
     private final ObjectMapper mapper;
 

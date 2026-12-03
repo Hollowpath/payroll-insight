@@ -50,10 +50,13 @@ import org.springframework.web.bind.annotation.RestController;
 class EmployeeController {
     private final EmployeeService service;
     private final ClassificationService classifications;
+    /** Whether new accounts are passwordless follows the one authentication mode bean, never a property of its own. */
+    private final boolean passwordless;
 
-    EmployeeController(EmployeeService service, ClassificationService classifications) {
+    EmployeeController(EmployeeService service, ClassificationService classifications, com.portfolio.hrpayroll.security.AuthMode mode) {
         this.service = service;
         this.classifications = classifications;
+        this.passwordless = mode == com.portfolio.hrpayroll.security.AuthMode.HOSTED;
     }
 
     @GetMapping("/{id}/classification")
@@ -106,11 +109,13 @@ class EmployeeController {
     @PostMapping
     @PreAuthorize("hasRole('ADMIN')")
     @Operation(summary = "Create an employee and login (Admin only)",
-            description = "Generates a one-time initial password returned once in this response. "
+            description = "Local mode: generates a one-time initial password returned once in this response; hosted mode: no password "
+                    + "is created or returned (initialPassword is null) and the person signs in through a linked provider identity. "
                     + "No email or invitation is sent. At most one Payroll Officer can exist.")
     ResponseEntity<CreatedEmployeeView> create(@AuthenticationPrincipal AppPrincipal principal,
                                                @Valid @RequestBody CreateEmployeeRequest request) {
-        CreatedEmployeeView created = service.create(request, principal.asActor());
+        CreatedEmployeeView created = passwordless ? service.createPasswordless(request, principal.asActor())
+                : service.create(request, principal.asActor());
         return ResponseEntity.created(URI.create("/api/employees/" + created.employee().id()))
                 .header("Cache-Control", "no-store").body(created);
     }

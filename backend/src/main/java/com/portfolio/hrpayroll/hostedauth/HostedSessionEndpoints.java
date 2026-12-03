@@ -1,0 +1,67 @@
+package com.portfolio.hrpayroll.hostedauth;
+
+import com.portfolio.hrpayroll.common.GlobalExceptionHandler;
+import com.portfolio.hrpayroll.employee.MeService;
+import com.portfolio.hrpayroll.employee.MeView;
+import jakarta.servlet.http.HttpServletRequest;
+import java.time.Duration;
+import java.util.Map;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseCookie;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+
+/**
+ * GET /api/auth/me and the CSRF-protected POST /api/auth/logout for hosted mode. Not a stereotype bean (see
+ * {@link HostedAuthEndpoints}). Both run behind {@link HostedSessionFilter}, which has already authenticated the caller and
+ * enforced origin and CSRF; the security chain requires authentication for these paths.
+ */
+@RequestMapping("/api/auth")
+public class HostedSessionEndpoints {
+    private static final Logger log = LoggerFactory.getLogger(HostedSessionEndpoints.class);
+
+    private final HostedSessions sessions;
+    private final MeService me;
+    private final HostedAuthSettings settings;
+
+    public HostedSessionEndpoints(HostedSessions sessions, MeService me, HostedAuthSettings settings) {
+        this.sessions = sessions;
+        this.me = me;
+        this.settings = settings;
+    }
+
+    @GetMapping("/me")
+    public ResponseEntity<MeView> me(HttpServletRequest request) {
+        HostedSessionFilter.HostedSession s = (HostedSessionFilter.HostedSession) request.getAttribute(HostedSessionFilter.SESSION_ATTRIBUTE);
+        if (s == null) return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        return ResponseEntity.ok().header(HttpHeaders.CACHE_CONTROL, "no-store").body(me.forUser(s.resolved().userIdentityId()));
+    }
+
+    /** Revokes the session first (with its SIGN_OUT audit, atomically); only then are the cookies cleared and the logout URL returned. */
+    @PostMapping("/logout")
+    public ResponseEntity<?> logout(HttpServletRequest request) {
+        HostedSessionFilter.HostedSession s = (HostedSessionFilter.HostedSession) request.getAttribute(HostedSessionFilter.SESSION_ATTRIBUTE);
+        if (s == null) return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        try {
+            sessions.signOut(s.cookieValue(), s.resolved());    // false means another request already revoked it: still a successful logout
+        } catch (RuntimeException e) {
+            log.warn("hosted logout failed");                    // nothing was revoked, so nothing is cleared: the user can retry
+            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).header(HttpHeaders.CACHE_CONTROL, "no-store")
+                    .body(GlobalExceptionHandler.problem(HttpStatus.INTERNAL_SERVER_ERROR, "Error", "Sign-out could not be completed.", null));
+        }
+        return ResponseEntity.ok().header(HttpHeaders.CACHE_CONTROL, "no-store")
+                .header(HttpHeaders.SET_COOKIE, clear(HostedAuthEndpoints.SESSION_COOKIE, true, "Strict"))
+                .header(HttpHeaders.SET_COOKIE, clear(HostedAuthEndpoints.CSRF_COOKIE, false, "Strict"))
+                .header(HttpHeaders.SET_COOKIE, clear(HostedAuthEndpoints.BINDER_COOKIE, true, "Lax"))
+                .body(Map.of("logoutUrl", settings.logoutUrl()));
+    }
+
+    private static String clear(String name, boolean httpOnly, String sameSite) {
+        return ResponseCookie.from(name, "").httpOnly(httpOnly).secure(true).path("/").sameSite(sameSite).maxAge(Duration.ZERO).build().toString();
+    }
+}

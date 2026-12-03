@@ -42,6 +42,8 @@ public abstract class IntegrationTestBase {
     static final String TEST_SECRET = UUID.randomUUID() + "-" + UUID.randomUUID();
     static final String RUNTIME_ROLE = "hrpayroll_app";
     static final String RUNTIME_PASSWORD = PasswordGenerator.generate();
+    static final String MAINT_ROLE = "hrpayroll_maint";
+    static final String MAINT_PASSWORD = PasswordGenerator.generate();
     /** Privileged (container superuser / schema owner) connection: provisioning, migrations, test cleanup only. */
     protected static final JdbcTemplate OWNER_JDBC;
 
@@ -53,6 +55,19 @@ public abstract class IntegrationTestBase {
         provisionRuntimeRole(OWNER_JDBC, RUNTIME_PASSWORD);
         // Same migrations the real setup applies, run as the owner. The application below never migrates.
         Flyway.configure().dataSource(owner).locations("classpath:db/migration").load().migrate();
+        // The cleanup role is created NOLOGIN by V18; this owner step (same as the runbook) gives it its login and password.
+        OWNER_JDBC.execute((org.springframework.jdbc.core.ConnectionCallback<Void>) con -> {
+            try (var in = IntegrationTestBase.class.getResourceAsStream("/db/provisioning/maintenance_role.sql");
+                 var set = con.prepareStatement("SELECT set_config('app.maintenance_role_password', ?, false)");
+                 var st = con.createStatement()) {
+                set.setString(1, MAINT_PASSWORD);
+                set.execute();
+                st.execute(new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8));
+            } catch (java.io.IOException e) {
+                throw new IllegalStateException(e);
+            }
+            return null;
+        });
     }
 
     /** Runs the same provisioning SQL as the README setup steps, with the password supplied as a session setting. */

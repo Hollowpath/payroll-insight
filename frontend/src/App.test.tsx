@@ -13,7 +13,7 @@ function mockApi(routes: Record<string, Handler>) {
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input), 'http://localhost');
     const key = `${init?.method ?? 'GET'} ${url.pathname}`;
-    const handler = routes[key];
+    const handler = key === 'GET /api/auth/mode' ? () => ({ status: 200, body: { mode: 'local' } }) : routes[key];
     if (!handler) return new Response(JSON.stringify({ title: 'Not found', detail: `no mock for ${key}` }), { status: 404 });
     const { status, body } = await handler(init);
     return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
@@ -257,7 +257,7 @@ describe('sign-in', () => {
     const user = userEvent.setup();
     await user.click(await screen.findByRole('button', { name: 'Sign in' }));
     expect(screen.getByRole('alert')).toHaveTextContent('Enter your email and password.');
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(fetchMock.mock.calls.map((c) => String(c[0]))).toEqual(['/api/auth/mode']);   // only the mode lookup, nothing sent to sign in
   });
 });
 
@@ -413,6 +413,25 @@ describe('employee form', () => {
     expect(next).toBeDisabled();
     await user.click(screen.getByLabelText(/I have recorded the password/));
     await waitFor(() => expect(next).toBeEnabled());
+  });
+
+  it('hosted mode (no password issued): explains there is none and does not gate continuing', async () => {
+    mockApi({
+      'POST /api/auth/login': loginAs(admin),
+      'POST /api/employees': () => ({
+        status: 201,
+        body: { initialPassword: null, employee: { id: 'e9', employeeNo: 'EMP-0009',
+          fullName: 'New Synthetic Person', loginEmail: 'new.person@example.invalid' } },
+      }),
+    });
+    const user = await signIn();
+    await visit('/employees/new');
+    await fillValid(user);
+    await user.click(screen.getByRole('button', { name: 'Create employee' }));
+    expect(await screen.findByText(/has no password/)).toBeInTheDocument();
+    expect(screen.queryByTestId('initial-password')).not.toBeInTheDocument();
+    expect(screen.queryByText(/I have recorded the password/)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Continue to employee' })).toBeEnabled();
   });
 });
 

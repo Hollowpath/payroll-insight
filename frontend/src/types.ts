@@ -108,7 +108,7 @@ export interface PageView<T> {
 
 export interface CreatedEmployee {
   employee: AdminEmployeeView;
-  initialPassword: string;
+  initialPassword: string | null;
 }
 
 export interface AuditEntry {

@@ -4,7 +4,7 @@ A local, synthetic-data-only HR and payroll application: sign-in with role-based
 holiday calendar, annual and unpaid leave, normal-day overtime, and an end-to-end **monthly payroll workflow for the year 2026 for
 a supported employee profile**: statutory calculations from versioned rules, immutable calculation revisions, readiness checks,
 declarations, submit, approve, wage-register records, recorded external payment, in-app notifications, and bilingual (Bahasa
-Malaysia / English) employee payslip PDFs. Migrations V1 to V14 are the implemented schema.
+Malaysia / English) employee payslip PDFs. The Flyway migrations in `backend/src/main/resources/db/migration` are the implemented schema (V1 to V14 are the payroll and glossary baseline; later ones add hosted authentication).
 
 **This is a demonstration, not certified payroll software, and it is not legal, employment-law or statutory-compliance
 assurance. It must not hold real data.** The limits that matter most:
@@ -17,7 +17,7 @@ assurance. It must not hold real data.** The limits that matter most:
   "being prepared".
 - The bundled payslip fonts (Noto Sans) cover **Latin, Greek and Cyrillic only**; a name in another script stays pending, never
   substituted.
-- Authentication is local-development only: **no hosted identity provider, MFA, token refresh or revocation, or login throttling**.
+- Local authentication is development-only. A hosted (Cognito, cookie-session) mode now starts through the normal path (`docs/hosted-runbook.md`) but is **not deployed**; **no MFA or login throttling**.
 - **No AWS deployment, infrastructure as code or AI feature exists yet.** A local-only container stack exists ([docs/containers.md](docs/containers.md)); it is not a deployment.
 - **No accessibility, load or backup/restore verification** has been done.
 
@@ -157,12 +157,12 @@ generated as PDFs by a durable document worker.
 
 ## The separate demo database (`hrpayroll_demo`)
 A second, local-only database for a fuller synthetic demonstration, created beside (never inside) the ordinary one on the owner's
-approval. It exists on the owner's machine, with migrations V1 to V14 applied, the demo plan seeded and the 2026 calendar completed
+approval. It exists on the owner's machine, with the migrations applied (V1 to V14 when last observed), the demo plan seeded and the 2026 calendar completed
 through the Admin flow. The script's target name is a constant and it fails closed on anything else; it never drops, truncates,
 recreates or seeds the ordinary database.
 ```powershell
 docker compose up -d
-scripts\demo-db.ps1 -Action Create     # creates hrpayroll_demo if absent, applies pending migrations (V1-V14) to it alone
+scripts\demo-db.ps1 -Action Create     # creates hrpayroll_demo if absent, applies pending migrations to it alone
 scripts\demo-db.ps1 -Action Run -Port 8099 [-OffsetDays 300]   # backend against the demo database, seeds the demo plan
 scripts\demo-db.ps1 -Action Status     # exists? migrations applied? accounts? (no secrets)
 ```

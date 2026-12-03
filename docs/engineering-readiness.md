@@ -6,7 +6,7 @@ stated trigger occurs. Nothing here claims more than the repository shows.
 ## Scope
 - Built by a single owner with AI assistance (see the [collaboration playbook](collaboration-playbook.md)). No production
   traffic, real users or service levels. Runs locally only.
-- Implemented (migrations V1 to V14, merged into `main` on 2026-11-16 by pull requests #7 and #8): sign-in with role-based access,
+- Implemented (payroll baseline: migrations V1 to V14, merged into `main` on 2026-11-16 by pull requests #7 and #8): sign-in with role-based access,
   employee records with audit and salary history, company holidays with typed holidays, substitute days and a Draft/Complete
   calendar-year status, yearly annual-leave allocations, annual/unpaid leave requests, occupational classification, normal-day
   overtime entries with approval routing, a unified approvals inbox, and the 2026 payroll workflow for a **supported profile only**:
@@ -18,11 +18,11 @@ stated trigger occurs. Nothing here claims more than the repository shows.
   salary of at most RM4,000.00; unsupported categories and higher salaries are refused. Details: [architecture.md](architecture.md).
   This is implementation evidence, **not legal, employment-law, statutory or payroll-compliance assurance**.
 - **Not implemented / out of scope:** payment execution and bank files, AWS infrastructure or deployment, infrastructure as code, an
-  application container image, AI features, a hosted identity provider, MFA, token refresh/revocation and login throttling, payroll
+  application container image, AI features, a deployed hosted identity provider (hosted authentication is implemented and verified in isolated tests; deployment is pending), MFA, login throttling, payroll
   beyond the supported 2026 profile, independent translation or legal review of the glossary (the release is an owner
   self-review), fonts for scripts beyond Latin, Greek and Cyrillic, and accessibility, load and backup/restore verification. The
   payslip document worker is off by default.
-- **Owner database state:** the ordinary local database was last observed (2026-11-16) with migrations V1 to V4 only. V5 to V14 are
+- **Owner database state:** the ordinary local database was last observed (2026-11-16) with migrations V1 to V4 only. V5 to V14 had been
   applied to the separate demo database `hrpayroll_demo`; they reach the ordinary database only when the owner runs
   `scripts\migrate.ps1`. This documentation does not claim otherwise.
 - Synthetic data only. Do not load real personal, salary or identity data.
@@ -59,7 +59,7 @@ private repository does not have). Statements about earlier dates below are hist
   in the local demonstration data (observed in the browser on 2026-11-15, as the rule intends). The Admin-decides-Officer
   overtime path was therefore not exercised in a browser; it is covered by `OvertimeDecisionIT` only.
 - Overtime refusals of date-affecting edits are not audited (as for leave); decisions and refused decision attempts are.
-- Authentication is local-development only: no login throttling, token refresh or revocation, MFA or hosted identity provider.
+- Local authentication is development-only. Hosted authentication (Cognito, cookie sessions) is implemented and verified in isolated tests (PostgreSQL, a provider stub, and two disposable real-Cognito spikes), but **not deployed**; its Cognito billing is unverified. No login throttling or MFA.
 - Payroll is a demonstration for a supported 2026 profile with owner-approved synthetic calendar data; the statutory tables have not
   been reviewed by an authority, the Selangor State holiday list is not retrievable, and nothing here is statutory assurance.
 - The glossary `PSG-2026-01` is an owner self-review of AI-assisted wording (no independent translation or legal review). The
@@ -128,7 +128,8 @@ Reconciled 2026-11-17 against the merged payroll implementation. Controls the pa
 | Branch protection / required CI checks | Now that the repository exists and CI has run | Owner action; **unverified**: the API reports branch protection needs a plan this private repository does not have (checked 2026-11-17) |
 | Secret scanning and push protection, Dependabot alerts, private vulnerability reporting | After the repository exists | Owner action; unverified (Dependabot version-update pull requests do run) |
 | Re-run the secret scan on repository history | Now that Git history exists | Not done; the 2026-11-09 scan covered a scratch copy only |
-| Login throttling, token refresh/revocation, MFA, hosted identity provider | Before any use beyond local synthetic data | Not built |
+| Login throttling, MFA | Before any use beyond local synthetic data | Not built |
+| Deploy hosted authentication: real pool, domain and callback, production secrets, TLS and proxy; scheduled cleanup run; confirm Cognito billing for both spikes; Admin/Officer replacement (OQ-H-9) | Before any use beyond local synthetic data | Implemented and verified in isolated tests only; deployment pending (`docs/hosted-runbook.md`) |
 | Independent bilingual review and legal review of the payslip glossary; fonts for other scripts | Before any use beyond the owner's demonstration | The release `PSG-2026-01` is an owner self-review; fonts cover Latin, Greek and Cyrillic only |
 | Run the document worker by default / production document storage | When payslips must be generated without manual enabling, or before any deployment | Worker off by default; the store is a private local directory |
 | Payment execution, bank files, statutory returns | Only if the owner authorises it and a compliance review exists | Out of scope; payment is recorded as external |

@@ -61,8 +61,9 @@ class AuthController {
     ResponseEntity<?> login(@Valid @RequestBody LoginRequest request) {
         String email = request.email().trim().toLowerCase(Locale.ROOT);
         UserIdentity identity = identities.findByEmail(email).filter(i -> i.active).orElse(null);
-        boolean ok = encoder.matches(request.password(), identity != null ? identity.passwordHash : dummyHash)
-                && identity != null;
+        // A hosted (passwordless) account has no hash: it is compared against the dummy so the cost is the same, and never matches.
+        boolean hasPassword = identity != null && identity.passwordHash != null;
+        boolean ok = encoder.matches(request.password(), hasPassword ? identity.passwordHash : dummyHash) && hasPassword;
         if (!ok) {
             ProblemDetail p = GlobalExceptionHandler.problem(HttpStatus.UNAUTHORIZED, "Unauthorized",
                     "Invalid email or password.", null);

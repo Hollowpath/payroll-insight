@@ -109,7 +109,8 @@ class GlossaryReleaseIT extends IntegrationTestBase {
         var dir = java.nio.file.Path.of("src/main/resources/db/migration");
         try (var files = java.nio.file.Files.list(dir)) {
             List<String> names = files.map(p -> p.getFileName().toString()).filter((n) -> n.startsWith("V")).toList();
-            assertThat(names).hasSize(14);
+            // Later migrations (V15 and up, hosted authentication) are forward-only additions: only versions 1 to 14 are counted here.
+            assertThat(names.stream().filter((n) -> Integer.parseInt(n.substring(1, n.indexOf("__"))) <= 14).toList()).hasSize(14);
             assertThat(names.stream().filter((n) -> n.startsWith("V14__")).toList()).containsExactly("V14__payslip_glossary_release_PSG_2026_01.sql");
         }
     }
@@ -138,7 +139,8 @@ class GlossaryReleaseIT extends IntegrationTestBase {
         OWNER_JDBC.execute("CREATE DATABASE " + db);
         String url = POSTGRES.getJdbcUrl().replace("/" + POSTGRES.getDatabaseName(), "/" + db);
         DriverManagerDataSource owner = new DriverManagerDataSource(url, POSTGRES.getUsername(), POSTGRES.getPassword());
-        var result = Flyway.configure().dataSource(owner).locations("classpath:db/migration").load().migrate();
+        // Target 14: this test is about the glossary release; migrations after V14 are exercised by their own tests.
+        var result = Flyway.configure().dataSource(owner).locations("classpath:db/migration").target(org.flywaydb.core.api.MigrationVersion.fromVersion("14")).load().migrate();
         assertThat(result.migrationsExecuted).isEqualTo(14);
         JdbcTemplate fresh = new JdbcTemplate(owner);
         assertThat(fresh.queryForObject("select max(version::int) from flyway_schema_history where success", Integer.class)).isEqualTo(14);

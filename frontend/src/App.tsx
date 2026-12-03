@@ -7,6 +7,7 @@ import { EmployeeDetailPage } from './pages/EmployeeDetailPage';
 import { EmployeeCreatePage, EmployeeEditPage } from './pages/EmployeeFormPage';
 import { EmployeeListPage } from './pages/EmployeeListPage';
 import { LoginPage } from './pages/LoginPage';
+import { AuthLoading, AuthUnavailable, SignInRefused } from './pages/SignInScreens';
 import { ProfilePage } from './pages/ProfilePage';
 import { AllocationsPage } from './pages/AllocationsPage';
 import { ApprovalsPage } from './pages/ApprovalsPage';
@@ -106,7 +107,11 @@ function home(role: Role): string {
 }
 
 function Shell() {
-  const { user, logout } = useAuth();
+  const { status, user, logout, logoutError, loggingOut } = useAuth();
+  // Wait for the backend's answer before deciding anything: a protected URL opened directly must not flash a redirect, and a failed
+  // discovery shows a retry rather than a sign-in form.
+  if (status === 'loading') return <AuthLoading />;
+  if (status === 'error') return <AuthUnavailable />;
   // No page is remembered across sign-out or sign-in: a signed-out session leaves nothing behind, and every new
   // sign-in starts at the role's own home page (see Landing). The server enforces access regardless.
   if (!user) return <Navigate to="/login" replace />;
@@ -125,11 +130,16 @@ function Shell() {
           <span>
             {user.displayName} · {roleLabel[user.role]}
           </span>
-          <button type="button" className="button" onClick={logout}>
+          <button type="button" className="button" onClick={logout} disabled={loggingOut}>
             Sign out
           </button>
         </div>
       </header>
+      {logoutError && (
+        <p role="alert" className="state state-error" style={{ margin: 0, textAlign: 'center' }}>
+          {logoutError}
+        </p>
+      )}
       <main className="content">
         <Outlet />
       </main>
@@ -161,6 +171,8 @@ export function App() {
   return (
     <Routes>
       <Route path="/login" element={<LoginPage />} />
+      <Route path="/signin/not-authorized" element={<SignInRefused kind="not-authorized" />} />
+      <Route path="/signin/error" element={<SignInRefused kind="error" />} />
       <Route element={<Shell />}>
         <Route index element={<Landing />} />
         <Route path="/employees" element={<OnlyFor roles={['ADMIN', 'PAYROLL_OFFICER']}><EmployeeListPage /></OnlyFor>} />

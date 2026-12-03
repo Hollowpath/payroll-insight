@@ -1,0 +1,9 @@
+# The one-shot hosted cleanup command ('hosted' + 'maintenance' profiles): no HTTP listener, one run, then the process ends.
+# Connect with the dedicated maintenance role (hrpayroll_maint), never the web runtime role or the owner.
+spring:
+  main:
+    web-application-type: none
+    banner-mode: "off"
+    # The maintenance role can touch only the two session tables, so no business bean may be created (several read their tables
+    # at startup). Only what the command asks for is built: the clock, the database connection, the cleanup and the command.
+    lazy-initialization: true

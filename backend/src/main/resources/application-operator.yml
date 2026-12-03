@@ -1,0 +1,6 @@
+# The one-shot operator command ('hosted' + 'operator' profiles): provisioning only, no HTTP listener, one run and the process ends.
+# This file is what makes that true: with the 'operator' profile there is no web server, so nothing can be reached over the network.
+spring:
+  main:
+    web-application-type: none
+    banner-mode: "off"

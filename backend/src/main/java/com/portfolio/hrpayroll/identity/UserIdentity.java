@@ -17,7 +17,7 @@ public class UserIdentity {
     public UUID id;
     @Column(nullable = false)
     public String email;
-    @Column(name = "password_hash", nullable = false)
+    @Column(name = "password_hash")   // null for a hosted account: it cannot sign in with a password
     public String passwordHash;
     @Enumerated(EnumType.STRING)
     @Column(nullable = false)

@@ -48,7 +48,7 @@ public class IdentityService {
     @Transactional(readOnly = true)
     public boolean passwordMatches(String email, String rawPassword) {
         return identities.findByEmail(email.trim().toLowerCase(Locale.ROOT))
-                .map(i -> encoder.matches(rawPassword, i.passwordHash)).orElse(false);
+                .map(i -> i.passwordHash != null && encoder.matches(rawPassword, i.passwordHash)).orElse(false);
     }
 
     /** Explicit operator recovery only (never called implicitly). Audited; the password itself is never recorded. */

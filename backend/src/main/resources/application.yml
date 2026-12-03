@@ -54,3 +54,32 @@ app:
     credentials-file: ${APP_SEED_CREDENTIALS_FILE:../.local/seed-credentials.txt}
     # Explicit, opt-in recovery: rotate the seed accounts' passwords and write a new credentials file.
     reset-passwords: ${APP_SEED_RESET_PASSWORDS:false}
+  hosted:
+    # Required in the 'hosted' profile only (docs/hosted-runbook.md). There are NO defaults for provider settings or secrets: a missing
+    # or invalid value fails startup. Secrets come from the environment or a secret store, never from this file or the repository.
+    issuer: ${APP_HOSTED_ISSUER:}
+    client-id: ${APP_HOSTED_CLIENT_ID:}
+    client-secret: ${APP_HOSTED_CLIENT_SECRET:}
+    app-origin: ${APP_HOSTED_APP_ORIGIN:}
+    redirect-uri: ${APP_HOSTED_REDIRECT_URI:}
+    authorize-endpoint: ${APP_HOSTED_AUTHORIZE_ENDPOINT:}
+    token-endpoint: ${APP_HOSTED_TOKEN_ENDPOINT:}
+    revocation-endpoint: ${APP_HOSTED_REVOCATION_ENDPOINT:}
+    logout-endpoint: ${APP_HOSTED_LOGOUT_ENDPOINT:}
+    signed-out-uri: ${APP_HOSTED_SIGNED_OUT_URI:}
+    discovery-uri: ${APP_HOSTED_DISCOVERY_URI:}
+    jwks-uri: ${APP_HOSTED_JWKS_URI:}
+    pkce-key: ${APP_HOSTED_PKCE_KEY:}
+    csrf-key: ${APP_HOSTED_CSRF_KEY:}
+    operator:
+      # The one-shot operator command ('hosted' + 'operator' profiles). The evidence-code list is the owner's explicit allowlist.
+      evidence-codes: ${APP_HOSTED_OPERATOR_EVIDENCE_CODES:}
+      command: ${APP_HOSTED_OPERATOR_COMMAND:}
+      issuer: ${APP_HOSTED_OPERATOR_ISSUER:}
+      subject: ${APP_HOSTED_OPERATOR_SUBJECT:}
+      admin-email: ${APP_HOSTED_OPERATOR_ADMIN_EMAIL:}
+      display-name: ${APP_HOSTED_OPERATOR_DISPLAY_NAME:}
+      operator-label: ${APP_HOSTED_OPERATOR_LABEL:}
+      evidence-code: ${APP_HOSTED_OPERATOR_EVIDENCE_CODE:}
+      attestation-reference: ${APP_HOSTED_OPERATOR_ATTESTATION_REFERENCE:}
+      confirmed: ${APP_HOSTED_OPERATOR_CONFIRMED:false}

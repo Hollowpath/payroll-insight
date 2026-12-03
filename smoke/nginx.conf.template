@@ -1,0 +1,44 @@
+# TEST-ONLY nginx for the browser smoke test (docs/hosted-smoke-test.md). Two TLS "sites" on loopback (a name and an IP address, so they are certainly cross-site):
+#   https://app.localhost:8443  the built SPA, with /api/ proxied to the hosted backend (one origin, as in production)
+#   https://127.0.0.1:9443      the provider stub's browser-facing endpoints only; /control is never forwarded
+# Placeholders are filled in by run.mjs. The certificate is self-signed and valid for two days.
+server {
+    listen 8443 ssl;
+    server_name app.localhost;
+    server_tokens off;
+    ssl_certificate /certs/cert.pem;
+    ssl_certificate_key /certs/key.pem;
+    root /usr/share/nginx/html;
+
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header X-Frame-Options "DENY" always;
+    add_header Referrer-Policy "no-referrer" always;
+
+    location /api/ {
+        proxy_pass http://host.docker.internal:__BACKEND_PORT__;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_read_timeout 60s;
+    }
+    location /assets/ {
+        expires 1y;
+        try_files $uri =404;
+    }
+    location / {
+        expires -1;
+        try_files $uri /index.html;
+    }
+}
+
+server {
+    listen 9443 ssl;
+    server_name 127.0.0.1;
+    server_tokens off;
+    ssl_certificate /certs/cert.pem;
+    ssl_certificate_key /certs/key.pem;
+
+    location = /authorize { proxy_pass http://host.docker.internal:__STUB_PORT__; proxy_set_header Host $http_host; }
+    location = /logout    { proxy_pass http://host.docker.internal:__STUB_PORT__; proxy_set_header Host $http_host; }
+    location / { return 404; }
+}
