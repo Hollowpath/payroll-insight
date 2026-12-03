@@ -21,6 +21,11 @@ Values live in the git-ignored `.env` (see `.env.example` for names only) or in 
 | `HRPAYROLL_DOCUMENTS_WORKER_ENABLED` | Backend | `true` starts the scheduled payslip-document worker and janitor (off by default; also see `..._WORKER_INTERVAL_MS`, `..._JANITOR_INTERVAL_MS`, `HRPAYROLL_DOCUMENTS_ORPHAN_MIN_AGE_HOURS`). Generation additionally needs a released, verified glossary (`PSG-2026-01`, released by V14), and a payslip containing a character the bundled fonts lack stays pending. |
 | `HRPAYROLL_PAYROLL_SWEEP_ENABLED` | Backend | `true` starts the hourly sweep that applies the missed-payment-window rule to months nobody touches (off by default). |
 
+Container stack only ([containers.md](containers.md)): `WEB_PORT` (default `8081`) is the host port of the frontend, published on
+127.0.0.1 only. `docker-compose.containers.yml` passes `APP_SEED_ENABLED` and `HRPAYROLL_DOCUMENTS_WORKER_ENABLED` (both default
+`false`) to the backend, sets `HRPAYROLL_DOCUMENTS_ROOT=/app/data/documents` and `APP_SEED_CREDENTIALS_FILE=/run/seed/seed-credentials.txt`,
+and gives `POSTGRES_*` only to PostgreSQL and the one-shot migration job.
+
 Rules: generate secrets randomly per machine; never commit `.env` or `.local/`; the password reaches PostgreSQL through
 standard input, not command-line arguments; logs never contain credentials. The application has no other configuration
 surface today (no AWS, email or third-party service settings).

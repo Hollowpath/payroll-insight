@@ -18,7 +18,7 @@ assurance. It must not hold real data.** The limits that matter most:
 - The bundled payslip fonts (Noto Sans) cover **Latin, Greek and Cyrillic only**; a name in another script stays pending, never
   substituted.
 - Authentication is local-development only: **no hosted identity provider, MFA, token refresh or revocation, or login throttling**.
-- **No AWS deployment, infrastructure as code, application container image or AI feature exists yet.**
+- **No AWS deployment, infrastructure as code or AI feature exists yet.** A local-only container stack exists ([docs/containers.md](docs/containers.md)); it is not a deployment.
 - **No accessibility, load or backup/restore verification** has been done.
 
 See [docs/engineering-readiness.md](docs/engineering-readiness.md) for scope, evidence, gaps and deferred controls, and
@@ -116,6 +116,11 @@ stop the backend, `docker compose down -v`, and repeat from step 2.
 
 API documentation (local profile): http://localhost:8080/swagger-ui.html
 
+## Run in containers (local, synthetic)
+An optional container stack (PostgreSQL, one-shot migration, backend, frontend on `127.0.0.1:8081`) is described in
+[docs/containers.md](docs/containers.md). It is separate from the workflow above, local and synthetic-only, and not
+production-ready or internet-safe.
+
 ## Payroll demonstration (local, synthetic)
 Payroll for the single year 2026 is implemented for a **supported profile only**: the screens are Payroll, Company payroll,
 Substitute days, Payslips and the notification bell. Start the backend with `APP_SEED_PAYROLL_FIXTURES=true` (alongside
@@ -179,7 +184,7 @@ Details, scope and limits: [docs/testing.md](docs/testing.md). GitHub CI (`.gith
 frontend checks on pull requests and on `main`.
 
 ## Documentation
-[Architecture](docs/architecture.md) · [Configuration](docs/configuration.md) · [Testing](docs/testing.md) · [Browser flows](docs/browser-flows.md) ·
+[Architecture](docs/architecture.md) · [Configuration](docs/configuration.md) · [Containers](docs/containers.md) · [Testing](docs/testing.md) · [Browser flows](docs/browser-flows.md) ·
 [Third-party notices](docs/third-party-notices.md) ·
 [Engineering readiness](docs/engineering-readiness.md) · [Dependency advisories](docs/dependency-advisories.md) · [Collaboration playbook](docs/collaboration-playbook.md) ·
 [Security policy](SECURITY.md)
