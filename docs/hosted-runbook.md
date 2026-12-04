@@ -52,6 +52,7 @@ rehearsed on disposable PostgreSQL 16 with a **non-superuser** migration account
 **The migration account** is a normal login role that owns the hosted database and has `CREATEROLE`, and nothing else (no superuser, no
 `CREATEDB`, no replication). On RDS this is the master user, or a role it creates. Creating it, the dedicated database, and the grant below
 is privileged, one-time work done outside this repository (it is an AWS and database-administration step, not an application one).
+**Before any password is sent, `pg_stat_statements.track_utility` must be `off`** (found on the RDS rehearsal: with it on, a top-level `CREATE ROLE ... PASSWORD` is stored verbatim in `pg_stat_statements` even with `log_statement=none`). Set it in the DB parameter group, and also verify it in the privileged session that sends the step-0 password and stop if it is not `off` (`pgss_guard_sql` in `ops/rds-rehearsal/probe-lib.sh` is the tested guard). Provisioning through `set_config` and a `DO` block is not stored.
 PostgreSQL 16 lets such an account alter only roles it created or holds `ADMIN OPTION` on; if a role was created by anyone else, a
 privileged user must run `GRANT hrpayroll_app TO <account> WITH ADMIN OPTION` (or `hrpayroll_maint`) first.
 
@@ -122,6 +123,8 @@ is never on a command line):
 The output is one line, `command=<name> result=CREATED|NO_CHANGE` or `refused reason=<CODE>`; the subject and email are never printed. Exit
 code 0 done, 2 refused, 3 unknown command. Repeating the same input changes nothing. **Replacing or revoking an Admin or Officer link
 is not a command**; it stays pending the owner's recovery decision (OQ-H-9).
+
+**Owner decision (2026-12-04): the solo demo keeps privileged-link replacement disabled.** No replace, revoke or recovery command exists in the demo, and none will be added for it: the owner's direction is an independent second approver for every replacement, which a single-person demo cannot provide. A lost Admin or Officer sign-in in the demo is handled by rebuilding the disposable environment. The two-approver recovery design (`planning/HOSTED_AUTH_DESIGN.md`, section 17) applies only to a deployment with the people it needs; it is not built.
 
 ## First Admin and Officer sequence
 
