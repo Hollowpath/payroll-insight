@@ -1,0 +1,83 @@
+#!/usr/bin/env bash
+# STAND-IN for the AWS CLI, used only by the offline tests: it appends the arguments to $FAKE_LOG, answers from canned values, keeps a tiny amount of state
+# in $FAKE_DIR (the host security group's inbound rules, whether RDS "exists", uploaded keys) and contacts nothing. Scenarios: $FAKE_SCENARIO.
+a="$*"; echo "$a" >> "$FAKE_LOG"
+nid() { local c; c="$(cat "$FAKE_DIR/ctr" 2>/dev/null || echo 0)"; c=$((c+1)); echo "$c" > "$FAKE_DIR/ctr"; printf '%03d' "$c"; }
+sc="${FAKE_SCENARIO:-ok}"
+kind_of() { sed -E 's#.*ssm-([a-z0-9-]+)\.json.*#\1#' <<<"$a"; }
+case "$a" in
+  "--version"*) echo "aws-cli/2.99.0 stand-in"; exit 0 ;;
+  *"sts get-caller-identity"*) echo "${FAKE_ACCOUNT:-123456789012}" ;;
+  *"describe-orderable-db-instance-options"*) echo "gp3 20 65536" ;;
+  *"describe-db-engine-versions"*) echo postgres16 ;;
+  *"describe-certificates"*) echo rds-ca-rsa2048-g1 ;;
+  *"describe-availability-zones"*) echo available ;;
+  *"describe-instance-type-offerings"*) echo 1 ;;
+  *"length(Vpcs)"*|*"length(InternetGateways)"*) echo 0 ;;
+  *"ec2 create-vpc"*) echo "vpc-t$(nid)" ;;
+  *"create-internet-gateway"*) echo "igw-t$(nid)" ;;
+  *"ec2 create-subnet"*) echo "subnet-t$(nid)" ;;
+  *"ec2 create-route-table"*) echo "rtb-t$(nid)" ;;
+  *"associate-route-table"*) echo "rtbassoc-t$(nid)" ;;
+  *"ec2 create-security-group"*) echo "sg-t$(nid)" ;;
+  *"authorize-security-group-ingress"*)
+      if [[ "$a" == *"CidrIp="* ]]; then p="$(sed -E 's/.*FromPort=([0-9]+).*/\1/' <<<"$a")"; c="$(sed -E 's/.*CidrIp=([^,}]+).*/\1/' <<<"$a")"; echo "$p $c" >> "$FAKE_DIR/ingress"; fi ;;
+  *"revoke-security-group-ingress"*)
+      if [[ "$a" == *"CidrIp="* ]]; then p="$(sed -E 's/.*FromPort=([0-9]+).*/\1/' <<<"$a")"; [ -f "$FAKE_DIR/ingress" ] && { grep -v "^$p " "$FAKE_DIR/ingress" > "$FAKE_DIR/ingress.n"; mv "$FAKE_DIR/ingress.n" "$FAKE_DIR/ingress"; }; fi ;;
+  *"describe-security-groups"*"IpPermissions[].[FromPort"*) [ -f "$FAKE_DIR/ingress" ] && tr ' ' '\t' < "$FAKE_DIR/ingress" ;;
+  *"describe-security-groups"*"length(IpPermissions)"*) echo "1 1" ;;
+  *"ssm get-parameter"*) echo ami-test ;;
+  *"ec2 create-volume"*) echo "vol-d$(nid)" ;;
+  *"ec2 attach-volume"*|*"wait volume-available"*) : ;;
+  *"ec2 run-instances"*) echo i-t0001 ;;
+  *"BlockDeviceMappings[0].Ebs.VolumeId"*) echo "vol-t0001 eni-t0001" ;;
+  *"allocate-address"*) echo "eipalloc-t0001 198.51.100.7" ;;
+  *"associate-address"*) echo "eipassoc-t0001" ;;
+  *"describe-addresses"*) [ "$sc" = lingering-eip ] && echo eipalloc-t0001 ;;
+  *"State.Name,IamInstanceProfile.Arn"*) echo "running arn:aws:iam::123456789012:instance-profile/leak-check 203.0.113.9 required" ;;
+  *"describe-instance-status"*) echo "ok ok" ;;
+  *"ssm describe-instance-information"*PingStatus,AgentVersion*) [ "$sc" = ssm-offline ] && echo None || echo "Online 3.3 Amazon Linux" ;;
+  *"ssm describe-instance-information"*) [ "$sc" = ssm-offline ] && echo None || echo Online ;;
+  *"list-attached-role-policies"*) echo 1 ;;
+  *"describe-route-tables"*"Routes[?DestinationCidrBlock"*) echo igw-t0001 ;;
+  *"get-console-output"*) printf 'boot ok\namazon-ssm-agent: register failed token=SECRETTOKEN123 at 203.0.113.9\ndocker: not started\n' ;;
+  *"ssm send-command"*) [ "$sc" = send-refused ] && { echo "AccessDenied: ssm:SendCommand" >&2; exit 254; }; kind_of > "$FAKE_DIR/lastkind"; echo cmd-0001 ;;
+  *"get-command-invocation"*"--query Status"*)
+      k="$(cat "$FAKE_DIR/lastkind" 2>/dev/null)"
+      if [ "$k" = ready ]; then case "$sc" in ready-fails) echo Failed;; *) echo Success;; esac
+      elif [ "${FAKE_FAIL_STAGE:-}" = "$k" ]; then echo Failed; else echo Success; fi ;;
+  *"get-command-invocation"*"StandardOutputContent"*)
+      k="$(cat "$FAKE_DIR/lastkind" 2>/dev/null)"
+      if [ "$k" = ready ]; then
+        case "$sc" in
+          ready-fails) printf 'PASS session manager command ran (user root, x86_64)\nFAIL docker daemon does not answer after 5 minutes (systemd says: failed; user-data log lines: 4)\n' ;;
+          ready-nocompose) printf 'PASS session manager command ran (user root, x86_64)\nPASS docker daemon answers (server 25.0)\nFAIL docker compose plugin missing\n' ;;
+          *) printf 'PASS session manager command ran (user root, x86_64)\nPASS docker daemon answers (server 25.0)\nPASS docker compose plugin present (v2)\nPASS staged images/migrate.tar.gz: readable\n' ;;
+        esac
+      elif [ "${FAKE_FAIL_STAGE:-}" = "$k" ]; then printf 'PASS stage %s started\nFAIL stage %s did not complete\n' "$k" "$k"
+      else printf 'PASS stage %s ran\n' "$k"; fi ;;
+  *"get-command-invocation"*"StandardErrorContent"*) echo "host-side stderr line" ;;
+  *"rds create-db-instance"*) : > "$FAKE_DIR/rds_created"; rm -f "$FAKE_DIR/rds_deleted"; id="$(sed -E 's/.*--db-instance-identifier ([^ ]+).*/\1/' <<<"$a")"; echo "db-FAKERESOURCE arn:aws:rds:ap-southeast-1:123456789012:db:$id" ;;
+  *"Endpoint.Address"*) echo "db.fake.invalid rds-ca-rsa2048-g1 16.16 db.t4g.micro gp3 20 False True False 0 False" ;;
+  *"rds delete-db-instance"*) : > "$FAKE_DIR/rds_deleted" ;;
+  *"rds describe-db-instances"*"DBInstanceStatus"*) if [ -f "$FAKE_DIR/rds_created" ] && [ ! -f "$FAKE_DIR/rds_deleted" ]; then echo available; else echo "An error occurred (DBInstanceNotFound) when calling DescribeDBInstances" >&2; exit 254; fi ;;
+  *"rds describe-db-instances"*"ParameterApplyStatus"*) echo in-sync ;;
+  *"rds describe-db-instances"*) [ -f "$FAKE_DIR/rds_created" ] && [ ! -f "$FAKE_DIR/rds_deleted" ] && echo "$FAKE_DBID" ;;
+  *"rds describe-db-snapshots"*) cat "$FAKE_DIR/rsnaps" 2>/dev/null ;;
+  *"ec2 describe-snapshots"*) cat "$FAKE_DIR/esnaps" 2>/dev/null ;;
+  *"rds create-db-snapshot"*) s="$(sed -E 's/.*--db-snapshot-identifier ([^ ]+).*/\1/' <<<"$a")"; echo "$s" >> "$FAKE_DIR/rsnaps"; echo "$s" ;;
+  *"ec2 create-snapshot"*) [ "$sc" = ebs-snapshot-fails ] && { echo "SnapshotCreationPerVolumeRateExceeded" >&2; exit 254; }; echo snap-t0001 > "$FAKE_DIR/esnaps"; echo snap-t0001 ;;
+  *"rds delete-db-snapshot"*) : > "$FAKE_DIR/rsnaps" ;;
+  *"ec2 delete-snapshot"*) rm -f "$FAKE_DIR/esnaps" ;;
+  *"rds delete-db-parameter-group"*|*"rds delete-db-subnet-group"*) [ -f "$FAKE_DIR/rds_created" ] || { echo "DBParameterGroupNotFound / DBSubnetGroupNotFoundFault" >&2; exit 254; } ;;
+  *"describe-network-interfaces"*"length("*) echo 0 ;;
+  *"cognito-idp create-user-pool-client"*) echo "t1client0123456789abcdef CLIENTSECRET0123456789ABCDEFGHIJ" ;;
+  *"cognito-idp create-user-pool-domain"*|*"cognito-idp admin-create-user"*|*"cognito-idp admin-set-user-password"*) : ;;
+  *"cognito-idp create-user-pool"*) echo "ap-southeast-1_Tpool01" ;;
+  *"create-managed-login-branding"*) echo "11111111-2222-3333-4444-555555555555" ;;
+  *"cognito-idp admin-get-user"*) echo "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee" ;;
+  *"cognito-idp list-user-pools"*) : ;;
+  *"s3api head-object"*) if [ "$sc" = tls-lingers ] && [[ "$a" == *"secrets/tls/"* ]]; then echo 100; else echo "An error occurred (404) when calling the HeadObject operation: Not Found" >&2; exit 254; fi ;;
+  *) : ;;
+esac
+exit 0

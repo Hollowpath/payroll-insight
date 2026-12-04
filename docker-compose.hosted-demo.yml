@@ -1,0 +1,17 @@
+# OVERRIDE for the owner-run hosted demo on one EC2 host (docs/hosted-demo-runbook.md). Used as
+#   docker compose -f docker-compose.hosted.yml -f docker-compose.hosted-demo.yml ...
+# docker-compose.hosted.yml itself is unchanged. Nothing is deployed from this file by itself and no AWS resource is created.
+services:
+  # The SPA image is built locally and shipped as an archive (like the other two), so give it a fixed name and run it with --no-build.
+  frontend:
+    image: hrpayroll-hosted-frontend:local
+
+volumes:
+  # The payslip PDFs live on their own encrypted EBS data volume, mounted by the host at /srv/hrp/documents, so the volume can be snapshotted
+  # together with the database (docs/hosted-demo-runbook.md, section 6). The backend remains the only service that mounts it.
+  documents:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: /srv/hrp/documents

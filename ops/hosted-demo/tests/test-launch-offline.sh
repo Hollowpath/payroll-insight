@@ -1,0 +1,234 @@
+#!/usr/bin/env bash
+# OFFLINE proof, with a stand-in `aws` (tests/fake-aws.sh: it records every call and makes none), of the owner-run launch and teardown scripts of the hosted demo:
+# explicit inputs refused BEFORE any AWS call; the order of creation (no RDS and no database password before the host passed its readiness command); HTTPS
+# restricted to the allowed CIDR throughout both certificate paths (including a failed HTTP-01 issuance); partial failures; teardown and verification;
+# password retention; the stage driver's gates; the backup pair. Run from Git Bash:  bash ops/hosted-demo/tests/test-launch-offline.sh
+set -u
+export MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*'
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; OPS="$HERE/.."
+FAILS=0; PASSES=0
+ok()  { PASSES=$((PASSES+1)); echo "PASS $*"; }
+bad() { FAILS=$((FAILS+1)); echo "FAIL $*"; }
+yes_() { if eval "$2"; then ok "$1"; else bad "$1"; fi; }
+TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
+BIN="$TMP/bin"; mkdir -p "$BIN"; cp "$HERE/fake-aws.sh" "$BIN/aws"; chmod +x "$BIN/aws"
+printf '#!/bin/sh\necho 198.51.100.7\n' > "$BIN/resolve-ok"; printf '#!/bin/sh\necho 192.0.2.99\n' > "$BIN/resolve-wrong"; chmod +x "$BIN/resolve-ok" "$BIN/resolve-wrong"
+HOSTN=hr-demo.example.org; CIDR=203.0.113.0/24
+NOWR="$(date -u +%s)"; DEADLINE="$(date -u -d "@$((NOWR + 86400 - 120))" +%Y-%m-%dT%H:%M:%SZ)"     # just under 24 h from now
+SHA="$(printf 'b%.0s' $(seq 1 64))"
+
+# certificates for the dns01-file path (real, made here; nothing leaves this machine)
+CD="$TMP/cert"; mkdir -p "$CD/good" "$CD/other"; (cd "$CD" && openssl req -x509 -newkey rsa:2048 -nodes -keyout ca.key -out ca.pem -days 30 -subj "/CN=test-ca" >/dev/null 2>&1
+  for n in good:$HOSTN other:other.example.org; do d="${n%%:*}"; h="${n#*:}"; openssl req -newkey rsa:2048 -nodes -keyout "$d/privkey.pem" -out "$d.csr" -subj "/CN=$h" >/dev/null 2>&1
+    printf 'subjectAltName=DNS:%s\n' "$h" > "$d.ext"; openssl x509 -req -in "$d.csr" -CA ca.pem -CAkey ca.key -CAcreateserial -out "$d/fullchain.pem" -days 10 -extfile "$d.ext" >/dev/null 2>&1; done)
+
+new_env() { # name -> RUNS FDIR LOG, three image archives
+  RUNS="$TMP/runs-$1"; FDIR="$TMP/fake-$1"; LOG="$TMP/calls-$1.log"; mkdir -p "$RUNS/images" "$FDIR"; : > "$LOG"
+  for i in migrate backend frontend; do printf '%s-image-stand-in' "$i" > "$RUNS/images/$i.tar.gz"; done
+}
+COMMON_ENV() { echo "HOSTED_DEMO_RUNS_DIR=$RUNS RDS_REHEARSAL_RUNS_DIR=$RUNS EXPECTED_ACCOUNT_ID=123456789012 ASSUME_YES=1 FAKE_LOG=$LOG FAKE_DIR=$FDIR FAKE_DBID=hrp-demo-x
+  SSM_ONLINE_ATTEMPTS=2 SSM_POLL_SECONDS=0 READY_POLL_ATTEMPTS=2 READY_POLL_SECONDS=0 SSM_STAGE_POLL_ATTEMPTS=2 SSM_STAGE_POLL_SECONDS=0 PGROUP_SYNC_ATTEMPTS=2 PGROUP_SYNC_SECONDS=0 ENI_WAIT_ATTEMPTS=1 ENI_WAIT_SECONDS=0
+  CERT_DNS_ATTEMPTS=2 CERT_DNS_SECONDS=0 DEMO_RESOLVE_CMD=$BIN/resolve-ok"; }
+E() { env $(COMMON_ENV) PATH="$BIN:$PATH" "$@"; }   # PATH on its own: it can contain spaces
+LAUNCH_ENV="DEMO_HOST=$HOSTN ALLOWED_HTTPS_CIDR=$CIDR DEMO_DEADLINE_UTC=$DEADLINE CERT_METHOD=dns01-file CERT_DIR=$CD/good COMPOSE_VERSION=v2.40.3 COMPOSE_SHA256=$SHA"
+run() { # scenario "ENV=.. ENV=.." script args...   -> OUT, RC
+  local sc="$1" extra="$2"; shift 2
+  OUT="$(E $extra FAKE_SCENARIO="$sc" bash "$@" 2>&1)"; RC=$?
+}
+launch() { run "$1" "$LAUNCH_ENV ${2:-}" "$OPS/10-launch.sh"; RD="$(ls -d "$RUNS"/d*-* 2>/dev/null | head -1)"; RID="$(basename "${RD:-none}")"; }
+line_of() { grep -n -m1 -- "$1" "$LOG" | cut -d: -f1; }
+line_after() { awk -v pat="$1" -v after="$2" 'NR>after && index($0,pat){print NR; exit}' "$LOG"; }
+st() { sed -n "s/^$1=//p" "$RD/state.env" | tail -1; }
+
+echo "=== A. a healthy launch (dns01-file): order, ingress, secrets, deadline"
+new_env a; launch ok
+[ "$RC" -eq 0 ] && ok "10-launch.sh completes (exit 0)" || { bad "10-launch.sh exit $RC"; printf '%s\n' "$OUT" | tail -8; }
+L_RUN="$(line_of 'ec2 run-instances')"; L_ONLINE="$(line_of 'ssm describe-instance-information')"; L_SEND="$(line_of 'ssm send-command')"; L_SG="$(line_of 'rds create-db-subnet-group')"
+L_PG="$(line_of 'rds create-db-parameter-group')"; L_DB="$(line_of 'rds create-db-instance')"; L_PW="$(line_of 'secrets/master.pw')"; L_FIRSTPW="$(line_of 'master.pw')"
+yes_ "host launched, then Session Manager polled, then the readiness command sent ($L_RUN < $L_ONLINE < $L_SEND)" '[ "$L_RUN" -lt "$L_ONLINE" ] && [ "$L_ONLINE" -lt "$L_SEND" ]'
+yes_ "no RDS call before the readiness command (send $L_SEND < subnet group $L_SG, parameter group $L_PG, instance $L_DB)" '[ "$L_SEND" -lt "$L_SG" ] && [ "$L_SEND" -lt "$L_PG" ] && [ "$L_SEND" -lt "$L_DB" ]'
+yes_ "the first master.pw mention is the create-db-instance call, after readiness; the upload comes later and only to secrets/" '[ "$L_FIRSTPW" = "$L_DB" ] && [ "$L_DB" -gt "$L_SEND" ] && [ "$L_PW" -gt "$L_DB" ] && [ "$(grep -c "secrets/master.pw" "$LOG")" = 1 ]'
+PAYLOAD="$(sed -E 's/.*"echo ([A-Za-z0-9+\/=]+) \| base64 -d.*/\1/' "$RD/ssm-ready.json" | base64 -d 2>/dev/null)"
+yes_ "the readiness command asks for the Compose plugin and carries all three image sizes plus the host scripts" 'grep -q "need=compose" "$RD/ssm-ready.json" && grep -q "images/frontend.tar.gz=" "$RD/ssm-ready.json" && grep -q "host/host-stages.sh=" "$RD/ssm-ready.json" && printf "%s" "$PAYLOAD" | grep -q "docker compose version"'
+yes_ "the readiness payload is harmless (no aws rds, psql, secrets/, master.pw, S3 write)" '! printf "%s" "$PAYLOAD" | grep -qiE "aws rds|psql|PGPASSWORD|secrets/|master\.pw|s3 cp|s3 rm|s3api put|s3api del"'
+echo "--- ingress: HTTPS only from the allowed CIDR"
+ING="$(grep "authorize-security-group-ingress" "$LOG")"
+yes_ "exactly two inbound rules are ever authorized (host 443, database 5432)" '[ "$(printf "%s\n" "$ING" | grep -c .)" = 2 ]'
+yes_ "the host rule is TCP 443 from $CIDR" 'printf "%s\n" "$ING" | grep -q "FromPort=443,ToPort=443,IpRanges=\[{CidrIp=$CIDR"'
+yes_ "no rule for port 80, port 22 or 0.0.0.0/0 is ever added" '! printf "%s\n" "$ING" | grep -qE "FromPort=(80|22)|CidrIp=0\.0\.0\.0/0"'
+yes_ "the host group ends with exactly one inbound rule: 443 from $CIDR" '[ "$(cat "$FDIR/ingress")" = "443 $CIDR" ]'
+yes_ "the default allow-all egress is removed; egress is 443 and the database port only" 'grep -q "revoke-security-group-egress" "$LOG" && [ "$(grep -c "authorize-security-group-egress" "$LOG")" = 2 ]'
+yes_ "the database group admits 5432 from the host group only" 'printf "%s\n" "$ING" | grep "FromPort=5432" | grep -q "UserIdGroupPairs"'
+echo "--- host identity, volume, address"
+yes_ "the host role has no RDS, Cognito or EC2 rights (and there is no dead-man delete)" '! grep -qiE "rds:|cognito|ec2:" "$RD/inline.json" && ! grep -q "delete-db-instance" "$RD/userdata.sh"'
+yes_ "the host terminates itself 15 minutes after the absolute deadline (from the deadline, not boot time)" 'grep -q "$(st DEADLINE_EPOCH) + 900" "$RD/userdata.sh"'
+yes_ "the Compose plugin is installed only after a SHA-256 check against the owner input" 'grep -q "sha256sum -c" "$RD/userdata.sh" && grep -q "$SHA" "$RD/userdata.sh" && grep -q "v2.40.3" "$RD/userdata.sh"'
+yes_ "the payslip volume is a separate encrypted gp3 volume, attached, and the host root is encrypted too" 'grep "ec2 create-volume" "$LOG" | grep -q -- "--encrypted" && grep -q "ec2 attach-volume" "$LOG" && grep "ec2 run-instances" "$LOG" | grep -q "Encrypted=true"'
+yes_ "an Elastic IP is allocated and associated; the data volume and the address are recorded for teardown" '[ -n "$(st EIP_ALLOC)" ] && [ -n "$(st EIP_ASSOC)" ] && [ -n "$(st DATA_VOLUME_ID)" ] && [ "$(st ELASTIC_IP)" = 198.51.100.7 ]'
+yes_ "the DNS instruction names the host and the address" 'printf "%s" "$OUT" | grep -q "create   $HOSTN   A   198.51.100.7"'
+yes_ "run.env is uploaded twice: before the readiness gate (no database yet) and after the database is available" '[ "$(grep -c "runner/run.env" "$LOG")" = 2 ] && [ "$(line_of runner/run.env)" -lt "$L_SEND" ] && [ "$(awk "/runner\/run.env/{n=NR} END{print n}" "$LOG")" -gt "$L_DB" ] && grep -q "^DB_HOST=" "$RD/run.env"'
+yes_ "the host scripts and compose files are staged (host-stages, probe-lib, cert-lib, payslip-lib, both compose files, proxy.conf)" 'for k in host/host-stages.sh host/probe-lib.sh host/cert-lib.sh host/payslip-lib.sh deploy/docker-compose.hosted.yml deploy/docker-compose.hosted-demo.yml deploy/proxy.conf; do grep -q "$k" "$LOG" || exit 1; done'
+echo "--- deadline, database, cost"
+yes_ "the deadline is the owner's input, recorded before the first create call" '[ "$(st DEADLINE_UTC)" = "$DEADLINE" ] && [ "$(grep -n "^DEADLINE_EPOCH=" "$RD/state.env" | cut -d: -f1)" -lt "$(grep -n "^VPC_ID=" "$RD/state.env" | cut -d: -f1)" ] && [ -s "$RD/DEADLINE.txt" ]'
+yes_ "the banner shows the deadline, the estimate (24 h) and the USD 3 ceiling" 'printf "%s" "$OUT" | grep -q "TEARDOWN DEADLINE: $DEADLINE" && printf "%s" "$OUT" | grep -q "Estimate for that lifetime: USD 1.4" && printf "%s" "$OUT" | grep -q "ceiling USD 3"'
+yes_ "the database is private and not publicly accessible by any flag" 'grep "rds create-db-instance" "$LOG" | grep -q -- "--no-publicly-accessible" && ! grep "rds create-db-instance" "$LOG" | grep -q -- "--publicly-accessible"'
+yes_ "track_utility=0, rds.force_ssl=1 and none/panic logging are in the parameter group before the first password" 'P="$(grep "rds modify-db-parameter-group" "$LOG" | head -1)"; for k in "pg_stat_statements.track_utility,ParameterValue=0" "rds.force_ssl,ParameterValue=1" "log_statement,ParameterValue=none" "log_min_error_statement,ParameterValue=panic"; do printf "%s" "$P" | grep -q "$k" || exit 1; done; [ "$(line_of "rds modify-db-parameter-group")" -lt "$L_DB" ]'
+yes_ "the master password file is local only and the master user is demo_master" 'grep "rds create-db-instance" "$LOG" | grep -q -- "--master-username demo_master" && [ -f "$RD/master.pw" ]'
+OKRD="$RD"; OKRUNS="$RUNS"; OKLOG="$LOG"; OKFDIR="$FDIR"; OKRID="$RID"; OKOUT="$OUT"
+
+echo "=== B. explicit inputs are refused BEFORE any AWS call"
+refuse() { # label env...
+  local label="$1"; shift; new_env "b$RANDOM"
+  OUT="$(E $LAUNCH_ENV "$@" FAKE_SCENARIO=ok bash "$OPS/10-launch.sh" 2>&1)"; RC=$?
+  yes_ "$label: refused, exit non-zero, and the AWS stand-in was never called" '[ "$RC" -ne 0 ] && [ ! -s "$LOG" ]'
+}
+refuse "no host name" DEMO_HOST=
+refuse "an IP address as the host name" DEMO_HOST=1.2.3.4
+refuse "a malformed CIDR" ALLOWED_HTTPS_CIDR=203.0.113.0/99
+refuse "open HTTPS without ALLOW_OPEN_HTTPS" ALLOWED_HTTPS_CIDR=0.0.0.0/0
+refuse "no deadline" DEMO_DEADLINE_UTC=
+refuse "a deadline in the past" DEMO_DEADLINE_UTC=2020-01-01T00:00:00Z
+refuse "a deadline beyond the proposed 24 h" DEMO_DEADLINE_UTC="$(date -u -d "@$((NOWR + 90000))" +%Y-%m-%dT%H:%M:%SZ)"
+refuse "no certificate method" CERT_METHOD=
+refuse "http01 without the port-80 acknowledgement" CERT_METHOD=http01 ACME_EMAIL=o@example.org CERTBOT_IMAGE=certbot/certbot:v9
+refuse "a certificate for a different name" CERT_DIR="$CD/other"
+refuse "a Compose version without a checksum" COMPOSE_SHA256=
+new_env b-noimg; rm -f "$RUNS/images/frontend.tar.gz"; OUT="$(E $LAUNCH_ENV FAKE_SCENARIO=ok bash "$OPS/10-launch.sh" 2>&1)"; RC=$?
+yes_  "a missing frontend image archive: refused before any AWS call, pointing at 05-build-images.sh" '[ "$RC" -ne 0 ] && [ ! -s "$LOG" ] && printf "%s" "$OUT" | grep -q 05-build-images'
+
+echo "=== C. partial failures stop BEFORE RDS and before any password; teardown works"
+no_rds_no_pw() { # label
+  yes_ "$1: no RDS create/modify, no DB subnet or parameter group" '! grep -qE "rds (create|modify)-" "$LOG"'
+  yes_ "$1: no password anywhere (no master.pw in any call, no local file)" '! grep -q "master.pw" "$LOG" && [ ! -e "$RD/master.pw" ]'
+  yes_ "$1: stopped with the explicit message; diagnostics carry no ARN, address, token" '[ "$RC" -ne 0 ] && printf "%s" "$OUT" | grep -q "STOPPED BEFORE RDS" && printf "%s" "$OUT" | grep -q "^DIAG" && ! printf "%s" "$OUT" | grep -qE "arn:aws|203\.0\.113\.9|SECRETTOKEN"'
+  yes_ "$1: state.env lists what exists (instance, volume, data volume, address, bucket, role, VPC)" 'for k in INSTANCE_ID VOLUME_ID DATA_VOLUME_ID EIP_ALLOC BUCKET_NAME ROLE_CREATED VPC_ID; do grep -q "^$k=" "$RD/state.env" || exit 1; done'
+}
+new_env c1; launch ssm-offline; no_rds_no_pw "host never registers"
+yes_ "host never registers: no readiness command was sent" '! grep -q "ssm send-command" "$LOG"'
+C1RD="$RD"; C1RUNS="$RUNS"; C1LOG="$LOG"; C1FDIR="$FDIR"; C1RID="$RID"
+new_env c2; launch ready-fails; no_rds_no_pw "readiness command fails (Docker)"
+new_env c3; launch ready-nocompose; no_rds_no_pw "readiness fails: Docker Compose plugin missing"
+yes_ "Compose missing: the FAIL line is shown" 'printf "%s" "$OUT" | grep -q "^FAIL docker compose plugin missing"'
+new_env c4; launch send-refused; no_rds_no_pw "Session Manager refuses SendCommand"
+echo "--- teardown of the partial run (host never registered)"
+RUNS="$C1RUNS"; LOG="$C1LOG"; FDIR="$C1FDIR"; : > "$LOG"; RD="$C1RD"
+run ssm-offline "" "$OPS/90-teardown.sh" "$C1RID" --yes
+yes_ "teardown exits 0 and says complete" '[ "$RC" -eq 0 ] && printf "%s" "$OUT" | grep -q "teardown complete"'
+yes_ "teardown terminated the host, released the Elastic IP and deleted the data volume" 'grep -q "terminate-instances" "$LOG" && grep -q "release-address --allocation-id eipalloc-t0001" "$LOG" && grep -q "delete-volume --volume-id vol-d" "$LOG"'
+yes_ "teardown issued no database delete (none was ever created) and removed the bucket, role and VPC" '! grep -q "delete-db-instance" "$LOG" && grep -q "s3 rb" "$LOG" && grep -q "iam delete-role" "$LOG" && grep -q "delete-vpc" "$LOG"'
+yes_ "teardown reminds the owner to delete the DNS record" 'printf "%s" "$OUT" | grep -q "delete the DNS record for $HOSTN"'
+run ssm-offline "" "$OPS/90-teardown.sh" "$C1RID" --yes
+yes_ "teardown is idempotent: a second run also exits 0" '[ "$RC" -eq 0 ]'
+run ssm-offline "" "$OPS/95-verify-gone.sh" "$C1RID"
+yes_ "95-verify-gone.sh passes for the partial run" '[ "$RC" -eq 0 ] && ! printf "%s" "$OUT" | grep -q "^FAIL"'
+run lingering-eip "" "$OPS/95-verify-gone.sh" "$C1RID"
+yes_ "95-verify-gone.sh FAILS when an Elastic IP lingers" '[ "$RC" -ne 0 ] && printf "%s" "$OUT" | grep -q "^FAIL Elastic IP"'
+
+echo "=== D. teardown of a fully created run: RDS first, snapshots by choice"
+RD="$OKRD"; RUNS="$OKRUNS"; LOG="$OKLOG"; FDIR="$OKFDIR"; RID="$OKRID"
+yes_ "the run's master.pw exists before teardown" '[ -f "$RD/master.pw" ]'
+echo "hrp-demo-$RID-bk-1" > "$FDIR/rsnaps"; echo snap-t0001 > "$FDIR/esnaps"
+: > "$LOG"; run ok "" "$OPS/90-teardown.sh" "$RID" --yes
+yes_ "teardown exits 0" '[ "$RC" -eq 0 ]'
+yes_ "RDS deletion is requested before the host is terminated (the expensive line first), without a final snapshot" '[ "$(line_of "rds delete-db-instance")" -lt "$(line_of "terminate-instances")" ] && grep "rds delete-db-instance" "$LOG" | grep -q -- "--skip-final-snapshot"'
+yes_ "by default the manual snapshots of the run are deleted (RDS and EBS)" 'grep -q "rds delete-db-snapshot" "$LOG" && grep -q "ec2 delete-snapshot" "$LOG"'
+yes_ "the local master.pw and private files are removed" '[ ! -e "$RD/master.pw" ] && [ ! -e "$RD/userdata.sh" ] && [ ! -d "$RD/private" ]'
+run ok "" "$OPS/95-verify-gone.sh" "$RID"; yes_ "95-verify-gone.sh passes after a full teardown" '[ "$RC" -eq 0 ]'
+new_env d2; launch ok; echo "hrp-demo-$RID-bk-1" > "$FDIR/rsnaps"; echo snap-t0001 > "$FDIR/esnaps"; : > "$LOG"
+run ok "" "$OPS/90-teardown.sh" "$RID" --yes --keep-snapshots
+yes_ "--keep-snapshots deletes neither snapshot, records the choice, and still removes the instance" '[ "$RC" -eq 0 ] && ! grep -qE "delete-db-snapshot|ec2 delete-snapshot" "$LOG" && [ "$(st SNAPSHOTS_KEPT)" = yes ] && grep -q "rds delete-db-instance" "$LOG"'
+run ok "" "$OPS/95-verify-gone.sh" "$RID"; yes_ "95-verify-gone.sh reports kept snapshots as INFO, not FAIL" '[ "$RC" -eq 0 ] && printf "%s" "$OUT" | grep -q "^INFO snapshots were kept on purpose"'
+
+echo "=== E. Cognito: URLs from the host name, secret never printed, teardown order"
+RD="$OKRD"; RUNS="$OKRUNS"; LOG="$OKLOG"; FDIR="$OKFDIR"; RID="$OKRID"; : > "$LOG"; rm -f "$FDIR/rds_deleted"; : > "$FDIR/rds_created"
+sed -i '/^SNAPSHOTS_KEPT=/d' "$RD/state.env"; mkdir -p "$RD"; : > "$RD/master.pw"
+run ok "" "$OPS/20-cognito.sh" "$RID"
+[ "$RC" -eq 0 ] && ok "20-cognito.sh completes" || { bad "20-cognito.sh exit $RC"; printf '%s\n' "$OUT" | tail -5; }
+yes_ "pool, client, domain, branding, user are created in that order, then the host object is uploaded" 'a=$(line_of "create-user-pool --pool-name"); b=$(line_of "create-user-pool-client"); c=$(line_of "create-user-pool-domain"); d=$(line_of "create-managed-login-branding"); e=$(line_of "cognito-idp admin-create-user --user-pool-id"); f=$(line_of "secrets/cognito.env"); [ "$a" -lt "$b" ] && [ "$b" -lt "$c" ] && [ "$c" -lt "$d" ] && [ "$d" -lt "$e" ] && [ "$e" -lt "$f" ]'
+yes_ "the callback and sign-out URLs are exactly https://$HOSTN/api/auth/hosted/callback and /login" 'grep "create-user-pool-client" "$LOG" | grep -q -- "--callback-urls https://$HOSTN/api/auth/hosted/callback" && grep "create-user-pool-client" "$LOG" | grep -q -- "--logout-urls https://$HOSTN/login"'
+yes_ "the client is confidential, code flow only, scope openid, revocation on" 'grep "create-user-pool-client" "$LOG" | grep -q -- "--generate-secret" && grep "create-user-pool-client" "$LOG" | grep -q -- "--allowed-o-auth-flows code" && grep "create-user-pool-client" "$LOG" | grep -q -- "--allowed-o-auth-scopes openid" && grep "create-user-pool-client" "$LOG" | grep -q -- "--enable-token-revocation"'
+yes_ "Essentials tier, MFA off, admin-create-only (the spike's settings)" 'grep "create-user-pool --pool-name" "$LOG" | grep -q "ESSENTIALS" && grep "create-user-pool --pool-name" "$LOG" | grep -q -- "--mfa-configuration OFF" && grep "create-user-pool --pool-name" "$LOG" | grep -q "AllowAdminCreateUserOnly"'
+yes_ "the client secret and the admin password never appear in the output or in any call" '! printf "%s" "$OUT" | grep -q "CLIENTSECRET0123" && ! grep -q "CLIENTSECRET0123" "$LOG" && ! grep -qF "$(cat "$RD/private/admin-password.txt")" "$LOG"'
+yes_ "the secret reaches the host only through the private bucket object (cognito.env holds it, mode of a private dir)" 'grep -q "^COGNITO_CLIENT_SECRET=CLIENTSECRET0123" "$RD/private/cognito.env" && grep -q "^COGNITO_ISSUER=https://cognito-idp.ap-southeast-1.amazonaws.com/ap-southeast-1_Tpool01$" "$RD/private/cognito.env"'
+yes_ "a second run is refused (one pool per run)" 'run ok "" "$OPS/20-cognito.sh" "$RID"; [ "$RC" -ne 0 ]'
+
+echo "=== F. certificate and DNS with restricted ingress"
+RD="$OKRD"; RUNS="$OKRUNS"; LOG="$OKLOG"; FDIR="$OKFDIR"; RID="$OKRID"; : > "$LOG"
+run ok "CERT_DIR=$CD/good" "$OPS/30-certificate.sh" "$RID"
+[ "$RC" -eq 0 ] && ok "dns01-file: 30-certificate.sh completes" || { bad "30-certificate.sh exit $RC"; printf '%s\n' "$OUT" | tail -5; }
+yes_ "dns01-file: NO ingress call at all (the certificate came from a DNS-01 challenge off the host)" '! grep -qE "security-group-(ingress)" "$LOG"'
+yes_ "dns01-file: the key goes up under secrets/tls, the host installs it, the objects are removed and checked gone" 'a=$(line_of "secrets/tls/privkey.pem"); b=$(line_of "send-command"); c=$(line_after "s3 rm" "$b"); [ -n "$a" ] && [ "$a" -lt "$b" ] && [ -n "$c" ] && grep -q "secrets/tls/" "$LOG" && printf "%s" "$OUT" | grep -q "certificate objects are gone"'
+yes_ "dns01-file: the final inbound rule is still exactly 443 from $CIDR" '[ "$(cat "$FDIR/ingress")" = "443 $CIDR" ] && printf "%s" "$OUT" | grep -q "PASS ingress is exactly TCP 443 from $CIDR"'
+yes_ "dns01-file: the state records the certificate as installed" '[ "$(st TLS_OBJECTS_REMOVED)" = yes ]'
+: > "$LOG"; run tls-lingers "CERT_DIR=$CD/good" "$OPS/30-certificate.sh" "$RID"
+yes_ "a certificate object left in the bucket fails the step" '[ "$RC" -ne 0 ] && printf "%s" "$OUT" | grep -q "still in the bucket"'
+: > "$LOG"; run ok "CERT_DIR=$CD/other" "$OPS/30-certificate.sh" "$RID"
+yes_ "a certificate for another name is refused before anything is uploaded" '[ "$RC" -ne 0 ] && ! grep -q "s3 cp.*secrets/tls" "$LOG"'
+: > "$LOG"; run ok "CERT_DIR=$CD/good DEMO_RESOLVE_CMD=$BIN/resolve-wrong" "$OPS/30-certificate.sh" "$RID"
+yes_ "dns01-file with the A record not yet pointing here: a warning, not a failure" '[ "$RC" -eq 0 ] && printf "%s" "$OUT" | grep -q "^WARN $HOSTN does not resolve"'
+echo "--- http01: port 80 only for the issuance window, 443 restricted throughout"
+H1="DEMO_HOST=$HOSTN ALLOWED_HTTPS_CIDR=$CIDR DEMO_DEADLINE_UTC=$DEADLINE CERT_METHOD=http01 ACME_EMAIL=owner@example.org CERTBOT_IMAGE=certbot/certbot:v9.9.9 ALLOW_PORT80_WINDOW=yes COMPOSE_VERSION=v2.40.3 COMPOSE_SHA256=$SHA"
+new_env f2; run ok "$H1" "$OPS/10-launch.sh"; RD="$(ls -d "$RUNS"/d*-* | head -1)"; RID="$(basename "$RD")"
+yes_ "http01 launch: still only 443 from the CIDR at creation (port 80 is opened later, only by 30-certificate.sh)" '[ "$RC" -eq 0 ] && [ "$(cat "$FDIR/ingress")" = "443 $CIDR" ] && ! grep -q "FromPort=80" "$LOG"'
+: > "$LOG"; run ok "ACME_EMAIL=owner@example.org CERTBOT_IMAGE=certbot/certbot:v9.9.9" "$OPS/30-certificate.sh" "$RID"
+[ "$RC" -eq 0 ] && ok "http01: 30-certificate.sh completes" || { bad "http01 exit $RC"; printf '%s\n' "$OUT" | tail -6; }
+yes_ "http01: port 80 is authorized, then the certificate stage runs, then port 80 is revoked (in that order)" 'a=$(line_of "FromPort=80"); b=$(line_of "send-command"); c=$(line_after "revoke-security-group-ingress" "$b"); [ -n "$a" ] && [ "$a" -lt "$b" ] && [ -n "$c" ] && [ "$b" -lt "$c" ]'
+yes_ "http01: the window rule was the only port-80 rule and it is gone; 443 stayed restricted; the end state is exactly 443 from $CIDR" '[ "$(grep -c "authorize-security-group-ingress" "$LOG")" = 1 ] && [ "$(cat "$FDIR/ingress")" = "443 $CIDR" ] && [ "$(st PORT80_RULE_OPEN)" = closed ]'
+yes_ "http01: the certbot image and email are passed as validated values, not interpolated freely" 'grep -q "CERTBOT_IMAGE=certbot/certbot:v9.9.9 ACME_EMAIL=owner@example.org BUCKET=" "$RD/ssm-cert-http01.json"'
+echo "--- http01 failures: the window is closed anyway"
+rm -f "$FDIR/ingress"; echo "443 $CIDR" > "$FDIR/ingress"; : > "$LOG"
+FAKE_FAIL_STAGE=cert-http01 run ok "ACME_EMAIL=owner@example.org CERTBOT_IMAGE=certbot/certbot:v9.9.9 FAKE_FAIL_STAGE=cert-http01" "$OPS/30-certificate.sh" "$RID"
+yes_ "a failed issuance exits non-zero and revokes the port-80 rule (trap), leaving exactly 443 from $CIDR" '[ "$RC" -ne 0 ] && grep -q "FromPort=80" "$LOG" && grep -q "revoke-security-group-ingress" "$LOG" && [ "$(cat "$FDIR/ingress")" = "443 $CIDR" ]'
+: > "$LOG"; echo "443 $CIDR" > "$FDIR/ingress"
+run ok "ACME_EMAIL=owner@example.org CERTBOT_IMAGE=certbot/certbot:v9.9.9 DEMO_RESOLVE_CMD=$BIN/resolve-wrong" "$OPS/30-certificate.sh" "$RID"
+yes_ "http01 with DNS pointing elsewhere: refused BEFORE port 80 is opened (Let's Encrypt could not validate it anyway)" '[ "$RC" -ne 0 ] && ! grep -q "authorize-security-group-ingress" "$LOG" && printf "%s" "$OUT" | grep -q "does not resolve"'
+: > "$LOG"; run ok "ACME_EMAIL=bad;rm CERTBOT_IMAGE=certbot/certbot:v9.9.9" "$OPS/30-certificate.sh" "$RID"
+yes_ "an unsafe email value is refused before port 80 is opened" '[ "$RC" -ne 0 ] && ! grep -q "authorize-security-group-ingress" "$LOG"'
+
+echo "=== G. stage driver: gates, order, retention"
+RD="$OKRD"; RUNS="$OKRUNS"; LOG="$OKLOG"; FDIR="$OKFDIR"; RID="$OKRID"
+cp "$RD/state.env" "$TMP/state.full"
+sed -i '/^TLS_OBJECTS_REMOVED=/d' "$RD/state.env"; : > "$LOG"
+run ok "" "$OPS/40-stages.sh" "$RID" all
+yes_ "'all' refuses to START without an installed certificate: no host command, no password step" '[ "$RC" -ne 0 ] && printf "%s" "$OUT" | grep -q "no password has been sent" && ! grep -q "ssm send-command" "$LOG"'
+cp "$TMP/state.full" "$RD/state.env"; sed -i '/^COGNITO_ENV_UPLOADED=/d' "$RD/state.env"; : > "$LOG"
+run ok "" "$OPS/40-stages.sh" "$RID" all
+yes_ "'all' refuses to START without Cognito set up" '[ "$RC" -ne 0 ] && ! grep -q "ssm send-command" "$LOG"'
+cp "$TMP/state.full" "$RD/state.env"; echo "COGNITO_ENV_UPLOADED=yes" >> "$RD/state.env"; echo "TLS_OBJECTS_REMOVED=yes" >> "$RD/state.env"; : > "$LOG"
+run ok "" "$OPS/40-stages.sh" "$RID" all
+[ "$RC" -eq 0 ] && ok "prep, provision and up run in order (exit 0)" || { bad "40-stages exit $RC"; printf '%s\n' "$OUT" | tail -6; }
+yes_ "order: prep, then the master object is removed, then provision, then the Cognito object is removed and logging moves to ddl/error, then up" 'a=$(line_of "ssm-prep"); b=$(line_of "s3 rm s3://$(st BUCKET_NAME)/secrets/master.pw"); c=$(line_after "ssm-provision" "$b"); d=$(line_after "secrets/cognito.env" "$c"); e=$(line_after "log_statement,ParameterValue=ddl" "$d"); f=$(line_after "ssm-up" "$e"); [ -n "$a$b$c$d$e$f" ] && [ "$a" -lt "$b" ] && [ "$b" -lt "$c" ] && [ "$c" -lt "$d" ] && [ "$d" -lt "$e" ] && [ "$e" -lt "$f" ]'
+yes_ "retention check on the owner side: both objects verified absent, ingress verified" 'printf "%s" "$OUT" | grep -q "PASS secrets/master.pw is not in the bucket" && printf "%s" "$OUT" | grep -q "PASS secrets/cognito.env is not in the bucket" && printf "%s" "$OUT" | grep -q "PASS ingress is exactly"'
+yes_ "the payload that runs a stage passes only validated values and the bucket name" 'grep -q "BUCKET=$(st BUCKET_NAME) bash /root/host-stages.sh provision" "$RD/ssm-provision.json"'
+: > "$LOG"; run ok "FAKE_FAIL_STAGE=provision" "$OPS/40-stages.sh" "$RID" provision up
+yes_ "a failing provision stops the sequence: the Cognito object is NOT removed by the driver, logging is not switched, up never runs" '[ "$RC" -ne 0 ] && ! grep -q "rm s3://.*secrets/cognito.env" "$LOG" && ! grep -q "ParameterValue=ddl" "$LOG" && ! grep -q "ssm-up" "$LOG" && printf "%s" "$OUT" | grep -q "STOPPED at stage provision"'
+: > "$LOG"; run ok "FAKE_FAIL_STAGE=prep" "$OPS/40-stages.sh" "$RID" all
+yes_ "a failing prep stops before provision: no provision command, master object left for teardown to delete with the bucket" '[ "$RC" -ne 0 ] && ! grep -q "ssm-provision" "$LOG" && ! grep -q "rm s3://.*secrets/master.pw" "$LOG"'
+yes_ "an unsafe extra value is refused by the stage runner" 'bash -c ". \"$OPS/lib.sh\"; . \"$OPS/host-lib.sh\"; run_host_stage x \"A=b;rm -rf /\"" >/dev/null 2>&1; [ $? -ne 0 ]'
+
+echo "=== H. backup pair"
+new_env h; launch ok; : > "$LOG"; rm -f "$FDIR/rsnaps" "$FDIR/esnaps"
+run ok "" "$OPS/60-backup.sh" "$RID"
+[ "$RC" -eq 0 ] && ok "60-backup.sh completes" || { bad "60-backup exit $RC"; printf '%s\n' "$OUT" | tail -5; }
+yes_ "order: quiesce, RDS snapshot, EBS snapshot, resume" 'a=$(line_of "ssm-quiesce"); b=$(line_of "rds create-db-snapshot"); c=$(line_of "ec2 create-snapshot"); d=$(line_of "ssm-resume"); [ "$a" -lt "$b" ] && [ "$b" -lt "$c" ] && [ "$c" -lt "$d" ]'
+yes_ "both snapshots carry the same BackupId" 'B="$(sed -n "s/^BACKUP_ID_LAST=//p" "$RD/state.env" | tail -1)"; [ -n "$B" ] && grep "rds create-db-snapshot" "$LOG" | grep -q "Key=BackupId,Value=$B" && grep "ec2 create-snapshot" "$LOG" | grep -q "Key=BackupId,Value=$B"'
+: > "$LOG"; rm -f "$FDIR/rsnaps" "$FDIR/esnaps"
+run ebs-snapshot-fails "" "$OPS/60-backup.sh" "$RID"
+yes_ "when the EBS snapshot fails the backend is still restarted, and the run reports failure" '[ "$RC" -ne 0 ] && grep -q "ssm-resume" "$LOG" && ! grep -q "ParameterValue" "$LOG"'
+
+echo "=== I. static checks of the host-side script (not executed here)"
+HS="$OPS/host-stages.sh"
+yes_ "host-stages.sh passes bash -n" 'bash -n "$HS"'
+ln() { grep -n -m1 -- "$1" "$HS" | cut -d: -f1; }
+yes_ "the server-wide track_utility check comes BEFORE any password is generated or sent" '[ "$(ln "track_utility is off server-wide")" -lt "$(ln "for s in mig_pw app_pw maint_pw; do rand")" ]'
+yes_ "the in-session pgss guard comes before the CREATE ROLE ... PASSWORD statement" '[ "$(ln "pgss_guard_sql; cat")" -lt "$(ln "CREATE ROLE :")" ]'
+yes_ "the TLS gates (verify-full login, plaintext refused, private IP, wrong CA) are in prep, before any provisioning password" '[ "$(ln "master login with verify-full")" -lt "$(ln "stage_provision()")" ] && grep -q "sslmode=disable" "$HS" && grep -q "wrong CA" "$HS" && grep -q "private IP as host" "$HS"'
+yes_ "the logging gate (none/panic) precedes the track_utility gate and both precede step 0" '[ "$(ln "logging is none/panic before any password")" -lt "$(ln "track_utility is off server-wide")" ] && [ "$(ln "track_utility is off server-wide")" -lt "$(ln "date +%s > ")" ]'
+yes_ "no secret is passed on a command line (no docker -e, no --password, no PGPASSWORD= argument outside an env file)" '! grep -nE "docker (run|compose)[^|]*( -e |--password)" "$HS" | grep -v "^.*#" | grep -q .'
+yes_ "the retained files are the stack and cleanup env only, and a check proves the migration password is not in them" 'grep -q "stack.env and \$E/cleanup.env" "$HS" && grep -q "retained files hold no migration password variable" "$HS"'
+yes_ "the migration and master credentials are deleted from /run/hrp and the deletion is verified" 'grep -q "rm -f \"\$H/sec/\"\*" "$HS" && grep -q "password retention: no secret file remains" "$HS"'
+yes_ "the Compose override does not touch the base file and maps the payslip volume to the data volume" 'grep -q "device: /srv/hrp/documents" "$OPS/../../docker-compose.hosted-demo.yml" && ( cd "$OPS/../.." && git diff --quiet -- docker-compose.hosted.yml )'
+yes_ "the host never listens on port 80 (up stage checks) and the proxy publishes only 443" 'grep -q "nothing listens on port 80" "$HS" && grep -q "HOSTED_PUBLISH=443:8443" "$HS"'
+
+echo; echo "launch/teardown offline tests: $PASSES passed, $FAILS failed"
+[ "$FAILS" -eq 0 ]
