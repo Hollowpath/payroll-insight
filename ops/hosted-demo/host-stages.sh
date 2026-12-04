@@ -104,7 +104,9 @@ stage_provision() {
   else fail "pg_stat_statements.track_utility is off before password SQL" "refusing to send passwords; $(describe_setting pg_stat_statements.track_utility)"; finish; fi
 
   local s; for s in mig_pw app_pw maint_pw; do rand > "$H/sec/$s"; done
-  openssl rand -base64 32 > "$H/sec/pkce"; openssl rand -base64 32 > "$H/sec/csrf"; chmod 644 "$H/sec/"*
+  openssl rand -base64 32 > "$H/sec/pkce"; openssl rand -base64 32 > "$H/sec/csrf"
+  echo "CANARY-$(openssl rand -hex 12)" > "$H/sec/canary"   # the fifth value pgss_audit probes for (app, maint, migrator, master, canary); a missing one makes the audit fail closed
+  chmod 644 "$H/sec/"*
   conn_env "$H/mig.env" hrpayroll hrpayroll_migrator mig_pw; conn_env "$H/app.env" hrpayroll hrpayroll_app app_pw; conn_env "$H/maint.env" hrpayroll hrpayroll_maint maint_pw
   date +%s > "$H/step0.epoch"
   { pgss_guard_sql; cat <<'SQL'
@@ -119,6 +121,13 @@ SQL
   local S0=${PIPESTATUS[1]}
   if grep -q '^REFUSED: pg_stat_statements.track_utility' "$H/out/step0.log"; then fail "step 0 refused: track_utility=off could not be verified in the session; the migration password was NOT sent"; finish; fi
   [ "$S0" -eq 0 ] && pass "step 0: track_utility=off verified in the session, then migration role and database created" || { fail "step 0 role and database" "see /run/hrp/out/step0.log"; finish; }
+  # the throwaway canary goes through the same guarded path as step 0, so the audit proves THIS statement shape is not stored (it is dropped at once)
+  { pgss_guard_sql; cat <<'SQL'
+\set cv `cat /sec/canary`
+CREATE ROLE canary_probe LOGIN PASSWORD :'cv';
+DROP ROLE canary_probe;
+SQL
+  } | dpsql "$H/master.env" -v ON_ERROR_STOP=1 -q -d postgres -f - > "$H/out/canary.log" 2>&1 && pass "canary statement sent through the guarded session (throwaway role, dropped)" || { fail "canary statement" "see /run/hrp/out/canary.log"; finish; }
   dpsql "$H/master.env" -v ON_ERROR_STOP=1 -q -d postgres -c "GRANT SET ON PARAMETER log_min_error_statement, log_error_verbosity, log_statement, log_min_duration_statement TO hrpayroll_migrator" > "$H/out/grant.log" 2>&1 \
     && pass "GRANT SET ON PARAMETER accepted by RDS" || { fail "GRANT SET ON PARAMETER refused: migrate would fail closed" "$(head -1 "$H/out/grant.log" | cut -c1-160)"; finish; }
 
@@ -151,7 +160,7 @@ SQL
   # password retention: counts only. pg_stat_statements must hold no password; container output must hold none.
   pgss_audit probe_sql "$(cat "$H/step0.epoch")"
   case "$PGSS_VERDICT" in ok) pass "pg_stat_statements holds no migration, runtime, maintenance or master password ($PGSS_DETAIL)";; leak) fail "pg_stat_statements" "a password-bearing statement is stored: $PGSS_DETAIL";; *) fail "pg_stat_statements INCONCLUSIVE ($PGSS_VERDICT)" "$PGSS_DETAIL";; esac
-  local c n; for s in master_pw mig_pw app_pw maint_pw; do
+  local c n; for s in master_pw mig_pw app_pw maint_pw canary; do
     n="$(cat "$H/out/"*.log 2>/dev/null | grep -cF -f "$H/sec/$s")"; [ "$n" = 0 ] && pass "container output: no occurrence of $s (count 0)" || fail "container output: $s" "count=$n"
   done
 
@@ -163,9 +172,16 @@ SQL
     "APP_HOSTED_DISCOVERY_URI=$COGNITO_ISSUER/.well-known/openid-configuration" "APP_HOSTED_JWKS_URI=$COGNITO_ISSUER/.well-known/jwks.json" \
     "APP_HOSTED_PKCE_KEY=$(sec pkce)" "APP_HOSTED_CSRF_KEY=$(sec csrf)" "HOSTED_TLS_DIR=$E/tls" "HOSTED_PUBLISH=443:8443" "HRPAYROLL_DOCUMENTS_WORKER_ENABLED=${DOCUMENTS_WORKER:-false}"
   cp "$H/cleanup.env" "$E/cleanup.env"; chmod 600 "$E/stack.env" "$E/cleanup.env"
-  local leftovers=0; rm -f "$H/sec/"* "$H/migrate.env" "$H/maintprov.env" "$H/operator.env" "$H/mig.env" "$H/app.env" "$H/maint.env" "$H/master.env" "$H/cleanup.env" "$H/cognito.env" "$H/tmp-"*.env "$H/out/"*.log
-  for f in "$H/sec/"* "$H"/*.env; do [ -e "$f" ] && leftovers=$((leftovers+1)); done
-  [ "$leftovers" -eq 0 ] && pass "password retention: no secret file remains in /run/hrp (the migration and master credentials are gone)" || fail "password retention" "$leftovers file(s) remain in /run/hrp"
+  # Remove by NAME, then count what is left by place. Counting everything (not only the names removed above) keeps this fail-closed: a file nobody listed is reported.
+  # run.env holds ids and names only, but it sits in /run/hrp as an *.env file and every stage downloads it again, so it is removed here too.
+  rm -f "$H/sec/"* "$H/migrate.env" "$H/maintprov.env" "$H/operator.env" "$H/mig.env" "$H/app.env" "$H/maint.env" "$H/master.env" "$H/cleanup.env" "$H/cognito.env" "$H/run.env" "$H/tmp-"*.env \
+        "$H/step0.epoch" "$H/db_ip" "$H/out/"*
+  local n_sec n_env n_out n_other
+  n_sec="$(find "$H/sec" -maxdepth 1 -type f 2>/dev/null | wc -l)"; n_env="$(find "$H" -maxdepth 1 -type f -name '*.env' 2>/dev/null | wc -l)"
+  n_out="$(find "$H/out" -maxdepth 1 -type f 2>/dev/null | wc -l)"; n_other="$(find "$H" -maxdepth 1 -type f ! -name '*.env' ! -name 'report-*.txt' 2>/dev/null | wc -l)"
+  local leftovers=$((n_sec + n_env + n_out + n_other))
+  [ "$leftovers" -eq 0 ] && pass "password retention: no secret file remains in /run/hrp (the migration and master credentials are gone)" \
+    || fail "password retention" "files left in /run/hrp by place: sec=$((n_sec)) env=$((n_env)) out=$((n_out)) other=$((n_other)); names and contents are not printed"
   { [ "$(stat -c %a "$E/stack.env")" = 600 ] && [ "$(stat -c %a "$E/cleanup.env")" = 600 ]; } && pass "retained: only $E/stack.env and $E/cleanup.env, mode 600" || fail "retained files mode"
   [ "$(grep -c '^HOSTED_MIGRATION_PASSWORD' "$E/stack.env" "$E/cleanup.env" | awk -F: '{s+=$2} END{print s+0}')" = 0 ] && pass "retained files hold no migration password variable" || fail "retained files hold a migration password variable"
 }

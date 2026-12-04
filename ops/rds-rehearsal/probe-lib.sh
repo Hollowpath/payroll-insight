@@ -88,7 +88,7 @@ SQL
 # track_utility is off, the statistics were NOT reset after SINCE_EPOCH (a reset can never establish a pass), no entry was evicted, entries exist.
 # PGSS_VERDICT: leak | not-off | reset | evicted | no-data | no-secrets | query-failed | ok ; PGSS_DETAIL: counts and types only.
 pgss_audit() { # FN SINCE_EPOCH
-  local fn="$1" since="${2:-}" out err rc track resetep dealloc entries usable matches
+  local fn="$1" since="${2:-}" out err rc track resetep dealloc entries usable unusable matches
   out="$(mktemp)"; err="$(mktemp)"
   "$fn" -Atq -F, -f - >"$out" 2>"$err" <<'SQL'; rc=$?
 \set a `cat /sec/app_pw`
@@ -102,6 +102,8 @@ select 'dealloc', dealloc from pg_stat_statements_info;
 select 'entries', count(*) from pg_stat_statements;
 with s(name, val) as (values ('app', :'a'), ('maint', :'m'), ('migrator', :'g'), ('master', :'p'), ('canary', :'k'))
 select 'usable', count(*) from s where length(val) >= 16;
+with s(name, val) as (values ('app', :'a'), ('maint', :'m'), ('migrator', :'g'), ('master', :'p'), ('canary', :'k'))
+select 'unusable', name from s where length(val) < 16;
 with s(name, val) as (values ('app', :'a'), ('maint', :'m'), ('migrator', :'g'), ('master', :'p'), ('canary', :'k'))
 select 'match', s.name,
   case when q.query ~* '^\s*create\s+(role|user)\M' then 'CREATE ROLE/USER'
@@ -121,10 +123,11 @@ SQL
   dealloc="$(awk -F, '$1=="dealloc"{print $2; exit}' "$out" | tr -d '\r')"
   entries="$(awk -F, '$1=="entries"{print $2; exit}' "$out" | tr -d '\r')"
   usable="$(awk -F, '$1=="usable"{print $2; exit}' "$out" | tr -d '\r')"
+  unusable="$(awk -F, '$1=="unusable" && $2 ~ /^(app|maint|migrator|master|canary)$/ {printf "%s%s", (n++?",":""), $2}' "$out")"   # fixed labels only, never values
   matches="$(awk -F, '$1=="match" && $2 ~ /^[a-z]+$/ && $3 ~ /^[A-Z \/]+$/ && $4 ~ /^[0-9]+$/ {printf "%s%s: %s x%s", (n++?"; ":""), $2, $3, $4}' "$out")"
   rm -f "$out" "$err"
   local ctx="track_utility=${track:-?}, entries=${entries:-?}, evictions=${dealloc:-?}, stats_reset=${resetep:-?}"
-  if [ "${usable:-0}" != 5 ]; then PGSS_VERDICT=no-secrets; PGSS_DETAIL="only ${usable:-0} of 5 secrets were readable (a missing secret would match every statement); $ctx"
+  if [ "${usable:-0}" != 5 ]; then PGSS_VERDICT=no-secrets; PGSS_DETAIL="only ${usable:-0} of 5 secrets were readable (a missing secret would match every statement); unreadable: ${unusable:-unknown}; $ctx"
   elif [ -n "$matches" ]; then PGSS_VERDICT=leak; PGSS_DETAIL="matches (secret: statement type xcount): $matches; $ctx"
   elif [ "$track" != off ]; then PGSS_VERDICT=not-off; PGSS_DETAIL="zero matches prove nothing while utility statements are tracked; $ctx"
   elif ! [[ "$since" =~ ^[0-9]+$ ]]; then PGSS_VERDICT=reset; PGSS_DETAIL="no start time to compare the statistics reset against; $ctx"
