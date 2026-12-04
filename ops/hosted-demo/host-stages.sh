@@ -1,0 +1,208 @@
+#!/bin/bash
+# RUNS ON THE DEMO HOST (as root, started by 40-stages.sh / 30-certificate.sh / 60-backup.sh through Session Manager). One stage per call:
+#   prep | cert-install | cert-http01 | provision | up | quiesce | resume | verify-payslips
+# Prints only PASS / FAIL / INFO lines (names, flags, counts, short classes). Passwords and raw tool output stay in files under /run/hrp (tmpfs) or
+# /etc/hrp (root, 0600) and are never echoed; secrets reach containers only through --env-file, never a command line. NOT EXECUTED YET: the stage
+# logic is adapted from ops/rds-rehearsal/runner-checks.sh (rehearsal run 4 passed live), the demo-specific parts are new and unproven.
+set -u
+STAGE="${1:?stage}"
+: "${BUCKET:?BUCKET is passed by the driver}"
+H=/run/hrp; E=/etc/hrp; OPT=/opt/hrp; DOCS=/srv/hrp/documents
+mkdir -p "$H/sec" "$H/out" "$E/tls" "$E/dbca" "$H/wrongca" "$OPT/hosted"; chmod 700 "$H" "$E"; chmod 755 "$E/dbca" "$H/wrongca" "$H/sec"
+umask 077
+REGION=ap-southeast-1
+aws s3 cp "s3://$BUCKET/runner/run.env" "$H/run.env" --region "$REGION" --only-show-errors || { echo "FAIL run.env is not in the bucket (10-launch.sh uploads it, without DB_HOST first and complete once the database is available)"; exit 2; }
+. "$H/run.env"      # REGION DB_ID DB_HOST BUCKET ENGINE_VERSION DEMO_HOST DATA_VOLUME_ID DEADLINE_EPOCH (names and ids only; DB_HOST after the database exists)
+case "$STAGE" in prep|provision|up|verify-payslips) : "${DB_HOST:?DB_HOST is not in run.env yet: the database is not available}";; esac
+for f in probe-lib.sh cert-lib.sh payslip-lib.sh; do [ -f "/root/$f" ] || { echo "FAIL /root/$f is missing (the driver uploads it before each stage)"; exit 2; }; done
+. /root/probe-lib.sh; . /root/cert-lib.sh; . /root/payslip-lib.sh
+MIGIMG=hrpayroll-hosted-migrate:local
+HARD="--read-only --cap-drop ALL --security-opt no-new-privileges --tmpfs /tmp"
+CADIR="$E/dbca"
+FAILED=0
+note() { echo "$*" | tee -a "$H/report-$STAGE.txt"; }
+pass() { note "PASS $1"; }
+fail() { note "FAIL $1${2:+ -- $2}"; FAILED=1; }
+info() { note "INFO $*"; }
+rand() { openssl rand -hex 24; }
+sec() { cat "$H/sec/$1"; }
+mkenv() { local f="$1"; shift; : > "$f"; chmod 600 "$f"; local kv; for kv in "$@"; do printf '%s\n' "$kv" >> "$f"; done; }
+withvar() { local out="$H/tmp-$RANDOM.env"; grep -v "^$2=" "$1" > "$out"; printf '%s=%s\n' "$2" "$3" >> "$out"; chmod 600 "$out"; echo "$out"; }
+dc() { docker compose -p hrpayroll-hosted -f "$OPT/docker-compose.hosted.yml" -f "$OPT/docker-compose.hosted-demo.yml" "$@"; }
+dpsql() { local ef="$1"; shift; docker run --rm -i $HARD --env-file "$ef" -v "$CADIR:/dbca:ro" -v "$H/sec:/sec:ro" --entrypoint psql "$MIGIMG" "$@"; }
+conn_env() { mkenv "$1" "PGHOST=$DB_HOST" "PGPORT=5432" "PGUSER=$3" "PGPASSWORD=$(sec "$4")" "PGDATABASE=$2" "PGSSLMODE=verify-full" "PGSSLROOTCERT=/dbca/ca.pem" "PGCONNECT_TIMEOUT=15"; }
+tlsclass() {
+  if   grep -qiE 'DB_TLS_REQUIRED' "$1"; then echo guard-refused
+  elif grep -qiE 'certificate verify failed|unable to get local issuer|self.signed|PKIX path|unable to find valid certification' "$1"; then echo ca-verify-failed
+  elif grep -qiE 'does not match host name|server name validation|subject alternative|hostname' "$1"; then echo hostname-mismatch
+  elif grep -qiE 'pg_hba|no encryption|SSL (is )?required|SSL off' "$1"; then echo server-refused-plaintext
+  else echo other; fi
+}
+expect_refused() { local c; c="$(tlsclass "$4")"; if [ "$3" -ne 0 ] && [ "$c" = "$2" ]; then pass "$1 refused ($c)"; else fail "$1" "exit=$3 class=$c expected=$2"; fi; }
+probe_sql() { dpsql "$H/master.env" "$@"; }
+describe_setting() { probe_setting "$1" probe_sql; if [ "$PROBE_KIND" = value ]; then printf "%s='%s'" "$1" "$PROBE_VALUE"; else printf '%s: %s (%s)' "$1" "$PROBE_KIND" "$PROBE_DETAIL"; fi; }
+finish() { aws s3 cp "$H/report-$STAGE.txt" "s3://$BUCKET/reports/report-$STAGE.txt" --region "$REGION" --only-show-errors 2>/dev/null; exit "$FAILED"; }
+
+install_cert() { # fullchain privkey : validates (names DEMO_HOST, key matches, outlives the deadline) and installs for the proxy (uid 101 reads the key)
+  local out; out="$(cert_check "$1" "$2" "$DEMO_HOST" "$DEADLINE_EPOCH")" || { fail "certificate check" "$(echo "$out" | tr '\n' ';')"; finish; }
+  pass "$out"
+  install -m 644 "$1" "$E/tls/fullchain.pem"; install -m 640 -g 101 "$2" "$E/tls/privkey.pem" 2>/dev/null || { install -m 640 "$2" "$E/tls/privkey.pem"; chown 0:101 "$E/tls/privkey.pem"; }
+  chmod 755 "$E/tls"; [ "$(stat -c %a "$E/tls/privkey.pem")" = 640 ] && pass "private key installed mode 640 (root:101), certificate mode 644" || fail "private key mode"
+}
+
+stage_prep() {
+  local i
+  for i in $(seq 1 60); do docker info >/dev/null 2>&1 && break; sleep 5; done
+  docker info >/dev/null 2>&1 && pass "docker ready" || { fail "docker ready"; finish; }
+  docker compose version >/dev/null 2>&1 && pass "docker compose plugin present" || { fail "docker compose plugin"; finish; }
+  aws s3 cp "s3://$BUCKET/deploy/docker-compose.hosted.yml" "$OPT/docker-compose.hosted.yml" --region "$REGION" --only-show-errors
+  aws s3 cp "s3://$BUCKET/deploy/docker-compose.hosted-demo.yml" "$OPT/docker-compose.hosted-demo.yml" --region "$REGION" --only-show-errors
+  aws s3 cp "s3://$BUCKET/deploy/proxy.conf" "$OPT/hosted/proxy.conf" --region "$REGION" --only-show-errors
+  for i in migrate backend frontend; do aws s3 cp "s3://$BUCKET/images/$i.tar.gz" - --region "$REGION" --only-show-errors | gunzip | docker load >/dev/null; done
+  docker image inspect hrpayroll-hosted-migrate:local hrpayroll-hosted-backend:local hrpayroll-hosted-frontend:local >/dev/null 2>&1 && pass "three images loaded" || { fail "images loaded"; finish; }
+  local proxy; proxy="$(sed -n 's/^ *image: *\(nginxinc[^ ]*\) *$/\1/p' "$OPT/docker-compose.hosted.yml" | head -1)"
+  docker pull "$proxy" >/dev/null 2>&1 && pass "proxy image pulled by digest" || { fail "proxy image pull" "Docker Hub unreachable or rate-limited"; finish; }
+
+  # data volume: found by its EBS id, formatted only if it holds no filesystem, mounted for the Compose override, owned by the backend's uid
+  local dev; dev="/dev/disk/by-id/nvme-Amazon_Elastic_Block_Store_${DATA_VOLUME_ID//-/}"
+  for i in $(seq 1 24); do [ -e "$dev" ] && break; sleep 5; done
+  if [ -e "$dev" ]; then
+    blkid "$dev" >/dev/null 2>&1 || mkfs.xfs -q "$dev"
+    mkdir -p "$DOCS"; mountpoint -q "$DOCS" || mount "$dev" "$DOCS"
+    grep -q " $DOCS " /etc/fstab || echo "$dev $DOCS xfs defaults,nofail 0 2" >> /etc/fstab
+    chown 10001:10001 "$DOCS"; chmod 750 "$DOCS"
+    mountpoint -q "$DOCS" && pass "payslip data volume mounted at $DOCS (owner uid 10001)" || fail "payslip data volume mount"
+  else fail "payslip data volume device not found"; finish; fi
+
+  curl -fsS https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem -o "$CADIR/ca.pem" && chmod 644 "$CADIR/ca.pem"
+  info "RDS CA bundle sha256 prefix $(sha256sum "$CADIR/ca.pem" | cut -c1-16), certificates $(grep -c 'BEGIN CERTIFICATE' "$CADIR/ca.pem")"
+  openssl req -x509 -newkey rsa:2048 -nodes -keyout /dev/null -out "$H/wrongca/ca.pem" -days 1 -subj "/CN=hrp-wrong-ca" 2>/dev/null && chmod 644 "$H/wrongca/ca.pem"
+  aws s3 cp "s3://$BUCKET/secrets/master.pw" "$H/sec/master_pw" --region "$REGION" --only-show-errors; chmod 644 "$H/sec/master_pw"
+  [ -s "$H/sec/master_pw" ] || { fail "master credential present"; finish; }
+  local ip; ip="$(getent hosts "$DB_HOST" | awk '{print $1}' | head -1)"; echo "$ip" > "$H/db_ip"
+  case "$ip" in 10.78.*) pass "database endpoint resolves to a private address (10.78.x.x)";; *) fail "database endpoint resolves to a private address" "got a non-10.78 address";; esac
+  conn_env "$H/master.env" postgres demo_master master_pw
+
+  # the TLS gates, BEFORE any provisioning password exists (the same checks as rehearsal stages prep and tls, B1 to B3)
+  local R; R="$(dpsql "$H/master.env" -Atq -F, -c "select current_setting('server_version'), s.ssl, s.version from pg_stat_ssl s where s.pid=pg_backend_pid()" 2>"$H/out/prep-psql.err")"
+  echo "$R" | grep -qE "^${ENGINE_VERSION//./\\.},t,TLSv1\.[23]$" && pass "master login with verify-full by host name: engine $ENGINE_VERSION over TLS ($R)" || fail "master login with verify-full" "got '$R'"
+  dpsql "$(withvar "$H/master.env" PGSSLMODE disable)" -Atq -c "select 1" > "$H/out/plain.log" 2>&1; expect_refused "RDS rejects plaintext (sslmode=disable)" server-refused-plaintext $? "$H/out/plain.log"
+  dpsql "$(withvar "$H/master.env" PGHOST "$ip")" -Atq -c "select 1" > "$H/out/t1.log" 2>&1; expect_refused "verify-full with the private IP as host" hostname-mismatch $? "$H/out/t1.log"
+  CADIR="$H/wrongca"; dpsql "$H/master.env" -Atq -c "select 1" > "$H/out/t2.log" 2>&1; expect_refused "verify-full with a wrong CA" ca-verify-failed $? "$H/out/t2.log"; CADIR="$E/dbca"
+}
+
+stage_provision() {
+  [ -s "$H/sec/master_pw" ] && [ -f "$H/master.env" ] || { fail "prep has not run on this host (no master credential in /run/hrp)"; finish; }
+  aws s3 cp "s3://$BUCKET/secrets/cognito.env" "$H/cognito.env" --region "$REGION" --only-show-errors && . "$H/cognito.env"
+  : "${COGNITO_ISSUER:?}" "${COGNITO_CLIENT_ID:?}" "${COGNITO_CLIENT_SECRET:?}" "${COGNITO_DOMAIN_HOST:?}" "${ADMIN_SUB:?}"
+
+  # GATES BEFORE ANY PASSWORD-BEARING SQL. Each prints the exact value the server returned, never just 'not on'.
+  [ "$(probe_setting log_statement probe_sql; printf '%s' "$PROBE_VALUE")" = none ] && [ "$(probe_setting log_min_error_statement probe_sql; printf '%s' "$PROBE_VALUE")" = panic ] \
+    && pass "logging is none/panic before any password is sent" || { fail "logging is none/panic before step 0" "refusing to send passwords; $(describe_setting log_statement); $(describe_setting log_min_error_statement)"; finish; }
+  probe_setting pg_stat_statements.track_utility probe_sql
+  if [ "$PROBE_KIND" = value ] && [ "$PROBE_VALUE" = off ]; then pass "pg_stat_statements.track_utility is off server-wide before any password-bearing SQL"
+  else fail "pg_stat_statements.track_utility is off before password SQL" "refusing to send passwords; $(describe_setting pg_stat_statements.track_utility)"; finish; fi
+
+  local s; for s in mig_pw app_pw maint_pw; do rand > "$H/sec/$s"; done
+  openssl rand -base64 32 > "$H/sec/pkce"; openssl rand -base64 32 > "$H/sec/csrf"; chmod 644 "$H/sec/"*
+  conn_env "$H/mig.env" hrpayroll hrpayroll_migrator mig_pw; conn_env "$H/app.env" hrpayroll hrpayroll_app app_pw; conn_env "$H/maint.env" hrpayroll hrpayroll_maint maint_pw
+  date +%s > "$H/step0.epoch"
+  { pgss_guard_sql; cat <<'SQL'
+\set mig hrpayroll_migrator
+\set db hrpayroll
+\set pw `cat /sec/mig_pw`
+CREATE ROLE :"mig" LOGIN NOSUPERUSER NOCREATEDB CREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD :'pw';
+GRANT :"mig" TO CURRENT_USER WITH INHERIT FALSE, SET TRUE;
+CREATE DATABASE :"db" OWNER :"mig";
+SQL
+  } | dpsql "$H/master.env" -v ON_ERROR_STOP=1 -q -d postgres -f - > "$H/out/step0.log" 2>&1
+  local S0=${PIPESTATUS[1]}
+  if grep -q '^REFUSED: pg_stat_statements.track_utility' "$H/out/step0.log"; then fail "step 0 refused: track_utility=off could not be verified in the session; the migration password was NOT sent"; finish; fi
+  [ "$S0" -eq 0 ] && pass "step 0: track_utility=off verified in the session, then migration role and database created" || { fail "step 0 role and database" "see /run/hrp/out/step0.log"; finish; }
+  dpsql "$H/master.env" -v ON_ERROR_STOP=1 -q -d postgres -c "GRANT SET ON PARAMETER log_min_error_statement, log_error_verbosity, log_statement, log_min_duration_statement TO hrpayroll_migrator" > "$H/out/grant.log" 2>&1 \
+    && pass "GRANT SET ON PARAMETER accepted by RDS" || { fail "GRANT SET ON PARAMETER refused: migrate would fail closed" "$(head -1 "$H/out/grant.log" | cut -c1-160)"; finish; }
+
+  local common=("HOSTED_DB_HOST=$DB_HOST" "HOSTED_DB_NAME=hrpayroll" "HOSTED_DB_CA_DIR=$CADIR")
+  mkenv "$H/migrate.env" "${common[@]}" "HOSTED_MIGRATION_USER=hrpayroll_migrator" "HOSTED_MIGRATION_PASSWORD=$(sec mig_pw)" "APP_DB_PASSWORD=$(sec app_pw)"
+  dc --env-file "$H/migrate.env" --profile setup run --rm migrate > "$H/out/migrate.log" 2>&1; local rc=$?
+  [ $rc -eq 0 ] && grep -q 'migrate: done' "$H/out/migrate.log" && pass "migrate: runtime role provisioned and Flyway applied (exit 0)" || { fail "migrate" "exit=$rc; see /run/hrp/out/migrate.log"; finish; }
+  local ok total max
+  IFS=, read -r ok total max <<<"$(dpsql "$H/mig.env" -Atq -F, -c "select count(*) filter (where success), count(*), coalesce(max(version::int) filter (where version ~ '^[0-9]+\$'),0) from flyway_schema_history" 2>/dev/null)"
+  [ "${ok:-x}" = "${total:-y}" ] && [ "${max:-0}" -ge 18 ] && pass "flyway_schema_history: $ok rows, all success, highest version V$max" || fail "flyway_schema_history" "ok=$ok total=$total max=$max"
+  mkenv "$H/maintprov.env" "${common[@]}" "HOSTED_MIGRATION_USER=hrpayroll_migrator" "HOSTED_MIGRATION_PASSWORD=$(sec mig_pw)" "MAINT_DB_PASSWORD=$(sec maint_pw)"
+  dc --env-file "$H/maintprov.env" --profile setup run --rm provision-maintenance > "$H/out/provmaint.log" 2>&1 && pass "provision-maintenance: hrpayroll_maint login and CONNECT" || fail "provision-maintenance" "see /run/hrp/out/provmaint.log"
+  [ "$(dpsql "$H/mig.env" -Atq -F, -c "select rolname,rolsuper,rolcreaterole,rolcreatedb,rolreplication,rolbypassrls,rolcanlogin from pg_roles where rolname in ('hrpayroll_app','hrpayroll_maint') order by 1" 2>/dev/null | tr '\n' ';')" = "hrpayroll_app,f,f,f,f,f,t;hrpayroll_maint,f,f,f,f,f,t;" ] \
+    && pass "runtime and maintenance roles: login, no superuser/createrole/createdb/replication/bypassrls" || fail "role attributes"
+  local who; for who in app maint; do [ "$(dpsql "$H/$who.env" -Atq -c "select current_user" 2>/dev/null)" = "hrpayroll_$who" ] && pass "hrpayroll_$who logs in over verify-full" || fail "hrpayroll_$who login"; done
+  # DECISION 7 of the plan (owner): record what is true, change nothing.
+  dpsql "$H/maint.env" -Atq -d postgres -c "select 1" >/dev/null 2>&1 && info "DECISION hrpayroll_maint CAN connect to the default postgres database (inherited PUBLIC CONNECT); accepted or revoked per the owner's recorded choice" || info "hrpayroll_maint cannot connect to the default postgres database"
+
+  mkenv "$H/operator.env" "${common[@]}" "APP_DB_PASSWORD=$(sec app_pw)" "APP_HOSTED_ISSUER=$COGNITO_ISSUER" "APP_HOSTED_OPERATOR_EVIDENCE_CODES=EVD_DEMO" "APP_HOSTED_OPERATOR_COMMAND=provision-admin" \
+    "APP_HOSTED_OPERATOR_SUBJECT=$ADMIN_SUB" "APP_HOSTED_OPERATOR_ADMIN_EMAIL=admin@example.invalid" "APP_HOSTED_OPERATOR_DISPLAY_NAME=Demo Admin" "APP_HOSTED_OPERATOR_LABEL=hosted-demo" \
+    "APP_HOSTED_OPERATOR_EVIDENCE_CODE=EVD_DEMO" "APP_HOSTED_OPERATOR_ATTESTATION_REFERENCE=DEMO-RUN" "APP_HOSTED_OPERATOR_CONFIRMED=true"
+  dc --env-file "$H/operator.env" --profile ops run --rm operator > "$H/out/operator1.log" 2>&1
+  dc --env-file "$H/operator.env" --profile ops run --rm operator > "$H/out/operator2.log" 2>&1
+  local L1 L2; L1="$(grep -oE 'command=[a-z-]+ (result=[A-Z_]+|refused reason=[A-Z_]+)' "$H/out/operator1.log" | head -1)"; L2="$(grep -oE 'command=[a-z-]+ (result=[A-Z_]+|refused reason=[A-Z_]+)' "$H/out/operator2.log" | head -1)"
+  case "$L1" in *result=CREATED*) pass "operator provision-admin: $L1";; *) fail "operator provision-admin (first run)" "${L1:-no result line}";; esac
+  case "$L2" in *result=NO_CHANGE*) pass "operator provision-admin repeat: $L2";; *) fail "operator provision-admin (repeat)" "${L2:-no result line}";; esac
+  mkenv "$H/cleanup.env" "${common[@]}" "MAINT_DB_PASSWORD=$(sec maint_pw)"
+  dc --env-file "$H/cleanup.env" --profile ops run --rm cleanup > "$H/out/cleanup.log" 2>&1 && grep -q 'complete=true' "$H/out/cleanup.log" && pass "cleanup as hrpayroll_maint: complete=true (expect zero rows in a young demo)" || fail "cleanup as hrpayroll_maint"
+
+  # password retention: counts only. pg_stat_statements must hold no password; container output must hold none.
+  pgss_audit probe_sql "$(cat "$H/step0.epoch")"
+  case "$PGSS_VERDICT" in ok) pass "pg_stat_statements holds no migration, runtime, maintenance or master password ($PGSS_DETAIL)";; leak) fail "pg_stat_statements" "a password-bearing statement is stored: $PGSS_DETAIL";; *) fail "pg_stat_statements INCONCLUSIVE ($PGSS_VERDICT)" "$PGSS_DETAIL";; esac
+  local c n; for s in master_pw mig_pw app_pw maint_pw; do
+    n="$(cat "$H/out/"*.log 2>/dev/null | grep -cF -f "$H/sec/$s")"; [ "$n" = 0 ] && pass "container output: no occurrence of $s (count 0)" || fail "container output: $s" "count=$n"
+  done
+
+  # the two files that stay: the stack's environment and the cleanup's. Everything else is destroyed.
+  mkenv "$E/stack.env" "${common[@]}" "APP_DB_PASSWORD=$(sec app_pw)" "APP_HOSTED_ISSUER=$COGNITO_ISSUER" "APP_HOSTED_CLIENT_ID=$COGNITO_CLIENT_ID" "APP_HOSTED_CLIENT_SECRET=$COGNITO_CLIENT_SECRET" \
+    "APP_HOSTED_APP_ORIGIN=https://$DEMO_HOST" "APP_HOSTED_REDIRECT_URI=https://$DEMO_HOST/api/auth/hosted/callback" "APP_HOSTED_SIGNED_OUT_URI=https://$DEMO_HOST/login" \
+    "APP_HOSTED_AUTHORIZE_ENDPOINT=https://$COGNITO_DOMAIN_HOST/oauth2/authorize" "APP_HOSTED_TOKEN_ENDPOINT=https://$COGNITO_DOMAIN_HOST/oauth2/token" \
+    "APP_HOSTED_REVOCATION_ENDPOINT=https://$COGNITO_DOMAIN_HOST/oauth2/revoke" "APP_HOSTED_LOGOUT_ENDPOINT=https://$COGNITO_DOMAIN_HOST/logout" \
+    "APP_HOSTED_DISCOVERY_URI=$COGNITO_ISSUER/.well-known/openid-configuration" "APP_HOSTED_JWKS_URI=$COGNITO_ISSUER/.well-known/jwks.json" \
+    "APP_HOSTED_PKCE_KEY=$(sec pkce)" "APP_HOSTED_CSRF_KEY=$(sec csrf)" "HOSTED_TLS_DIR=$E/tls" "HOSTED_PUBLISH=443:8443" "HRPAYROLL_DOCUMENTS_WORKER_ENABLED=${DOCUMENTS_WORKER:-false}"
+  cp "$H/cleanup.env" "$E/cleanup.env"; chmod 600 "$E/stack.env" "$E/cleanup.env"
+  local leftovers=0; rm -f "$H/sec/"* "$H/migrate.env" "$H/maintprov.env" "$H/operator.env" "$H/mig.env" "$H/app.env" "$H/maint.env" "$H/master.env" "$H/cleanup.env" "$H/cognito.env" "$H/tmp-"*.env "$H/out/"*.log
+  for f in "$H/sec/"* "$H"/*.env; do [ -e "$f" ] && leftovers=$((leftovers+1)); done
+  [ "$leftovers" -eq 0 ] && pass "password retention: no secret file remains in /run/hrp (the migration and master credentials are gone)" || fail "password retention" "$leftovers file(s) remain in /run/hrp"
+  { [ "$(stat -c %a "$E/stack.env")" = 600 ] && [ "$(stat -c %a "$E/cleanup.env")" = 600 ]; } && pass "retained: only $E/stack.env and $E/cleanup.env, mode 600" || fail "retained files mode"
+  [ "$(grep -c '^HOSTED_MIGRATION_PASSWORD' "$E/stack.env" "$E/cleanup.env" | awk -F: '{s+=$2} END{print s+0}')" = 0 ] && pass "retained files hold no migration password variable" || fail "retained files hold a migration password variable"
+}
+
+stage_up() {
+  [ -f "$E/stack.env" ] && [ -s "$E/tls/fullchain.pem" ] && [ -s "$E/tls/privkey.pem" ] || { fail "stack.env or the certificate is missing (run provision and the certificate stage first)"; finish; }
+  mountpoint -q "$DOCS" || { fail "payslip data volume is not mounted"; finish; }
+  dc --env-file "$E/stack.env" up -d --no-build --wait > "$H/out/up.log" 2>&1 && pass "stack up and healthy (backend, frontend, proxy)" || { fail "docker compose up" "$(tail -3 "$H/out/up.log" | tr '\n' ' ' | cut -c1-200)"; finish; }
+  local code; code="$(curl -sS --resolve "$DEMO_HOST:443:127.0.0.1" -o /dev/null -w '%{http_code}' --max-time 20 "https://$DEMO_HOST/" 2>"$H/out/curl.err")"
+  [ "$code" = 200 ] && pass "https://$DEMO_HOST/ answers 200 from the host with the certificate and host name VERIFIED (default trust store, no -k)" || fail "local HTTPS check" "status '$code'; $(head -c 160 "$H/out/curl.err")"
+  [ "$(ss -ltn 2>/dev/null | grep -c ':80 ')" = 0 ] && pass "nothing listens on port 80" || fail "something listens on port 80"
+  info "memory: $(free -m | awk '/Mem:/{print $7" MiB available of "$2" MiB"}'); backend container: $(docker stats --no-stream --format '{{.MemUsage}}' hrpayroll-hosted-backend-1 2>/dev/null | cut -c1-40)"
+}
+
+stage_quiesce() { dc --env-file "$E/stack.env" stop backend >/dev/null 2>&1 && sync && pass "backend stopped and filesystem synced (no writer to the payslip volume or the database)" || fail "quiesce"; }
+stage_resume()  { dc --env-file "$E/stack.env" start backend >/dev/null 2>&1 && pass "backend started" || fail "resume"; }
+
+stage_verify_payslips() {
+  mkenv "$H/app.env" "PGHOST=$DB_HOST" "PGPORT=5432" "PGUSER=hrpayroll_app" "PGPASSWORD=$(grep '^APP_DB_PASSWORD=' "$E/stack.env" | cut -d= -f2-)" "PGDATABASE=hrpayroll" "PGSSLMODE=verify-full" "PGSSLROOTCERT=/dbca/ca.pem"
+  dpsql "$H/app.env" -Atq -F' ' -c "$ROWS_SQL" > "$H/rows.txt" 2>"$H/out/rows.err" || { fail "reading payslip rows as hrpayroll_app" "$(head -c 160 "$H/out/rows.err")"; rm -f "$H/app.env"; finish; }
+  rm -f "$H/app.env"
+  local line; line="$(verify_payslips "$H/rows.txt" "$DOCS")"; local rc=$?
+  info "$line"
+  [ $rc -eq 0 ] && pass "every READY payslip row has a file with the stored size and SHA-256" || fail "payslip files do not match their rows" "see the counts above"
+  rm -f "$H/rows.txt"
+}
+
+case "$STAGE" in
+  prep) stage_prep ;; cert-install) aws s3 cp "s3://$BUCKET/secrets/tls/fullchain.pem" "$H/fullchain.pem" --region "$REGION" --only-show-errors && aws s3 cp "s3://$BUCKET/secrets/tls/privkey.pem" "$H/privkey.pem" --region "$REGION" --only-show-errors \
+      && install_cert "$H/fullchain.pem" "$H/privkey.pem"; rm -f "$H/fullchain.pem" "$H/privkey.pem" ;;
+  cert-http01)
+    : "${CERTBOT_IMAGE:?}" "${ACME_EMAIL:?}"
+    docker pull "$CERTBOT_IMAGE" >/dev/null 2>&1 || { fail "certbot image pull"; finish; }
+    docker run --rm -p 80:80 -v "$E/letsencrypt:/etc/letsencrypt" "$CERTBOT_IMAGE" certonly --standalone --preferred-challenges http --non-interactive --agree-tos -m "$ACME_EMAIL" -d "$DEMO_HOST" > "$H/out/certbot.log" 2>&1 \
+      && pass "certbot issued a certificate for $DEMO_HOST (HTTP-01)" || { fail "certbot HTTP-01" "$(tail -3 "$H/out/certbot.log" | tr '\n' ' ' | cut -c1-200)"; finish; }
+    install_cert "$E/letsencrypt/live/$DEMO_HOST/fullchain.pem" "$E/letsencrypt/live/$DEMO_HOST/privkey.pem" ;;
+  provision) stage_provision ;; up) stage_up ;; quiesce) stage_quiesce ;; resume) stage_resume ;; verify-payslips) stage_verify_payslips ;;
+  *) echo "unknown stage"; FAILED=1 ;;
+esac
+finish

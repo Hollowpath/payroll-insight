@@ -26,6 +26,8 @@ if aws sts get-caller-identity --query Account --output text >/dev/null 2>&1; th
 
 # Access to the staged artifacts: size must match what was uploaded, and a ranged read must be allowed (s3:GetObject).
 for kv in "$@"; do
+  # Optional extra requirement (ops/hosted-demo): need=compose checks the Docker Compose plugin the hosted stack runs on.
+  if [ "$kv" = need=compose ]; then docker compose version >/dev/null 2>&1 && pass "docker compose plugin present ($(docker compose version --short 2>/dev/null | cut -c1-20))" || fail "docker compose plugin missing"; continue; fi
   key="${kv%%=*}"; want="${kv##*=}"
   got="$(aws s3api head-object --bucket "$BUCKET" --key "$key" --query ContentLength --output text 2>/dev/null)"
   if [ "$got" = "$want" ]; then pass "staged $key: $got bytes (as uploaded)"; else fail "staged $key: size '${got:-unreadable}', uploaded $want"; continue; fi

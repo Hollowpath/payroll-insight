@@ -6,6 +6,7 @@
 # Timing knobs exist only so the offline tests do not wait for real minutes.
 SSM_ONLINE_ATTEMPTS="${SSM_ONLINE_ATTEMPTS:-45}"; SSM_POLL_SECONDS="${SSM_POLL_SECONDS:-20}"
 READY_POLL_ATTEMPTS="${READY_POLL_ATTEMPTS:-120}"; READY_POLL_SECONDS="${READY_POLL_SECONDS:-5}"
+declare -p READY_ARTIFACTS >/dev/null 2>&1 || READY_ARTIFACTS=()
 
 # One safe line per fact. Nothing here prints an address, an ARN, a key, a token or a secret: yes/no, states, counts and keyword-filtered log lines.
 yn() { case "${1:-}" in ""|None|null) echo no;; *) echo yes;; esac; }
@@ -45,11 +46,14 @@ wait_ssm_online() { # -> 0 when Online
 
 run_ready_check() { # -> 0 only if the command ran, finished Success, printed its first PASS line and no FAIL line
   local sizes=() k f cid st="" i out b64
-  for kv in images/migrate.tar.gz="$IMG_DIR/migrate.tar.gz" images/backend.tar.gz="$IMG_DIR/backend.tar.gz" runner/runner-checks.sh="$HERE/runner-checks.sh" runner/probe-lib.sh="$HERE/probe-lib.sh"; do
+  # Callers other than the rehearsal (ops/hosted-demo) may set READY_ARTIFACTS (key=local-file pairs), READY_SCRIPT and READY_EXTRA_ARGS; the defaults are the rehearsal's.
+  local kvs=(images/migrate.tar.gz="$IMG_DIR/migrate.tar.gz" images/backend.tar.gz="$IMG_DIR/backend.tar.gz" runner/runner-checks.sh="$HERE/runner-checks.sh" runner/probe-lib.sh="$HERE/probe-lib.sh")
+  [ "${#READY_ARTIFACTS[@]}" -gt 0 ] 2>/dev/null && kvs=("${READY_ARTIFACTS[@]}")
+  for kv in "${kvs[@]}"; do
     k="${kv%%=*}"; f="${kv#*=}"; sizes+=("$k=$(wc -c < "$f" | tr -d '[:space:]')")
   done
-  b64="$(base64 < "$HERE/runner-ready.sh" | tr -d '\n\r')"
-  printf '{"commands":["echo %s | base64 -d > /root/runner-ready.sh","bash /root/runner-ready.sh %s %s %s"]}' "$b64" "$BUCKET" "$REGION" "${sizes[*]}" > "$RUN_DIR/ssm-ready.json"
+  b64="$(base64 < "${READY_SCRIPT:-$HERE/runner-ready.sh}" | tr -d '\n\r')"
+  printf '{"commands":["echo %s | base64 -d > /root/runner-ready.sh","bash /root/runner-ready.sh %s %s %s %s"]}' "$b64" "$BUCKET" "$REGION" "${sizes[*]}" "${READY_EXTRA_ARGS:-}" > "$RUN_DIR/ssm-ready.json"
   cid="$(awsr ssm send-command --instance-ids "$INSTANCE_ID" --document-name AWS-RunShellScript --comment "hrp-rds-rehearsal readiness (harmless)" \
          --timeout-seconds 900 --parameters "$(fileurl "$RUN_DIR/ssm-ready.json")" --query Command.CommandId --output text 2>"$RUN_DIR/last.err" | tr -d '\r')" || cid=""
   if [ -z "$cid" ] || [ "$cid" = None ]; then echo "readiness: send-command was refused or returned no command id: $(head -c 200 "$RUN_DIR/last.err" 2>/dev/null | tr -cd '[:print:]')"; return 1; fi
