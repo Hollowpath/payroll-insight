@@ -1,0 +1,201 @@
+# HOSTED-MODE container stack: HTTPS proxy, web server, backend (profile 'hosted'), and the explicit one-shot database and operator
+# commands. Nothing is deployed from this file by itself and no AWS resource is created. The database is EXTERNAL here (RDS later);
+# the disposable PostgreSQL, the provider stub and the throwaway certificate used for the local rehearsal live in
+# docker-compose.hosted-rehearsal.yml. The local stack (docker-compose.containers.yml) and docker-compose.yml are unchanged.
+# Usage and inputs: docs/hosted-containers.md.
+#
+# Every ${VAR:-} below is deliberately empty-by-default: each command checks its OWN inputs and fails closed, so a one-shot can be run
+# with an environment file that holds only the credentials that command needs. Nothing here has a usable secret default.
+name: hrpayroll-hosted
+
+x-hardening: &hardening
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+
+# Database TLS is REQUIRED and not configurable: the CA file mounted at /dbca/ca.pem must verify the server certificate AND the host name
+# (sslmode=verify-full for every JDBC consumer; PGSSLMODE=verify-full for the psql scripts, which also refuse anything weaker through
+# DB_TLS_REQUIRED). HOSTED_DB_HOST must be the name on the server certificate: there is no default host, so an unset value fails closed.
+x-db-url: &db-url jdbc:postgresql://${HOSTED_DB_HOST:-}:5432/${HOSTED_DB_NAME:-hrpayroll}?sslmode=verify-full&sslrootcert=/dbca/ca.pem
+x-db-ca: &db-ca
+  type: bind
+  source: ${HOSTED_DB_CA_DIR:-./.local/hosted-db-ca}
+  target: /dbca
+  read_only: true
+  bind: { create_host_path: false }
+x-psql-tls: &psql-tls
+  DB_TLS_REQUIRED: "true"
+  PGSSLMODE: verify-full
+  PGSSLROOTCERT: /dbca/ca.pem
+
+services:
+  # ---- explicit one-shot commands (profile "setup" / "ops": never started by `up`) ------------------------------------------------
+
+  # Setup step 1: provisions hrpayroll_app, then Flyway. Migration-account credentials and the runtime role's password only.
+  migrate:
+    <<: *hardening
+    profiles: ["setup"]
+    image: hrpayroll-hosted-migrate:local
+    build: &migrate-build
+      context: .
+      dockerfile: backend/Dockerfile
+      target: migrate
+    environment:
+      POSTGRES_HOST: ${HOSTED_DB_HOST:-}
+      POSTGRES_DB: ${HOSTED_DB_NAME:-hrpayroll}
+      POSTGRES_USER: ${HOSTED_MIGRATION_USER:-}
+      POSTGRES_PASSWORD: ${HOSTED_MIGRATION_PASSWORD:-}
+      <<: *psql-tls
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:-}
+    volumes: [*db-ca]
+    tmpfs: [/tmp]
+    restart: "no"
+
+  # Setup step 2: gives hrpayroll_maint its login and CONNECT on this one database. Migration-account credentials and the cleanup
+  # role's password only.
+  provision-maintenance:
+    <<: *hardening
+    profiles: ["setup"]
+    image: hrpayroll-hosted-migrate:local
+    build: *migrate-build
+    entrypoint: ["sh", "/usr/local/bin/provision-maintenance.sh"]
+    environment:
+      POSTGRES_HOST: ${HOSTED_DB_HOST:-}
+      POSTGRES_DB: ${HOSTED_DB_NAME:-hrpayroll}
+      POSTGRES_USER: ${HOSTED_MIGRATION_USER:-}
+      POSTGRES_PASSWORD: ${HOSTED_MIGRATION_PASSWORD:-}
+      <<: *psql-tls
+      MAINT_DB_PASSWORD: ${MAINT_DB_PASSWORD:-}
+    volumes: [*db-ca]
+    tmpfs: [/tmp]
+    restart: "no"
+
+  # Operator command (provision-admin | link-officer): no HTTP listener. Connects as hrpayroll_app; receives the issuer and the
+  # attestation, but no client secret, no signing keys and no other database credential. The values come from the calling environment
+  # (`docker compose run --rm operator` reads them from there), so a subject never sits on a command line.
+  operator:
+    <<: *hardening
+    profiles: ["ops"]
+    image: hrpayroll-hosted-backend:local
+    build: &backend-build
+      context: .
+      dockerfile: backend/Dockerfile
+      target: runtime
+    environment:
+      SPRING_PROFILES_ACTIVE: hosted,operator
+      DB_URL: *db-url
+      DB_USERNAME: hrpayroll_app
+      DB_PASSWORD: ${APP_DB_PASSWORD:-}
+      APP_HOSTED_ISSUER: ${APP_HOSTED_ISSUER:-}
+      APP_HOSTED_OPERATOR_ISSUER: ${APP_HOSTED_ISSUER:-}
+      APP_HOSTED_OPERATOR_EVIDENCE_CODES: ${APP_HOSTED_OPERATOR_EVIDENCE_CODES:-}
+      APP_HOSTED_OPERATOR_COMMAND: ${APP_HOSTED_OPERATOR_COMMAND:-}
+      APP_HOSTED_OPERATOR_SUBJECT: ${APP_HOSTED_OPERATOR_SUBJECT:-}
+      APP_HOSTED_OPERATOR_ADMIN_EMAIL: ${APP_HOSTED_OPERATOR_ADMIN_EMAIL:-}
+      APP_HOSTED_OPERATOR_DISPLAY_NAME: ${APP_HOSTED_OPERATOR_DISPLAY_NAME:-}
+      APP_HOSTED_OPERATOR_LABEL: ${APP_HOSTED_OPERATOR_LABEL:-}
+      APP_HOSTED_OPERATOR_EVIDENCE_CODE: ${APP_HOSTED_OPERATOR_EVIDENCE_CODE:-}
+      APP_HOSTED_OPERATOR_ATTESTATION_REFERENCE: ${APP_HOSTED_OPERATOR_ATTESTATION_REFERENCE:-}
+      APP_HOSTED_OPERATOR_CONFIRMED: ${APP_HOSTED_OPERATOR_CONFIRMED:-false}
+    volumes: [*db-ca]
+    tmpfs: [/tmp]
+    restart: "no"
+
+  # Cleanup command: no HTTP listener, no provider settings. Connects as hrpayroll_maint and receives only that role's password.
+  cleanup:
+    <<: *hardening
+    profiles: ["ops"]
+    image: hrpayroll-hosted-backend:local
+    build: *backend-build
+    environment:
+      SPRING_PROFILES_ACTIVE: hosted,maintenance
+      DB_URL: *db-url
+      DB_USERNAME: hrpayroll_maint
+      DB_PASSWORD: ${MAINT_DB_PASSWORD:-}
+    volumes: [*db-ca]
+    tmpfs: [/tmp]
+    restart: "no"
+
+  # ---- the hosted application ------------------------------------------------------------------------------------------------------
+
+  # The normal entry point (java -jar) under SPRING_PROFILES_ACTIVE=hosted. Receives the runtime role and the provider settings; never
+  # the migration account, the cleanup role, or any seed or demo switch (hosted mode refuses those).
+  backend:
+    <<: *hardening
+    image: hrpayroll-hosted-backend:local
+    build: *backend-build
+    environment:
+      SPRING_PROFILES_ACTIVE: hosted
+      DB_URL: *db-url
+      DB_USERNAME: hrpayroll_app
+      DB_PASSWORD: ${APP_DB_PASSWORD:-}
+      APP_HOSTED_ISSUER: ${APP_HOSTED_ISSUER:-}
+      APP_HOSTED_CLIENT_ID: ${APP_HOSTED_CLIENT_ID:-}
+      APP_HOSTED_CLIENT_SECRET: ${APP_HOSTED_CLIENT_SECRET:-}
+      APP_HOSTED_APP_ORIGIN: ${APP_HOSTED_APP_ORIGIN:-}
+      APP_HOSTED_REDIRECT_URI: ${APP_HOSTED_REDIRECT_URI:-}
+      APP_HOSTED_AUTHORIZE_ENDPOINT: ${APP_HOSTED_AUTHORIZE_ENDPOINT:-}
+      APP_HOSTED_TOKEN_ENDPOINT: ${APP_HOSTED_TOKEN_ENDPOINT:-}
+      APP_HOSTED_REVOCATION_ENDPOINT: ${APP_HOSTED_REVOCATION_ENDPOINT:-}
+      APP_HOSTED_LOGOUT_ENDPOINT: ${APP_HOSTED_LOGOUT_ENDPOINT:-}
+      APP_HOSTED_SIGNED_OUT_URI: ${APP_HOSTED_SIGNED_OUT_URI:-}
+      APP_HOSTED_DISCOVERY_URI: ${APP_HOSTED_DISCOVERY_URI:-}
+      APP_HOSTED_JWKS_URI: ${APP_HOSTED_JWKS_URI:-}
+      APP_HOSTED_PKCE_KEY: ${APP_HOSTED_PKCE_KEY:-}
+      APP_HOSTED_CSRF_KEY: ${APP_HOSTED_CSRF_KEY:-}
+      HRPAYROLL_DOCUMENTS_ROOT: /app/data/documents
+      # Off unless explicitly enabled. Payslip generation also needs a Paid month and the released glossary.
+      HRPAYROLL_DOCUMENTS_WORKER_ENABLED: ${HRPAYROLL_DOCUMENTS_WORKER_ENABLED:-false}
+    volumes:
+      # Private to the backend: no other service mounts it. Survives stop, down and recreation; removed only by `down -v`.
+      - documents:/app/data/documents
+      - *db-ca
+    tmpfs: [/tmp]
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/actuator/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 40s
+
+  # Holds only the built SPA. No published port, no credentials: the proxy is the way in.
+  frontend:
+    <<: *hardening
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    tmpfs: [/tmp]
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/ || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+
+  # The only published service. Loopback by default; a deployment changes HOSTED_PUBLISH (docs/hosted-containers.md).
+  proxy:
+    <<: *hardening
+    image: nginxinc/nginx-unprivileged:1.31.7-alpine3.24@sha256:b5047b9b76845eac124358373c6852377c52e4b05834a47647e955dd91cb8f1e
+    ports:
+      - "${HOSTED_PUBLISH:-127.0.0.1:8443}:8443"
+    volumes:
+      - type: bind
+        source: ./hosted/proxy.conf
+        target: /etc/nginx/conf.d/default.conf
+        read_only: true
+      - type: bind
+        source: ${HOSTED_TLS_DIR:-./.local/hosted-tls}
+        target: /tls
+        read_only: true
+        bind: { create_host_path: false }
+    tmpfs: [/tmp]
+    depends_on:
+      backend: { condition: service_healthy }
+      frontend: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --no-check-certificate -O /dev/null https://127.0.0.1:8443/ || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+
+volumes:
+  documents: # private payslip PDFs

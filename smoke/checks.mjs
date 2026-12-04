@@ -3,15 +3,20 @@
 import { chromium } from 'playwright-core';
 import { readFileSync } from 'node:fs';
 
-const APP = 'https://app.localhost:8443';
-const IDP = 'https://127.0.0.1:9443';
+// Defaults are the two-port local smoke test (docs/hosted-smoke-test.md); the container rehearsal passes its own origins.
+let APP = 'https://app.localhost:8443';
+let IDP = 'https://127.0.0.1:9443';
 const SESSION = '__Host-hrp_session';
 const BINDER = '__Host-hrp_tx';
 const XSRF = 'XSRF-TOKEN';
 const CSRF_TYPE = 'urn:hrpayroll:problem:csrf-refused';
 
-export async function runChecks({ browserPath, control }) {
+export async function runChecks({ browserPath, control, app, idp, launchArgs = [] }) {
+  if (app) APP = app;
+  if (idp) IDP = idp;
   const results = [];
+  // Values the proxy and service logs must never contain. Held in memory for the caller's log check; never written to the report.
+  const sensitive = new Set();
   const record = (name, ok, detail = '') => {
     results.push({ name, ok, detail });
     console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? '  -- ' + detail : ''}`);
@@ -26,7 +31,7 @@ export async function runChecks({ browserPath, control }) {
   };
   const expect = (cond, message) => { if (!cond) throw new Error(message); };
 
-  const browser = await chromium.launch({ executablePath: browserPath, headless: true });
+  const browser = await chromium.launch({ executablePath: browserPath, headless: true, args: launchArgs });
   const version = browser.version();
   const meta = { browser: `Chromium-based Chrome ${version} (headless, driven by playwright-core ${JSON.parse(readFileSync(new URL('./node_modules/playwright-core/package.json', import.meta.url), 'utf8')).version})`, tlsNote: 'self-signed certificate; certificate errors ignored by the harness' };
 
@@ -88,8 +93,10 @@ export async function runChecks({ browserPath, control }) {
       await navigation;
       await nav(page).waitFor({ timeout: 20000 });
       expect(seen.authorizes.length === 1, `authorize requests=${seen.authorizes.length}`);
-      expect(new URL(seen.authorizes[0].url()).hostname === '127.0.0.1' && new URL(APP).hostname === 'app.localhost', 'provider is a different site (an IP address) than the app (a name)');
+      expect(new URL(seen.authorizes[0].url()).hostname === new URL(IDP).hostname && new URL(IDP).hostname !== new URL(APP).hostname, 'provider is a different site than the app');
       expect(seen.callbacks.length === 1, `callback requests=${seen.callbacks.length}`);
+      const callbackUrl = new URL(seen.callbacks[0].url());
+      for (const v of callbackUrl.searchParams.values()) sensitive.add(v);          // authorization code and state
       const names = await cookieNames(seen.callbacks[0]);
       expect(names.includes(BINDER), `callback cookies=${names.join(',')}`);
       expect(!names.includes(SESSION), 'no session cookie yet on the callback');
@@ -109,9 +116,11 @@ export async function runChecks({ browserPath, control }) {
       const c = await cookieNamed(context, SESSION);
       expect(c, 'session cookie present');
       const lifetime = c.expires - Date.now() / 1000;
-      expect(c.secure && c.httpOnly && c.sameSite === 'Strict' && c.path === '/' && c.domain === 'app.localhost', `flags=${JSON.stringify({ secure: c.secure, httpOnly: c.httpOnly, sameSite: c.sameSite, path: c.path, domain: c.domain })}`);
+      expect(c.secure && c.httpOnly && c.sameSite === 'Strict' && c.path === '/' && c.domain === new URL(APP).hostname, `flags=${JSON.stringify({ secure: c.secure, httpOnly: c.httpOnly, sameSite: c.sameSite, path: c.path, domain: c.domain })}`);
       expect(lifetime > 600 && lifetime <= 900, `lifetime=${Math.round(lifetime)}s`);
       const x = await cookieNamed(context, XSRF);
+      sensitive.add(c.value);
+      if (x) sensitive.add(x.value);
       expect(x && x.secure && !x.httpOnly && x.sameSite === 'Strict', 'XSRF-TOKEN is Secure, readable by the SPA, Strict');
       const stored = await page.evaluate(() => [localStorage.length, sessionStorage.length, document.cookie.includes('__Host-hrp_session')]);
       expect(stored[0] === 0 && stored[1] === 0 && stored[2] === false, `storage/readable=${stored}`);
@@ -239,7 +248,7 @@ export async function runChecks({ browserPath, control }) {
     await check('a copied session cookie is rejected after logout (reads, writes and restore)', async () => {
       expect(copied, 'a cookie value was captured before logout');
       const thief = await newContext();
-      await thief.context.addCookies([{ name: SESSION, value: copied, domain: 'app.localhost', path: '/', secure: true, httpOnly: true, sameSite: 'Strict' }]);
+      await thief.context.addCookies([{ name: SESSION, value: copied, domain: new URL(APP).hostname, path: '/', secure: true, httpOnly: true, sameSite: 'Strict' }]);
       await thief.page.goto(`${APP}/login`);
       await signInButton(thief.page).waitFor({ timeout: 20000 });
       const me = await apiFetch(thief.page, '/api/auth/me');
@@ -253,5 +262,5 @@ export async function runChecks({ browserPath, control }) {
   } finally {
     await browser.close();
   }
-  return { meta, results };
+  return { meta, results, sensitive: [...sensitive] };
 }
