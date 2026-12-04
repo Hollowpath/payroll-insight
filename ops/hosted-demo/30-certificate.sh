@@ -24,22 +24,33 @@ trap 'rc=$?; close_port80; drop_tls_objects; [ $rc -eq 0 ] || echo "STOPPED (exi
 
 say "DNS: $HOST must resolve to $ELASTIC_IP"
 ok=no
+if [ "$CERT_METHOD_USED" = local-ca ]; then
+  ok=skip; echo "INFO local-ca: no DNS record exists or is needed. $HOST is mapped in the viewing PC's hosts file to $ELASTIC_IP (local-ca.sh commands prints the line); smoke test 50 checks it"
+fi
 for i in $(seq 1 "${CERT_DNS_ATTEMPTS:-30}"); do
+  [ "$ok" = skip ] && break
   if resolve_host "$HOST" | grep -qxF "$ELASTIC_IP"; then ok=yes; break; fi
   [ "$i" -eq 1 ] && echo "   waiting for the A record: $HOST A $ELASTIC_IP (TTL 60)"; sleep "${CERT_DNS_SECONDS:-20}"
 done
-if [ "$ok" = yes ]; then echo "PASS $HOST resolves to the Elastic IP"
+if [ "$ok" = skip ]; then :
+elif [ "$ok" = yes ]; then echo "PASS $HOST resolves to the Elastic IP"
 elif [ "$CERT_METHOD_USED" = http01 ]; then die "$HOST does not resolve to $ELASTIC_IP; Let's Encrypt cannot validate it. Create the A record and re-run"
 else echo "WARN $HOST does not resolve to $ELASTIC_IP yet (not needed for DNS-01 issuance; needed before anyone can sign in)"; fi
 
 case "$CERT_METHOD_USED" in
-  dns01-file)
+  dns01-file|local-ca)
     : "${CERT_DIR:?export CERT_DIR=<directory holding fullchain.pem and privkey.pem from the DNS-01 issuance>}"
     out="$(cert_check "$CERT_DIR/fullchain.pem" "$CERT_DIR/privkey.pem" "$HOST" "$DEADLINE_EPOCH")" || die "CERT_DIR does not hold a usable certificate: $out"
     echo "PASS (owner side) $out"
+    if [ "$CERT_METHOD_USED" = local-ca ]; then
+      : "${LOCAL_CA_CERT:?export LOCAL_CA_CERT=<path of the PUBLIC demo CA certificate>}"
+      out="$(local_ca_check "$LOCAL_CA_CERT" "$CERT_DIR" "$HOST" "$DEADLINE_EPOCH")" || die "the local-ca certificate is not usable: $out"; echo "PASS (owner side) $out"
+      awsr s3 cp "$(lp "$LOCAL_CA_CERT")" "s3://$BUCKET/secrets/tls/ca.pem" --only-show-errors    # PUBLIC certificate only, so the host can verify its own HTTPS check
+    fi
     awsr s3 cp "$(lp "$CERT_DIR/fullchain.pem")" "s3://$BUCKET/secrets/tls/fullchain.pem" --only-show-errors
     awsr s3 cp "$(lp "$CERT_DIR/privkey.pem")" "s3://$BUCKET/secrets/tls/privkey.pem" --only-show-errors
-    run_host_stage cert-install || die "the host did not accept the certificate"
+    if [ "$CERT_METHOD_USED" = local-ca ]; then run_host_stage cert-install LOCAL_CA=yes || die "the host did not accept the certificate"
+    else run_host_stage cert-install || die "the host did not accept the certificate"; fi
     ;;
   http01)
     : "${ACME_EMAIL:?}" "${CERTBOT_IMAGE:?}"
@@ -56,7 +67,7 @@ case "$CERT_METHOD_USED" in
 esac
 
 drop_tls_objects
-for k in fullchain.pem privkey.pem; do
+for k in fullchain.pem privkey.pem ca.pem; do
   if awsr s3api head-object --bucket "$BUCKET" --key "secrets/tls/$k" >/dev/null 2>&1; then die "secrets/tls/$k is still in the bucket"; fi
 done
 echo "PASS the certificate objects are gone from the bucket (the key stays only on the host)"

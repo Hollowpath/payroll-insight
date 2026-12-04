@@ -156,7 +156,11 @@ done
 # local secrets: the master password, the Cognito client secret and Admin password, the instance user data. state.env (IDs only) and reports stay for 95 and billing.
 rm -rf "$RUN_DIR/master.pw" "$RUN_DIR/userdata.sh" "$RUN_DIR/last.err" "$RUN_DIR/private"
 say "local secrets removed (master.pw, private/); IDs are kept in $STATE"
+if [ "${CERT_METHOD_USED:-}" = local-ca ]; then
+  echo "YOURS TO DO (local-ca, no DNS record exists): on the viewing PC remove the hosts line for ${DEMO_HOST_NAME:-the demo host} and the demo CA from your Windows trust store (local-ca.sh commands prints section C), then: bash ops/hosted-demo/local-ca.sh wipe <your CA dir> --yes (this deletes the CA key)."
+else
 echo "YOURS TO DO: delete the DNS record for ${DEMO_HOST_NAME:-the demo host} (and any _acme-challenge TXT record), and delete the certificate files you obtained for DNS-01 from your machine."
+fi
 
 if [ "$ERRS" -eq 0 ]; then say "teardown complete: $RUN_ID"; echo "NEXT: bash ops/hosted-demo/95-verify-gone.sh $RUN_ID"; exit 0; fi
 die "$ERRS step(s) failed. Re-run: bash ops/hosted-demo/90-teardown.sh $RUN_ID   (it is idempotent). If RDS is the problem: aws rds delete-db-instance --db-instance-identifier $DB_ID --skip-final-snapshot --delete-automated-backups"

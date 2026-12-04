@@ -6,11 +6,26 @@ set -u
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "$HERE/../.." && pwd)"; RUNS_DIR="${HOSTED_DEMO_RUNS_DIR:-$ROOT_DIR/.local/hosted-demo}"
 RID="${1:-}"; [ -n "$RID" ] || RID="$(cat "$RUNS_DIR/LAST_RUN" 2>/dev/null)"
-if [ -z "${DEMO_HOST:-}" ] && [ -f "$RUNS_DIR/$RID/state.env" ]; then set +u; . "$RUNS_DIR/$RID/state.env"; set -u; DEMO_HOST="${DEMO_HOST_NAME:-}"; ELASTIC_IP="${ELASTIC_IP:-}"; fi
+if [ -f "$RUNS_DIR/$RID/state.env" ]; then _h="${DEMO_HOST:-}"; set +u; . "$RUNS_DIR/$RID/state.env"; set -u; DEMO_HOST="${_h:-${DEMO_HOST_NAME:-}}"; ELASTIC_IP="${ELASTIC_IP:-}"; METHOD="${CERT_METHOD_USED:-}"; fi   # the run's record decides the method; DEMO_HOST in the environment may still override the name
+METHOD="${METHOD:-${CERT_METHOD:-}}"
 : "${DEMO_HOST:?DEMO_HOST not known}"
 FAILS=0; ok() { echo "PASS $*"; }; no() { echo "FAIL $*"; FAILS=$((FAILS+1)); }
 T=(--max-time 20 --connect-timeout 8)
 cd "${TMPDIR:-/tmp}" || exit 2
+if [ "$METHOD" = local-ca ]; then
+  # Domain-free option: the demo CA is not in this shell's curl bundle, so curl verifies against the PUBLIC demo CA certificate (the host name is still checked,
+  # never -k). Normal system-store verification is proven by the Windows script below, which uses the Windows certificate store like the browser.
+  : "${LOCAL_CA_CERT:?local-ca: export LOCAL_CA_CERT=<path of the PUBLIC demo CA certificate, ca.pem>}"; T+=(--cacert "$LOCAL_CA_CERT")
+  # 0. the name reaches the Elastic IP through the hosts file (curl asks the Windows resolver)
+  rip="$(curl -sS "${T[@]}" -o /dev/null -w '%{remote_ip}' "https://$DEMO_HOST/" 2>/dev/null)"
+  [ -z "${ELASTIC_IP:-}" ] || { [ "$rip" = "$ELASTIC_IP" ] && ok "$DEMO_HOST reaches the Elastic IP (hosts mapping in place)" || no "$DEMO_HOST connected to '${rip:-nothing}', expected $ELASTIC_IP (hosts line missing, stale, or outside the allowed CIDR)"; }
+  if command -v "${SMOKE_POWERSHELL:-powershell.exe}" >/dev/null 2>&1 && [ -n "${ELASTIC_IP:-}" ]; then
+    ps="$HERE/windows/smoke-system-trust.ps1"; command -v cygpath >/dev/null 2>&1 && ps="$(cygpath -w "$ps")"
+    psout="$("${SMOKE_POWERSHELL:-powershell.exe}" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$ps" -DemoHost "$DEMO_HOST" -ExpectedIp "$ELASTIC_IP" 2>&1 | tr -d '\r')"; printf '%s\n' "$psout" | grep -E '^(PASS|FAIL)'
+    printf '%s\n' "$psout" | grep -q '^FAIL' && FAILS=$((FAILS+1))
+    printf '%s\n' "$psout" | grep -q '^PASS .*Windows store' || { no "the Windows-store HTTPS check did not pass (normal certificate verification is required)"; }
+  else no "local-ca: run windows/smoke-system-trust.ps1 on the viewing PC (powershell.exe or the Elastic IP is not available here); normal certificate verification is required"; fi
+fi
 
 # 1. HTTPS with the certificate and host name verified by the system trust store (no -k)
 code="$(curl -sS "${T[@]}" -o /dev/null -w '%{http_code}' "https://$DEMO_HOST/" 2>/dev/null)"
