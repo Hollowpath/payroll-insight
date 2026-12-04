@@ -18,6 +18,10 @@ check_region_env
 check_inputs                                    # hostname, CIDR, deadline, certificate method, Compose pin: validated before any AWS call
 [[ "$COMPOSE_VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "COMPOSE_VERSION must look like v2.40.3"
 for i in "${IMAGES[@]}"; do [ -s "$IMG_DIR/$i.tar.gz" ] || die "run ops/hosted-demo/05-build-images.sh first ($i.tar.gz is missing)"; done
+if [ "$CERT_METHOD" = local-ca ]; then     # the demo CA: public certificate and leaf checked here; the CA key is not an input and may not be in CERT_DIR
+  out="$(local_ca_check "$LOCAL_CA_CERT" "$CERT_DIR" "$DEMO_HOST" "$DEMO_DEADLINE_EPOCH")" || die "the local-ca certificate is not usable: $out"; say "$out"
+  out="$(cert_check "$CERT_DIR/fullchain.pem" "$CERT_DIR/privkey.pem" "$DEMO_HOST" "$DEMO_DEADLINE_EPOCH")" || die "CERT_DIR does not hold a usable certificate: $out"; say "$out"
+fi
 if [ "$CERT_METHOD" = dns01-file ]; then   # a certificate that cannot serve the demo is found now, not after RDS exists
   out="$(cert_check "$CERT_DIR/fullchain.pem" "$CERT_DIR/privkey.pem" "$DEMO_HOST" "$DEMO_DEADLINE_EPOCH")" || die "CERT_DIR does not hold a usable certificate: $out"
   say "$out"
@@ -35,7 +39,7 @@ START_EPOCH="$(date -u +%s)"
 # power-off timer use this one instant.
 DEADLINE_EPOCH="$DEMO_DEADLINE_EPOCH"; DEADLINE_UTC="$DEMO_DEADLINE_UTC"; EXPIRES_BY="$DEADLINE_UTC"
 rec ACCOUNT_ID "$ACCOUNT_ID"; rec START_EPOCH "$START_EPOCH"; rec DEADLINE_EPOCH "$DEADLINE_EPOCH"; rec DEADLINE_UTC "$DEADLINE_UTC"; rec EXPIRES_BY "$EXPIRES_BY"
-rec DEMO_HOST_NAME "$DEMO_HOST"; rec HTTPS_CIDR "$ALLOWED_HTTPS_CIDR"; rec CERT_METHOD_USED "$CERT_METHOD"; rec HOST_TYPE_USED "$HOST_TYPE"
+rec DEMO_HOST_NAME "$DEMO_HOST"; rec HTTPS_CIDR "$ALLOWED_HTTPS_CIDR"; rec CERT_METHOD_USED "$CERT_METHOD"; rec URL_ORIGIN "https://$DEMO_HOST"; rec HOST_TYPE_USED "$HOST_TYPE"
 printf 'run %s\nteardown deadline (UTC) %s\nteardown deadline (local) %s\nhost name %s\nHTTPS allowed from %s\n' "$RUN_ID" "$DEADLINE_UTC" "$(date -d "@$DEADLINE_EPOCH" '+%Y-%m-%d %H:%M:%S %z')" "$DEMO_HOST" "$ALLOWED_HTTPS_CIDR" > "$RUN_DIR/DEADLINE.txt"
 echo "################################################################################"
 echo "# TEARDOWN DEADLINE: $DEADLINE_UTC   (local: $(date -d "@$DEADLINE_EPOCH" '+%Y-%m-%d %H:%M %z'))   lifetime $LIFETIME_HOURS h"
@@ -160,9 +164,15 @@ read -r EIP_A EIP_IP <<<"$(awsr ec2 allocate-address --domain vpc --tag-specific
 rec EIP_ALLOC "$EIP_A"; rec ELASTIC_IP "$EIP_IP"
 rec EIP_ASSOC "$(awsr ec2 associate-address --instance-id "$INSTANCE_ID" --allocation-id "$EIP_ALLOC" --query AssociationId --output text)"
 echo "################################################################################"
+if [ "$CERT_METHOD" = local-ca ]; then
+  echo "# NO DNS RECORD. On the viewing PC, map the name (Administrator PowerShell) and trust the demo CA:"
+  echo "#   bash ops/hosted-demo/local-ca.sh commands <your CA dir> $RUN_ID      (prints the exact add and remove commands; runs none)"
+  echo "#   hosts line: $ELASTIC_IP $DEMO_HOST"
+else
 echo "# DNS (yours to do now; the database takes minutes to create anyway):"
 echo "#   create   $DEMO_HOST   A   $ELASTIC_IP   TTL 60"
 echo "# 30-certificate.sh checks that the name resolves to this address before it goes on."
+fi
 echo "################################################################################"
 write_run_env
 
@@ -210,5 +220,5 @@ rec DB_HOST "$DBHOST"; rec DB_CA_ID "$CAID"
   && [ "$ENC" = True ] && [ "$MAZ" = False ] && [ "$BKP" = 0 ] && [ "$DEL" = False ] || die "the created instance does not match the pins: $ENGV $CLS $STG $GIB public=$PUB enc=$ENC multi=$MAZ backup=$BKP del=$DEL"
 write_run_env
 say "created and pinned settings confirmed (engine $ENGV, CA $DB_CA_ID). Elapsed: $(( ($(date -u +%s) - START_EPOCH) / 60 )) min"
-echo "NEXT: 1) the A record above   2) bash ops/hosted-demo/20-cognito.sh $RUN_ID   3) bash ops/hosted-demo/30-certificate.sh $RUN_ID   4) bash ops/hosted-demo/40-stages.sh $RUN_ID all"
+echo "NEXT: 1) the A record (or, for local-ca, the hosts line and CA trust) above   2) bash ops/hosted-demo/20-cognito.sh $RUN_ID   3) bash ops/hosted-demo/30-certificate.sh $RUN_ID   4) bash ops/hosted-demo/40-stages.sh $RUN_ID all"
 echo "TEARDOWN (the absolute deadline is $DEADLINE_UTC): bash ops/hosted-demo/90-teardown.sh $RUN_ID"

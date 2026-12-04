@@ -163,4 +163,6 @@ bash ops/hosted-demo/05-build-images.sh    # local build
 # export DEMO_HOST, ALLOWED_HTTPS_CIDR, DEMO_DEADLINE_UTC, CERT_METHOD, COMPOSE_VERSION, COMPOSE_SHA256, EXPECTED_ACCOUNT_ID (runbook section 1)
 bash ops/hosted-demo/10-launch.sh          # owner: first creating command; no RDS or password before the readiness gate
 ```
+No domain? `CERT_METHOD=local-ca` uses a hosts-file name such as `hr-demo.test` and a name-constrained demo CA on your PC (runbook section 12; one /32 viewer).
+
 Then, in order: `20-cognito.sh`, `30-certificate.sh`, `40-stages.sh <run> all`, `50-smoke.sh`, `60-backup.sh`, `90-teardown.sh`, `95-verify-gone.sh`.

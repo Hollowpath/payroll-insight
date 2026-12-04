@@ -6,7 +6,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; OPS="$HERE/.."; REH="$OPS/
 RC=0
 for f in "$OPS"/*.sh "$HERE"/*.sh "$REH/ready-lib.sh" "$REH/runner-ready.sh"; do bash -n "$f" || { echo "SYNTAX FAIL $f"; RC=1; }; done
 [ "$RC" -eq 0 ] && echo "syntax: every script parses"
-for t in "$HERE/test-inputs-cert-payslip.sh" "$HERE/test-launch-offline.sh" "$REH/tests/test-create-order.sh"; do
+for t in "$HERE/test-inputs-cert-payslip.sh" "$HERE/test-launch-offline.sh" "$HERE/test-local-ca.sh" "$REH/tests/test-create-order.sh"; do
   bash "$t" | tail -1 || RC=1
 done
 [ "$RC" -eq 0 ] && echo "all offline checks passed" || echo "SOME OFFLINE CHECKS FAILED"

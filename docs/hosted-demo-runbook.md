@@ -6,10 +6,10 @@ against a stand-in AWS CLI (section 11). None has run against AWS.** The owner r
 ## 1. Inputs (all explicit; nothing is guessed)
 | Input | Meaning | Refused when |
 |---|---|---|
-| `DEMO_HOST` | public name, e.g. `hr-demo.example.org` (you must be able to create its A record) | not a DNS name, or an IP address |
-| `ALLOWED_HTTPS_CIDR` | the only source allowed to reach TCP 443, e.g. `203.0.113.7/32` | malformed; `0.0.0.0/0` unless `ALLOW_OPEN_HTTPS=yes` |
+| `DEMO_HOST` | public name, e.g. `hr-demo.example.org` (you must be able to create its A record); **domain-free option:** a reserved name such as `hr-demo.test` (section 12) | not a DNS name, or an IP address; fails the app's origin or Cognito URL rules (section 12); a `.test`, `.example`, `.internal`, `.local` or `.localhost` name with a public method |
+| `ALLOWED_HTTPS_CIDR` | the only source allowed to reach TCP 443, e.g. `203.0.113.7/32` | malformed; `0.0.0.0/0` unless `ALLOW_OPEN_HTTPS=yes`; for `local-ca` anything but a `/32` |
 | `DEMO_DEADLINE_UTC` | absolute teardown deadline, `YYYY-MM-DDTHH:MM:SSZ` | under 1 h away, over `DEMO_MAX_LIFETIME_HOURS` (default **24**, proposed), or estimate over **USD 3** (proposed ceiling) |
-| `CERT_METHOD` | `dns01-file` (recommended with a restricted CIDR) or `http01` | missing; `dns01-file` needs `CERT_DIR`; `http01` needs `ACME_EMAIL`, `CERTBOT_IMAGE`, `ALLOW_PORT80_WINDOW=yes` |
+| `CERT_METHOD` | `local-ca` (no domain, section 12), `dns01-file` (recommended with a domain and a restricted CIDR) or `http01` | missing; `local-ca` needs `CERT_DIR` and `LOCAL_CA_CERT`; `dns01-file` needs `CERT_DIR`; `http01` needs `ACME_EMAIL`, `CERTBOT_IMAGE`, `ALLOW_PORT80_WINDOW=yes` |
 | `COMPOSE_VERSION`, `COMPOSE_SHA256` | Compose plugin pin; the host installs it only if the SHA-256 matches | missing |
 | `EXPECTED_ACCOUNT_ID`, `AWS_REGION` | account guard and region | mismatch |
 
@@ -31,7 +31,7 @@ bash ops/hosted-demo/90-teardown.sh <run>      # by the deadline; then 95-verify
 ```
 No RDS instance or password exists until the host is registered with Session Manager and passes the readiness command (Docker, Compose, staged files). `40-stages.sh all` refuses to start unless the certificate and Cognito are in place, so no password is sent toward a run that cannot finish.
 
-## 3. Hostname and certificate with restricted ingress (the DNS validation path)
+## 3. Hostname and certificate with restricted ingress (the DNS validation path; no domain: section 12)
 Let's Encrypt validates from the public internet and publishes no fixed source range, so a host reachable only from `ALLOWED_HTTPS_CIDR` **cannot** pass HTTP-01 on 443.
 - **`dns01-file` (recommended).** Obtain the certificate off the host with a DNS-01 challenge, then point `CERT_DIR` at the folder holding `fullchain.pem` and `privkey.pem`. Example, manual TXT record:
   `certbot certonly --manual --preferred-challenges dns -d "$DEMO_HOST"` (create the `_acme-challenge` TXT it prints, then copy the issued files out). Ingress never changes. The key transits the private bucket for minutes under `secrets/tls/`, is deleted, and `30-certificate.sh` verifies it is gone (a trap also deletes it on failure). The A record need not exist yet for issuance, only before people sign in.
@@ -64,6 +64,53 @@ Pass means `ok = ready_rows` and the other failure counts are 0. One-file spot c
 ## 10. Failure behaviour
 Any failure before RDS stops with no database and no password; teardown works on the partial run (tested offline). The host terminates itself 15 minutes after the absolute deadline; there is no RDS delete from the host, so **RDS still needs your teardown**.
 
-## 11. What ran and what did not
+## 11. What ran and what did not (domain-free option: section 12)
 Ran offline: `bash ops/hosted-demo/tests/run-all.sh` (syntax; input, certificate and payslip checks with real openssl certificates; launch, partial-failure, certificate, Cognito, stage-gate, backup and teardown scenarios against `tests/fake-aws.sh`; the rehearsal create-order suite after the shared-library edits).
 **Unverified:** every script against real AWS; the host stages (`host-stages.sh`) were only syntax- and order-checked; Compose on Amazon Linux 2023 and the pin download; certbot and Let's Encrypt; memory on t3.small; Docker Hub pulls; live Cognito behaviour; the payslip checks against a real restore; billing.
+
+## 12. Domain-free option: `CERT_METHOD=local-ca` (hosts-file name, demo CA on your PC)
+For one viewer, with no domain. Nothing is registered or created in DNS. The name is mapped in your Windows hosts file, and the certificate comes from a throw-away CA that lives on your PC.
+
+**Why it is safe enough.** The CA is name-constrained to the one host (`nameConstraints permitted;DNS:<host>`; a test shows a certificate it signs for another name does not verify), valid 14 days, created by `local-ca.sh init`, and trusted only in **your Windows user** store. Its private key stays in `<dir>/ca/ca.key` on your PC, outside the repository. Only `leaf/fullchain.pem` (the leaf alone) and `leaf/privkey.pem` (the server's own key) and the **public** `ca.pem` are uploaded. `local_ca_check` refuses a leaf directory with any other file, a `fullchain.pem` that carries the CA, a second key, a `ca.pem` that contains a key, an unconstrained CA, a CA that expires before the deadline, or a leaf that does not verify as a server certificate for the host.
+
+**Choose the name.** Use a reserved name: `hr-demo.test`, `*.example` or `*.internal`. Never `.local` (mDNS) or `.localhost` (browsers treat it as loopback). Before any AWS call `10-launch.sh` (and `local-ca.sh`) check the name against the app's hosted-origin rules and Cognito's URL rules, all built from one function (`origin_urls`): origin `https://<host>` (no port, credentials, fragment or trailing slash; the app's `STRICT` policy refuses anything else); redirect URI exactly origin + `/api/auth/hosted/callback`; sign-out URL `https://<host>/login` on the origin; each URL absolute `https`, at most 1024 characters, no wildcard or fragment (Cognito). `tests/test-local-ca.sh` also compiles the repository's own `HostedEndpointPolicy` and runs the three URLs through it, and fails if the callback path or the app's equality rules drift. The origin is recorded once (`URL_ORIGIN`); Cognito, the stack's `APP_HOSTED_*` settings and the smoke test all use it.
+
+**Steps.**
+```bash
+export DEMO_HOST=hr-demo.test DEMO_DEADLINE_UTC=<same deadline as the launch>
+bash ops/hosted-demo/local-ca.sh init  "$HOME/hrp-demo-ca"    # CA key stays here; outside the repo is enforced
+bash ops/hosted-demo/local-ca.sh issue "$HOME/hrp-demo-ca"    # leaf valid past the deadline; self-verified
+export CERT_METHOD=local-ca CERT_DIR="$HOME/hrp-demo-ca/leaf" LOCAL_CA_CERT="$HOME/hrp-demo-ca/ca/ca.pem" ALLOWED_HTTPS_CIDR=<your public IPv4>/32
+bash ops/hosted-demo/10-launch.sh                                # prints the Elastic IP and the hosts line instead of a DNS record
+bash ops/hosted-demo/local-ca.sh commands "$HOME/hrp-demo-ca" <run id>   # prints (does not run) the Windows commands below
+```
+then `20-cognito.sh`, `30-certificate.sh` (no ingress change, no DNS wait), `40-stages.sh <run> all`, `50-smoke.sh <run>` as in section 2. Ingress is exactly TCP 443 from your `/32`; your public address must not change during the demo (a change locks you out; fix it by tearing down or editing the rule yourself).
+
+**Add the hosts mapping** (Administrator PowerShell; the Elastic IP is new for every run, so redo this for each launch):
+```powershell
+$h = "$env:SystemRoot\System32\drivers\etc\hosts"
+Add-Content -Path $h -Value "<ELASTIC_IP> hr-demo.test # hrp-demo" -Encoding Ascii
+ipconfig /flushdns
+[System.Net.Dns]::GetHostAddresses("hr-demo.test")     # must print the Elastic IP
+```
+**Add the CA trust** (your user only, no administrator; Windows asks you to confirm): `certutil -user -addstore Root "<path>\ca.pem"`. Check: `certutil -user -store Root <SHA-1 thumbprint printed by local-ca.sh commands>`. Edge and Chrome use this store; Firefox has its own (Settings, Privacy & Security, Certificates, View Certificates, Authorities).
+
+**Remove both after teardown** (this is also what `90-teardown.sh` reminds you of):
+```powershell
+$h = "$env:SystemRoot\System32\drivers\etc\hosts"    # Administrator PowerShell
+(Get-Content $h) | Where-Object { $_ -notmatch '# hrp-demo$' } | Set-Content -Path $h -Encoding Ascii
+ipconfig /flushdns
+certutil -user -delstore Root <thumbprint>
+certutil -user -store Root <thumbprint>                # must report not found
+```
+Then `bash ops/hosted-demo/local-ca.sh wipe "$HOME/hrp-demo-ca" --yes` deletes the CA key. The scripts never edit your hosts file or trust store.
+
+**Smoke test with normal verification (required).** `50-smoke.sh` in this mode (1) checks the name reaches the Elastic IP, (2) runs curl against the **public** demo CA certificate with the host name still verified and never `-k`, and (3) runs `ops/hosted-demo/windows/smoke-system-trust.ps1`, which uses the **Windows certificate store and hosts file** (like the browser) with nothing bypassed. If that check does not pass, or PowerShell is not available, the smoke test **fails**; curl alone is not accepted. Then, by hand, open `https://hr-demo.test/` in Edge or Chrome: it must load with **no certificate warning and no click-through**, and then sign in (section 6). The host's own HTTPS check (`up` stage) verifies against the uploaded public CA certificate, never `-k`.
+
+**Still needs a live Cognito check (nothing here proves it; no AWS resource was created):**
+1. `create-user-pool-client` accepts `https://hr-demo.test/api/auth/hosted/callback` and `https://hr-demo.test/login` (a non-public TLD is expected to be accepted for `https`; only the live call shows it).
+2. After managed-login sign-in, Cognito redirects the browser back to that exact callback, the browser resolves it through the hosts file, and the app completes the sign-in (code exchange from the host is unaffected by your name).
+3. The sign-out redirect to `https://hr-demo.test/login` is accepted and lands on the app.
+4. The app starts with these `APP_HOSTED_*` values (`HostedRuntimeSettings.from` needs a Spring environment; offline only its address policy was run).
+5. Browser behaviour on first load: no warning through the Windows store, session cookies set on the `.test` name, Firefox if you use it.
+6. `smoke-system-trust.ps1` was only parsed offline; the `certutil` and hosts commands were never run. Revocation handling of a private-CA leaf with no CRL/OCSP in Schannel is expected to pass and is unverified.

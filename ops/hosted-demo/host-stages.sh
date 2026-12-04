@@ -174,8 +174,9 @@ stage_up() {
   [ -f "$E/stack.env" ] && [ -s "$E/tls/fullchain.pem" ] && [ -s "$E/tls/privkey.pem" ] || { fail "stack.env or the certificate is missing (run provision and the certificate stage first)"; finish; }
   mountpoint -q "$DOCS" || { fail "payslip data volume is not mounted"; finish; }
   dc --env-file "$E/stack.env" up -d --no-build --wait > "$H/out/up.log" 2>&1 && pass "stack up and healthy (backend, frontend, proxy)" || { fail "docker compose up" "$(tail -3 "$H/out/up.log" | tr '\n' ' ' | cut -c1-200)"; finish; }
-  local code; code="$(curl -sS --resolve "$DEMO_HOST:443:127.0.0.1" -o /dev/null -w '%{http_code}' --max-time 20 "https://$DEMO_HOST/" 2>"$H/out/curl.err")"
-  [ "$code" = 200 ] && pass "https://$DEMO_HOST/ answers 200 from the host with the certificate and host name VERIFIED (default trust store, no -k)" || fail "local HTTPS check" "status '$code'; $(head -c 160 "$H/out/curl.err")"
+  local cacert=(); [ -s "$E/local-ca.pem" ] && cacert=(--cacert "$E/local-ca.pem")   # local-ca: verify against the demo CA; the host name is still verified
+  local code; code="$(curl -sS "${cacert[@]}" --resolve "$DEMO_HOST:443:127.0.0.1" -o /dev/null -w '%{http_code}' --max-time 20 "https://$DEMO_HOST/" 2>"$H/out/curl.err")"
+  [ "$code" = 200 ] && pass "https://$DEMO_HOST/ answers 200 from the host with the certificate and host name VERIFIED (default trust store or the demo CA certificate; never -k)" || fail "local HTTPS check" "status '$code'; $(head -c 160 "$H/out/curl.err")"
   [ "$(ss -ltn 2>/dev/null | grep -c ':80 ')" = 0 ] && pass "nothing listens on port 80" || fail "something listens on port 80"
   info "memory: $(free -m | awk '/Mem:/{print $7" MiB available of "$2" MiB"}'); backend container: $(docker stats --no-stream --format '{{.MemUsage}}' hrpayroll-hosted-backend-1 2>/dev/null | cut -c1-40)"
 }
@@ -195,7 +196,11 @@ stage_verify_payslips() {
 
 case "$STAGE" in
   prep) stage_prep ;; cert-install) aws s3 cp "s3://$BUCKET/secrets/tls/fullchain.pem" "$H/fullchain.pem" --region "$REGION" --only-show-errors && aws s3 cp "s3://$BUCKET/secrets/tls/privkey.pem" "$H/privkey.pem" --region "$REGION" --only-show-errors \
-      && install_cert "$H/fullchain.pem" "$H/privkey.pem"; rm -f "$H/fullchain.pem" "$H/privkey.pem" ;;
+      && install_cert "$H/fullchain.pem" "$H/privkey.pem"; rm -f "$H/fullchain.pem" "$H/privkey.pem"
+    if [ "${LOCAL_CA:-}" = yes ]; then   # local-ca: the PUBLIC demo CA certificate only (the CA key never leaves the owner's PC); used by stage up to verify, never to skip verification
+      aws s3 cp "s3://$BUCKET/secrets/tls/ca.pem" "$H/ca.pem" --region "$REGION" --only-show-errors && openssl x509 -in "$H/ca.pem" -noout 2>/dev/null         && ! grep -q 'PRIVATE KEY' "$H/ca.pem" && install -m 644 "$H/ca.pem" "$E/local-ca.pem" && pass "public demo CA certificate installed (no key)" || fail "demo CA certificate missing, unreadable or contains a key"
+      rm -f "$H/ca.pem"
+    fi ;;
   cert-http01)
     : "${CERTBOT_IMAGE:?}" "${ACME_EMAIL:?}"
     docker pull "$CERTBOT_IMAGE" >/dev/null 2>&1 || { fail "certbot image pull"; finish; }

@@ -74,14 +74,24 @@ check_inputs() {
   : "${DEMO_HOST:?export DEMO_HOST=<the public name of the demo, e.g. hr-demo.example.org>}"
   : "${ALLOWED_HTTPS_CIDR:?export ALLOWED_HTTPS_CIDR=<the viewers CIDR, e.g. 203.0.113.0/24; 0.0.0.0/0 only with ALLOW_OPEN_HTTPS=yes>}"
   : "${DEMO_DEADLINE_UTC:?export DEMO_DEADLINE_UTC=<absolute teardown deadline, e.g. 2026-12-05T09:00:00Z>}"
-  : "${CERT_METHOD:?export CERT_METHOD=dns01-file or http01 (see docs/hosted-demo-runbook.md, section 3)}"
-  valid_host "$DEMO_HOST" || die "DEMO_HOST is not an acceptable public DNS name (lowercase, two or more labels, not an address, not an amazonaws.com or amazoncognito.com name)"
+  : "${CERT_METHOD:?export CERT_METHOD=local-ca, dns01-file or http01 (see docs/hosted-demo-runbook.md, sections 3 and 12)}"
+  if [ "$CERT_METHOD" = local-ca ]; then
+    valid_local_host "$DEMO_HOST" || die "DEMO_HOST for local-ca must be a lowercase name under a reserved TLD (.test, .example or .internal; never .local or .localhost), e.g. hr-demo.test"
+  else
+    valid_host "$DEMO_HOST" || die "DEMO_HOST is not an acceptable public DNS name (lowercase, two or more labels, not an address, not an amazonaws.com or amazoncognito.com name)"
+    ! is_local_tld "$DEMO_HOST" || die "DEMO_HOST ends in a reserved or local TLD that no public CA can certify; use CERT_METHOD=local-ca for it"
+  fi
+  local oc; oc="$(check_origin "$DEMO_HOST")" || die "DEMO_HOST does not meet the app's hosted-origin or Cognito URL rules: $oc"
   valid_cidr "$ALLOWED_HTTPS_CIDR" || die "ALLOWED_HTTPS_CIDR is not a valid IPv4 CIDR"
+  if [ "$CERT_METHOD" = local-ca ]; then [[ "$ALLOWED_HTTPS_CIDR" == */32 ]] || die "CERT_METHOD=local-ca is for one viewer: ALLOWED_HTTPS_CIDR must be your own address as a /32 (e.g. 203.0.113.7/32)"; fi
   if [ "$ALLOWED_HTTPS_CIDR" = 0.0.0.0/0 ] && [ "${ALLOW_OPEN_HTTPS:-}" != yes ]; then die "ALLOWED_HTTPS_CIDR=0.0.0.0/0 opens HTTPS to the whole internet; say so with ALLOW_OPEN_HTTPS=yes or give the viewers' CIDR"; fi
-  case "$CERT_METHOD" in dns01-file) : "${CERT_DIR:?CERT_METHOD=dns01-file needs CERT_DIR=<directory holding fullchain.pem and privkey.pem>}";;
+  case "$CERT_METHOD" in
+                         local-ca)   : "${CERT_DIR:?CERT_METHOD=local-ca needs CERT_DIR=<the leaf directory from local-ca.sh issue: fullchain.pem and privkey.pem only>}"
+                                     : "${LOCAL_CA_CERT:?CERT_METHOD=local-ca needs LOCAL_CA_CERT=<path of the PUBLIC demo CA certificate, ca.pem; never the CA key>}";;
+                         dns01-file) : "${CERT_DIR:?CERT_METHOD=dns01-file needs CERT_DIR=<directory holding fullchain.pem and privkey.pem>}";;
                          http01)     : "${ACME_EMAIL:?CERT_METHOD=http01 needs ACME_EMAIL}"; : "${CERTBOT_IMAGE:?CERT_METHOD=http01 needs CERTBOT_IMAGE=<reviewed, pinned certbot image reference>}"
                                      [ "${ALLOW_PORT80_WINDOW:-}" = yes ] || die "CERT_METHOD=http01 opens TCP 80 to 0.0.0.0/0 for the issuance window only; acknowledge with ALLOW_PORT80_WINDOW=yes (or use dns01-file, which never opens port 80)";;
-                         *) die "CERT_METHOD must be dns01-file or http01";;
+                         *) die "CERT_METHOD must be local-ca, dns01-file or http01";;
   esac
   : "${COMPOSE_VERSION:?export COMPOSE_VERSION=<reviewed Docker Compose release, e.g. v2.x.y>}"
   [[ "${COMPOSE_SHA256:-}" =~ ^[0-9a-f]{64}$ ]] || die "COMPOSE_SHA256 must be the 64-hex SHA-256 of that release's linux-x86_64 binary (from the release's checksums file; the host refuses to install anything else)"
@@ -135,6 +145,32 @@ set_ready_artifacts() {
 }
 
 # Resolve a name to its IPv4 address(es); DEMO_RESOLVE_CMD lets the offline tests substitute a stand-in.
+# ---- the one HTTPS origin: app origin, Cognito callback and sign-out URL are all built here, and checked against the rules of the app and of Cognito ----
+# The app (HostedRuntimeSettings + HostedEndpointPolicy.STRICT) requires: https, a host, no credentials or fragment; redirect-uri EXACTLY origin + CALLBACK_PATH;
+# signed-out-uri an address on origin. Cognito requires absolute https callback/logout URLs (http only for localhost), no fragment, no wildcard, at most 1024 characters.
+CALLBACK_PATH=/api/auth/hosted/callback; SIGNED_OUT_PATH=/login
+LOCAL_TLDS="test example internal"       # reserved or private-use: they never resolve publicly, so a public CA cannot issue for them
+valid_local_host() { # the domain-free option: a lowercase name under a reserved TLD (RFC 2606 / 6761 / 9476), two or more labels. Never .local (mDNS) or .localhost (loopback)
+  local h="${1:-}" t; valid_host "$h" || return 1
+  t="${h##*.}"; for x in $LOCAL_TLDS; do [ "$t" = "$x" ] && return 0; done; return 1
+}
+is_local_tld() { local t="${1##*.}" x; for x in $LOCAL_TLDS local localhost; do [ "$t" = "$x" ] && return 0; done; return 1; }
+origin_urls() { # <host> -> APP_ORIGIN CALLBACK_URL SIGNED_OUT_URL
+  APP_ORIGIN="https://$1"; CALLBACK_URL="$APP_ORIGIN$CALLBACK_PATH"; SIGNED_OUT_URL="$APP_ORIGIN$SIGNED_OUT_PATH"
+}
+check_origin() { # <host>: prints one line per problem, returns non-zero if any. Offline; the live Cognito acceptance is a separate check (runbook section 12)
+  local h="$1" rc=0 u; origin_urls "$h"
+  case "$h" in localhost|*.localhost|127.*|0.0.0.0|::1|*:*|*@*|*/*|*#*|*\?*) echo "origin: host '$h' is a loopback, address, port, credential, path or fragment (the app refuses these)"; rc=1;; esac
+  [ "${APP_ORIGIN%/}" = "$APP_ORIGIN" ] || { echo "origin: the origin has a trailing slash"; rc=1; }
+  [ "$CALLBACK_URL" = "$APP_ORIGIN$CALLBACK_PATH" ] || { echo "origin: callback is not exactly origin + $CALLBACK_PATH"; rc=1; }
+  case "$SIGNED_OUT_URL" in "$APP_ORIGIN/"*) : ;; *) echo "origin: the sign-out URL is not on the origin"; rc=1;; esac
+  for u in "$APP_ORIGIN" "$CALLBACK_URL" "$SIGNED_OUT_URL"; do
+    [[ "$u" == https://* ]] || { echo "origin: $u is not https"; rc=1; }
+    [ "${#u}" -le 1024 ] || { echo "origin: a Cognito URL may not exceed 1024 characters"; rc=1; }
+    case "$u" in *"*"*|*"#"*) echo "origin: Cognito callback and sign-out URLs may not contain a wildcard or fragment"; rc=1;; esac
+  done
+  return "$rc"
+}
 resolve_host() {
   if [ -n "${DEMO_RESOLVE_CMD:-}" ]; then "$DEMO_RESOLVE_CMD" "$1"; return; fi
   if command -v getent >/dev/null 2>&1; then getent ahostsv4 "$1" | awk '{print $1}' | sort -u
