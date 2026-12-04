@@ -57,6 +57,14 @@ esac
 protections() {
   printf "SET log_min_error_statement = 'panic';\nSET log_error_verbosity = 'terse';\nSET log_statement = 'none';\nSET log_min_duration_statement = -1;\n"
 }
+# Hosted deployments set DB_TLS_REQUIRED=true: the connection must verify the server certificate against a given CA AND the host name
+# (libpq verify-full). Anything weaker, or a missing CA file, stops here, before anything is sent. Unset (the local stack), nothing changes.
+if [ "${DB_TLS_REQUIRED:-}" = "true" ]; then
+  if [ "${PGSSLMODE:-}" != "verify-full" ] || [ -z "${PGSSLROOTCERT:-}" ] || [ ! -r "$PGSSLROOTCERT" ]; then
+    echo "$tag: DB_TLS_REQUIRED needs PGSSLMODE=verify-full and a readable PGSSLROOTCERT; nothing was sent to the database." >&2
+    exit 1
+  fi
+fi
 export PGPASSWORD="$POSTGRES_PASSWORD"
 psql_session() {
   psql -v ON_ERROR_STOP=1 -q -o /dev/null -h "$POSTGRES_HOST" -U "$POSTGRES_USER" -d "$POSTGRES_DB"

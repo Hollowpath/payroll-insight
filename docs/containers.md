@@ -13,7 +13,7 @@ touches AWS. The backend still runs with `SPRING_PROFILES_ACTIVE=local`; `NonLoc
 | Database volume | `hrpayroll-pgdata` | Its own `pgdata` volume; the two never share data |
 | Provision and migrate | Manual owner-only steps 3 and 4 | The one-shot `migrate` service |
 
-The existing workflow is unchanged. Run one workflow at a time unless the ports differ.
+The existing workflow is unchanged. Hosted mode has its own Compose files: `docs/hosted-containers.md`. Run one workflow at a time unless the ports differ.
 
 ## Configuration
 Values come from the git-ignored `.env` (names in `.env.example`; generate the three secrets as in the README, hex only).

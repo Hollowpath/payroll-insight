@@ -1,0 +1,26 @@
+# TEST-ONLY: the provider stub's address on the rehearsal proxy (docs/hosted-containers.md). Not part of the hosted stack itself.
+# Reached by the browser (authorize, logout) and by the backend over the project network (token, revoke, discovery, keys) at
+# https://idp.rehearsal.test:8443 . /control is never forwarded. __STUB_PORT__ is filled in by smoke/hosted-rehearsal.mjs.
+server {
+    listen 8443 ssl;
+    server_name idp.rehearsal.test;
+    server_tokens off;
+    access_log /dev/stdout hosted;
+    ssl_certificate     /tls/fullchain.pem;
+    ssl_certificate_key /tls/privkey.pem;
+
+    location ~ ^/(authorize|logout|token|revoke)$ {
+        proxy_pass http://host.docker.internal:__STUB_PORT__;
+        proxy_set_header Host $http_host;
+    }
+    # The application requires the key endpoints to sit under the issuer path (.../pool-1), as a real pool's do.
+    location = /pool-1/jwks {
+        proxy_pass http://host.docker.internal:__STUB_PORT__/jwks;
+        proxy_set_header Host $http_host;
+    }
+    location = /pool-1/.well-known/openid-configuration {
+        proxy_pass http://host.docker.internal:__STUB_PORT__/.well-known/openid-configuration;
+        proxy_set_header Host $http_host;
+    }
+    location / { return 404; }
+}

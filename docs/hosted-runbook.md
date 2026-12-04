@@ -102,7 +102,7 @@ being refused by a second database in the same cluster that never received step 
 3. V3's `CREATE EXTENSION btree_gist` and V2's `REVOKE ... ON DATABASE` work for the database owner on RDS.
 4. What the RDS log configuration does with statements: log parameters in the DB parameter group, the log export to CloudWatch, and
    `pg_stat_statements` (which keeps query text) must not retain a password.
-5. TLS to the database: connect with `sslmode=require` or stricter (`PGSSLMODE` for the scripts, the JDBC URL for the application).
+5. TLS to the database: the hosted Compose stack requires `verify-full` against a mounted CA (`docs/hosted-containers.md`) for the scripts, Flyway and every JDBC consumer, rehearsed against a test CA; still to check on RDS: its certificate names and CA bundle.
 6. Network path from the migration job and the cleanup job to the private instance.
 
 ## Operator command
@@ -173,7 +173,7 @@ settings, one run, then the process ends). It is not scheduled by this repositor
 
 ## Local check
 
-`docs/hosted-smoke-test.md` runs the real-browser smoke test (local HTTPS, stub provider); `docs/hosted-cognito-spike.md` records the
+`docs/hosted-containers.md` is the container shape of hosted mode and its local rehearsal (disposable PostgreSQL, the stub, an HTTPS proxy; not RDS). `docs/hosted-smoke-test.md` runs the real-browser smoke test (local HTTPS, stub provider); `docs/hosted-cognito-spike.md` records the
 real-Cognito spike. The automated startup checks are `HostedRuntimeSettingsTest`, `HostedStartupChecksTest`, `HostedStartupTest` and
 `HostedStartupIT`; the cleanup and its privileges by `HostedCleanupIT`.
 
