@@ -73,7 +73,13 @@ case "$a" in
   *"describe-network-interfaces"*"length("*) echo 0 ;;
   *"cognito-idp create-user-pool-client"*) echo "t1client0123456789abcdef CLIENTSECRET0123456789ABCDEFGHIJ" ;;
   *"cognito-idp create-user-pool-domain"*|*"cognito-idp admin-create-user"*|*"cognito-idp admin-set-user-password"*) : ;;
-  *"cognito-idp create-user-pool"*) echo "ap-southeast-1_Tpool01" ;;
+  *"cognito-idp create-user-pool"*)
+      # --user-pool-tags is a MAP: the real CLI takes ONE shorthand token (Key=Value,Key=Value). A second space-separated token is "Unknown options" (the first live run).
+      if [[ "$a" == *"--user-pool-tags "* ]]; then t="${a#*--user-pool-tags }"; t="${t%% --*}"
+        case "$t" in *" "*) echo "Unknown options: ${t#* }" >&2; exit 252;; esac
+        [[ "$t" =~ ^[^=,\ ]+=[^,\ ]*(,[^=,\ ]+=[^,\ ]*)*$ ]] || { echo "Parameter validation failed: Error parsing parameter '--user-pool-tags': Expected: '=', received: ' ' for input: $t" >&2; exit 252; }
+      fi
+      echo "ap-southeast-1_Tpool01" ;;
   *"create-managed-login-branding"*) echo "11111111-2222-3333-4444-555555555555" ;;
   *"cognito-idp admin-get-user"*) echo "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee" ;;
   *"cognito-idp list-user-pools"*) : ;;

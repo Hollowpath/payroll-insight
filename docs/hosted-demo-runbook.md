@@ -114,3 +114,15 @@ Then `bash ops/hosted-demo/local-ca.sh wipe "$HOME/hrp-demo-ca" --yes` deletes t
 4. The app starts with these `APP_HOSTED_*` values (`HostedRuntimeSettings.from` needs a Spring environment; offline only its address policy was run).
 5. Browser behaviour on first load: no warning through the Windows store, session cookies set on the `.test` name, Firefox if you use it.
 6. `smoke-system-trust.ps1` was only parsed offline; the `certutil` and hosts commands were never run. Revocation handling of a private-CA leaf with no CRL/OCSP in Schannel is expected to pass and is unverified.
+
+## 13. First live run: record and fixes (no identifiers; billing pending)
+**Passed live:** RDS setup, migrations, Admin provisioning, cleanup. **Failed, so the app never started:** the `provision` stage's two fail-closed checks. **AWS teardown: verified by the owner after the run (`95-verify-gone.sh`).** **Billing: pending** (check Cost Explorer a day later; estimate about USD 1.50 for 24 h).
+
+| Failure (as reported) | Exact cause | Fix |
+|---|---|---|
+| password scan read "4 of 5" probe values | `pgss_audit` (shared `probe-lib.sh`) probes five files: app, maint, migrator, master and `/sec/canary`. The rehearsal creates the canary; the hosted `provision` stage never did, so the fifth value was empty. The audit refused, as designed (an empty value would match every statement). | `provision` now writes a random `CANARY-` value, sends it once through the same guarded session as step 0 (a throwaway role, dropped at once) and scans container output for it. The audit also names unreadable probes by fixed label (`unreadable: canary`), never a value. |
+| retention found one file left in `/run/hrp` | The count covers `sec/*` and every `*.env`; the removal list did not include `run.env`, the ids-and-names file every stage downloads into `/run/hrp`. Not a secret, but it matched the glob. | Removed with the rest (every stage downloads it again), together with `db_ip`, `step0.epoch` and `out/*`. The check still counts everything left, now by place and without names: `sec= env= out= other=`. A file nobody listed still fails the stage. |
+
+**Also kept and tested:** the Cognito tag-map fix (`--user-pool-tags Project=...,RunId=...`, one shorthand argument). The AWS CLI stand-in now rejects a second space-separated tag token ("Unknown options") and a map without `=`, and the launch suite asserts the exact argument; with the old line restored the suite fails.
+**Local checks:** `tests/test-provision-local.sh` runs the real `stage_provision` and `probe-lib.sh` against a disposable PostgreSQL 16 with `pg_stat_statements` (stand-ins only for psql transport, the four app containers and `aws`). Against the code as it was, it reproduces both messages exactly ("only 4 of 5 secrets were readable", "1 file(s) remain"); against the fix it passes, and it keeps these fail-closed: missing probe value, unlisted file, a password in container output, `track_utility` on. No secret value or statement text appears in any output.
+**Not verified:** the fix on a real host (the next live run), the real migrate, operator and cleanup containers (stood in locally), and billing.

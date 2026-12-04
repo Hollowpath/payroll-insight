@@ -20,7 +20,7 @@ say "user pool (Essentials, MFA off, admin-create-only)"
 rec COGNITO_POOL_ID "$(awsr cognito-idp create-user-pool --pool-name "$NAME" --user-pool-tier ESSENTIALS --mfa-configuration OFF --deletion-protection INACTIVE \
   --admin-create-user-config '{"AllowAdminCreateUserOnly":true}' --account-recovery-setting '{"RecoveryMechanisms":[{"Priority":1,"Name":"admin_only"}]}' \
   --policies '{"PasswordPolicy":{"MinimumLength":12,"RequireUppercase":true,"RequireLowercase":true,"RequireNumbers":true,"RequireSymbols":false,"TemporaryPasswordValidityDays":1}}' \
-  --user-pool-tags "Project=$PROJECT" "RunId=$RUN_ID" --query UserPool.Id --output text | tr -d '\r')"
+  --user-pool-tags "Project=$PROJECT,RunId=$RUN_ID" --query UserPool.Id --output text | tr -d '\r')"
 ISSUER="https://cognito-idp.$REGION.amazonaws.com/$COGNITO_POOL_ID"
 
 say "confidential app client (callback $CALLBACK, sign-out $SIGNED_OUT)"
