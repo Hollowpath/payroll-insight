@@ -21,6 +21,9 @@ The model never supplies text, amounts or links. The caller's own paid payslip i
 `enabled` (default `false`), `region` and `model-id` (no defaults: enabling without both stops startup), `timeout` (8s), `max-response-bytes` (4096),
 `max-output-tokens` (300), `max-concurrent` (4). Credentials come from the AWS SDK default provider chain, never from application settings.
 
+CLI profiles authenticated with `aws login` are supported: the `signin` module is on the runtime classpath, so the default chain can use
+those login credentials (set `AWS_PROFILE`, or use the default profile). Nothing in the application stores or logs credentials.
+
 ## Bounds and failure handling
 A hard in-process deadline applies even if the client hangs (the SDK call timeout is set too); the reply is capped in bytes and must be exactly
 `{"choices":[{"type":...,"evidenceIds":[...]}]}`; concurrent calls are limited, and a busy provider falls back immediately. Every failure gives the saved
