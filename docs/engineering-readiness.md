@@ -64,8 +64,10 @@ private repository does not have). Statements about earlier dates below are hist
   been reviewed by an authority, the Selangor State holiday list is not retrievable, and nothing here is statutory assurance.
 - The glossary `PSG-2026-01` is an owner self-review of AI-assisted wording (no independent translation or legal review). The
   document worker is off by default, and the bundled fonts cover Latin, Greek and Cyrillic only (other scripts stay pending).
-- The demonstration end-to-end run (2026-11-16, `hrpayroll_demo`) was driven through the API; the browser flows in
-  [browser-flows.md](browser-flows.md) are manual and not recorded as run in a browser.
+- The demonstration end-to-end run (2026-11-16, `hrpayroll_demo`) was driven through the API. The browser flows in
+  [browser-flows.md](browser-flows.md) are manual; the only recorded browser run is the owner-observed local sample-mode smoke test of
+  "Explain my pay" for Synthetic Employee A's January 2026 payslip on 2026-12-05 (amounts matched the payslip and its PDF). No other flow is
+  recorded as run in a browser.
 - Confirmed leave policies: every rejection requires a nonblank reason (the approval note is optional); holiday changes that
   would affect pending or approved leave are refused; cancellation of approved leave is not supported until its consent
   workflow is defined.
