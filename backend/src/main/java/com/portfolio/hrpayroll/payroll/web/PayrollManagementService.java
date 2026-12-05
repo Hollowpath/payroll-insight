@@ -6,7 +6,6 @@ import com.portfolio.hrpayroll.identity.Role;
 import com.portfolio.hrpayroll.payroll.PayrollSettingsService;
 import com.portfolio.hrpayroll.payroll.run.CanonicalJson;
 import com.portfolio.hrpayroll.payroll.run.PayrollRunViews.Totals;
-import com.portfolio.hrpayroll.payroll.web.PayrollManagementViews.AmountLine;
 import com.portfolio.hrpayroll.payroll.web.PayrollManagementViews.CompanyChangeView;
 import com.portfolio.hrpayroll.payroll.web.PayrollManagementViews.ComponentView;
 import com.portfolio.hrpayroll.payroll.web.PayrollManagementViews.EmployeeBreakdownView;
@@ -15,7 +14,6 @@ import com.portfolio.hrpayroll.payroll.web.PayrollManagementViews.NetPayChangeVi
 import com.portfolio.hrpayroll.payroll.web.PayrollManagementViews.OwnPayslipList;
 import com.portfolio.hrpayroll.payroll.web.PayrollManagementViews.OwnPayslipSummary;
 import com.portfolio.hrpayroll.payroll.web.PayrollManagementViews.OwnPayslipView;
-import com.portfolio.hrpayroll.payroll.web.PayrollManagementViews.PayslipExplanationView;
 import com.portfolio.hrpayroll.payroll.web.PayrollManagementViews.RunDetailView;
 import com.portfolio.hrpayroll.payroll.web.PayrollManagementViews.RunListView;
 import com.portfolio.hrpayroll.payroll.web.PayrollManagementViews.RunSummary;
@@ -281,28 +279,6 @@ public class PayrollManagementService {
     }
 
     static final String SAMPLE_LABEL = "Sample explanation — no AI model called.";
-    private static final Map<String, String> EARNING_LABELS = Map.of("basicPayable", "Basic pay payable", "overtimePay", "Overtime pay");
-    private static final Map<String, String> DEDUCTION_LABELS = Map.of("epf", "EPF", "socso", "SOCSO", "skbbk", "SKBBK", "eis", "EIS",
-            "pcb", "PCB (monthly tax deduction)");
-
-    /**
-     * The one guided "Explain my pay" answer for the caller's own Paid month. It reads through {@link #ownPayslip} (same Paid-only rule,
-     * same saved approved revision, same neutral 404 for an unpaid, unknown or not-the-caller's run) and keeps only what the explanation
-     * needs. Amounts are the saved strings, never recomputed or reformatted; the text is fixed wording, not model output. Read-only.
-     */
-    @Transactional(readOnly = true)
-    public PayslipExplanationView ownPayslipExplanation(UUID employeeId, UUID runId) {
-        OwnPayslipView p = ownPayslip(employeeId, runId);
-        List<AmountLine> earnings = lines(List.of("basicPayable", "overtimePay"), p.earnings(), EARNING_LABELS);
-        List<AmountLine> deductions = lines(List.of("epf", "socso", "skbbk", "eis", "pcb"), p.deductions(), DEDUCTION_LABELS);
-        String gross = String.valueOf(p.earnings().get("gross"));
-        StringBuilder text = new StringBuilder("For ").append(p.wageMonth()).append(", your saved gross pay is RM ").append(gross)
-                .append(", made up of ").append(join(earnings)).append(". Your saved deductions total RM ").append(p.totalDeductions())
-                .append(": ").append(join(deductions)).append(". Your saved net pay is RM ").append(p.netPay()).append(".");
-        return new PayslipExplanationView(runId, p.wageMonth(), "Paid", text.toString(), earnings, deductions, gross, p.totalDeductions(),
-                p.netPay(), SAMPLE_LABEL);
-    }
-
     /**
      * "Why did my net pay change?": the selected Paid month minus a comparison Paid month, both read through {@link #ownPayslip} for the
      * same caller. If either is unknown, unpaid or not the caller's, or the two are the same run, the single neutral 404 is thrown before
@@ -314,20 +290,6 @@ public class PayrollManagementService {
         OwnPayslipView selected = ownPayslip(employeeId, selectedRunId);
         OwnPayslipView comparison = ownPayslip(employeeId, comparisonRunId);
         return PayslipChangeComparison.compare(selected, comparison, SAMPLE_LABEL);
-    }
-
-    private static List<AmountLine> lines(List<String> order, Map<String, Object> saved, Map<String, String> labels) {
-        List<AmountLine> out = new ArrayList<>();
-        for (String code : order) {
-            if (saved.get(code) != null) out.add(new AmountLine(code, labels.get(code), String.valueOf(saved.get(code))));
-        }
-        return out;
-    }
-
-    private static String join(List<AmountLine> lines) {
-        List<String> parts = new ArrayList<>();
-        for (AmountLine l : lines) parts.add(l.label() + " RM " + l.amount());
-        return String.join(", ", parts);
     }
 
     // ---- internals
