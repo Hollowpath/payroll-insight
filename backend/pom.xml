@@ -20,7 +20,20 @@
     <java.version>21</java.version>
     <springdoc.version>3.2.0</springdoc.version>
     <pdfbox.version>3.0.4</pdfbox.version>
+    <awssdk.version>2.60.0</awssdk.version>
   </properties>
+
+  <dependencyManagement>
+    <dependencies>
+      <dependency>
+        <groupId>software.amazon.awssdk</groupId>
+        <artifactId>bom</artifactId>
+        <version>${awssdk.version}</version>
+        <type>pom</type>
+        <scope>import</scope>
+      </dependency>
+    </dependencies>
+  </dependencyManagement>
 
   <dependencies>
     <dependency>
@@ -107,6 +120,17 @@
       <groupId>org.testcontainers</groupId>
       <artifactId>testcontainers-postgresql</artifactId>
       <scope>test</scope>
+    </dependency>
+    <!-- Amazon Bedrock Runtime (Converse) for the optional, default-off explanation provider. Only the synchronous client is used. -->
+    <dependency>
+      <groupId>software.amazon.awssdk</groupId>
+      <artifactId>bedrockruntime</artifactId>
+      <exclusions>
+        <exclusion>
+          <groupId>software.amazon.awssdk</groupId>
+          <artifactId>netty-nio-client</artifactId>
+        </exclusion>
+      </exclusions>
     </dependency>
   </dependencies>
 

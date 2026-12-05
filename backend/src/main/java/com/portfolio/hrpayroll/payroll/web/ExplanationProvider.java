@@ -14,6 +14,16 @@ public interface ExplanationProvider {
     /** Throws {@link ProviderException} (or any exception) on failure: the caller falls back to the saved breakdown and uses nothing from it. */
     Suggestion suggest(Input input) throws ProviderException;
 
+    /** The label shown with an answer built from this provider's accepted choices. A real model provider overrides it to say so. */
+    default String acceptedLabel() {
+        return "Provider-assisted explanation — a provider chose which saved figures to show. The wording, amounts and links come from your saved payslip.";
+    }
+
+    /** The label shown with the saved breakdown after this provider was asked but its answer was not used. */
+    default String fallbackLabel() {
+        return "Saved breakdown — a provider was asked but its answer was not used.";
+    }
+
     /** One saved figure the provider may cite: a fixed evidence id, its component code and the exact saved amount. */
     record Evidence(String id, String code, String amount) {}
 

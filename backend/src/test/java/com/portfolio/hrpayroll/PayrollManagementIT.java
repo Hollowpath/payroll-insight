@@ -296,6 +296,15 @@ class PayrollManagementIT extends PayrollLifecycleTestBase {
         assertThat(OWNER_JDBC.queryForObject("select register_payload from wage_register_record where superseded_at is null", String.class)).isEqualTo(registerBefore);
     }
 
+    @org.springframework.beans.factory.annotation.Autowired org.springframework.context.ApplicationContext appContext;
+
+    @Test
+    void noExplanationProviderOrBedrockClientExistsByDefault() {
+        assertThat(appContext.getBeansOfType(com.portfolio.hrpayroll.payroll.web.ExplanationProvider.class)).isEmpty();
+        assertThat(appContext.getBeansOfType(com.portfolio.hrpayroll.payroll.web.BedrockExplanationClient.class)).isEmpty();
+        assertThat(appContext.getEnvironment().getProperty("hrpayroll.explanation.bedrock.enabled")).isEqualTo("false");
+    }
+
     // ---- "Explain my pay": one guided, fixed-wording answer for one Paid payslip (no AI model)
 
     @Test

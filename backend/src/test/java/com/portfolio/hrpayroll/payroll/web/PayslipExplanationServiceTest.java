@@ -72,6 +72,14 @@ class PayslipExplanationServiceTest {
 
     static Suggestion pick(Choice... c) { return new Suggestion(List.of(c)); }
 
+    /** The same breakdown with a different label, to compare a fallback with the default answer apart from its label. */
+    static PayslipExplanationView withLabel(PayslipExplanationView v, String label) {
+        return new PayslipExplanationView(v.runId(), v.wageMonth(), v.status(), v.explanation(), v.earnings(), v.deductions(), v.gross(),
+                v.totalDeductions(), v.netPay(), label);
+    }
+
+    static final String FALLBACK = "Saved breakdown — a provider was asked but its answer was not used.";
+
     @Test
     void withoutAProviderTheAnswerIsTheSavedBreakdownAndHasNoStatements() throws Exception {
         PayslipExplanationView v = service(null).explain(EMP, RUN);
@@ -99,7 +107,7 @@ class PayslipExplanationServiceTest {
         assertThat(v.statements().stream().flatMap(s -> s.evidence().stream())).allMatch(e -> e.link().equals("/payslips?payslip=" + RUN));
         assertThat(v.explanation()).isEqualTo(gross.text() + " " + v.statements().get(1).text());
         assertThat(v.netPay()).isEqualTo("3482.35");
-        assertThat(v.sample()).isEqualTo("Sample explanation — no AI model called.");
+        assertThat(v.sample()).isEqualTo(fake.acceptedLabel()).doesNotContain("no AI model called");    // accepted output is not labelled a sample
     }
 
     @Test
@@ -145,7 +153,8 @@ class PayslipExplanationServiceTest {
             f.answer = bad;
             PayslipExplanationView v = service(f).explain(EMP, RUN);
             assertThat(f.calls).hasValue(1);
-            assertThat(v).isEqualTo(saved);                                                                     // exactly the saved breakdown
+            assertThat(withLabel(v, saved.sample())).isEqualTo(saved);                                          // exactly the saved breakdown...
+            assertThat(v.sample()).isEqualTo(FALLBACK);                                                         // ...labelled as a fallback after an attempt
             assertThat(v.statements()).isNull();
         }
     }
@@ -157,7 +166,9 @@ class PayslipExplanationServiceTest {
             Fake f = new Fake();
             f.failure = failure;
             f.answer = pick(new Choice("NET_PAY_SUMMARY", List.of("total.net")));       // would be valid, but the call failed: nothing from it is used
-            assertThat(service(f).explain(EMP, RUN)).isEqualTo(saved);
+            PayslipExplanationView v = service(f).explain(EMP, RUN);
+            assertThat(withLabel(v, saved.sample())).isEqualTo(saved);
+            assertThat(v.sample()).isEqualTo(FALLBACK);
             assertThat(f.calls).hasValue(1);
         }
     }

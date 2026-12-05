@@ -83,3 +83,15 @@ app:
       evidence-code: ${APP_HOSTED_OPERATOR_EVIDENCE_CODE:}
       attestation-reference: ${APP_HOSTED_OPERATOR_ATTESTATION_REFERENCE:}
       confirmed: ${APP_HOSTED_OPERATOR_CONFIRMED:false}
+
+hrpayroll:
+  explanation:
+    bedrock:
+      # Optional Amazon Bedrock provider for "Explain my pay". OFF by default: no AWS client is built and no model is called.
+      # Enabling it also needs a region and model id (no defaults on purpose) and AWS credentials from the SDK's default chain.
+      # Enabling a model, its cost and any live call are the owner's decisions (docs/bedrock-explanations.md).
+      enabled: false
+      timeout: 8s
+      max-response-bytes: 4096
+      max-output-tokens: 300
+      max-concurrent: 4
