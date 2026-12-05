@@ -107,8 +107,10 @@ stage_provision() {
   openssl rand -base64 32 > "$H/sec/pkce"; openssl rand -base64 32 > "$H/sec/csrf"
   echo "CANARY-$(openssl rand -hex 12)" > "$H/sec/canary"   # the fifth value pgss_audit probes for (app, maint, migrator, master, canary); a missing one makes the audit fail closed
   chmod 644 "$H/sec/"*
+  PROBE_SECRET_FILES=("$H"/sec/*)   # probe-lib withholds any error line that contains one of these values (a secret can appear in the FIRST line of a SQL error)
   conn_env "$H/mig.env" hrpayroll hrpayroll_migrator mig_pw; conn_env "$H/app.env" hrpayroll hrpayroll_app app_pw; conn_env "$H/maint.env" hrpayroll hrpayroll_maint maint_pw
   date +%s > "$H/step0.epoch"
+  pgss_snapshot probe_sql; PGSS_B_DEALLOC="$PGSS_SNAP_DEALLOC"; PGSS_B_RESET="$PGSS_SNAP_RESET"   # eviction counter and reset time BEFORE any password SQL; kept in memory, never in a file (an unreadable baseline makes the audit fail closed: no-counter)
   { pgss_guard_sql; cat <<'SQL'
 \set mig hrpayroll_migrator
 \set db hrpayroll
@@ -158,7 +160,7 @@ SQL
   dc --env-file "$H/cleanup.env" --profile ops run --rm cleanup > "$H/out/cleanup.log" 2>&1 && grep -q 'complete=true' "$H/out/cleanup.log" && pass "cleanup as hrpayroll_maint: complete=true (expect zero rows in a young demo)" || fail "cleanup as hrpayroll_maint"
 
   # password retention: counts only. pg_stat_statements must hold no password; container output must hold none.
-  pgss_audit probe_sql "$(cat "$H/step0.epoch")"
+  pgss_audit probe_sql "$(cat "$H/step0.epoch")" "${PGSS_B_DEALLOC:-missing}" "${PGSS_B_RESET:-missing}"
   case "$PGSS_VERDICT" in ok) pass "pg_stat_statements holds no migration, runtime, maintenance or master password ($PGSS_DETAIL)";; leak) fail "pg_stat_statements" "a password-bearing statement is stored: $PGSS_DETAIL";; *) fail "pg_stat_statements INCONCLUSIVE ($PGSS_VERDICT)" "$PGSS_DETAIL";; esac
   local c n; for s in master_pw mig_pw app_pw maint_pw canary; do
     n="$(cat "$H/out/"*.log 2>/dev/null | grep -cF -f "$H/sec/$s")"; [ "$n" = 0 ] && pass "container output: no occurrence of $s (count 0)" || fail "container output: $s" "count=$n"
