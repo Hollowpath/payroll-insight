@@ -488,6 +488,92 @@ class PayrollManagementIT extends PayrollLifecycleTestBase {
         assertThat(count("select count(*) from audit_event")).isEqualTo(audit);
     }
 
+    // ---- "What changed in this month's company payroll?" (Admin and Payroll Officer)
+
+    @Test
+    void companyChangeIsForAdminAndOfficerOnlyAndMatchesTheRunPagesFiguresExactly() throws Exception {
+        paidJanuary();
+        OWNER_JDBC.update("INSERT INTO salary_version (id, employee_id, effective_from, monthly_basic_salary, reason, created_at) "
+                + "VALUES (gen_random_uuid(), ?, '2026-02-01', 4100.00, 'synthetic test rise', now())", acc.employeeAId());
+        clock.set(java.time.Instant.parse("2026-02-10T04:00:00Z"));
+        prepare("2026-02", "2026-02-27", 201);
+        String path = "/api/payroll/runs/2026-02/change-from/2026-01";
+
+        // A run with no saved revision: explained, nothing estimated, in either position.
+        for (String p : List.of(path, "/api/payroll/runs/2026-01/change-from/2026-02")) {
+            JsonNode m = get(p, admin, 200);
+            assertThat(m.get("comparable").asBoolean()).isFalse();
+            assertThat(m.get("missing")).hasSize(1);
+            assertThat(m.at("/missing/0").asText()).contains("2026-02").contains("no saved revision").contains("Nothing is estimated");
+            assertThat(m.get("gross").isNull()).isTrue();
+            assertThat(m.get("netPay").isNull()).isTrue();
+            assertThat(m.get("employees")).isEmpty();
+            assertThat(m.get("warnings").toString()).contains("2026-02 is DRAFT, not Paid");
+        }
+        calculate("2026-02", 201);
+
+        // Access: Admin and Officer read it; the Employee is refused; nobody anonymous.
+        JsonNode viaAdmin = get(path, admin, 200);
+        JsonNode viaOfficer = get(path, officer, 200);
+        assertThat(viaOfficer.toString()).isEqualTo(viaAdmin.toString());
+        get(path, employee, 403);
+        mvc.perform(MockMvcRequestBuilders.get(path)).andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isUnauthorized());
+
+        // Draft labelling and revisions as the run page displays them.
+        JsonNode janDetail = get("/api/payroll/runs/2026-01", admin, 200);
+        JsonNode febDetail = get("/api/payroll/runs/2026-02", admin, 200);
+        JsonNode v = viaAdmin;
+        assertThat(v.get("comparable").asBoolean()).isTrue();
+        assertThat(v.at("/selected/wageMonth").asText()).isEqualTo("2026-02");
+        assertThat(v.at("/selected/status").asText()).isEqualTo("DRAFT");
+        assertThat(v.at("/selected/revisionNo").asInt()).isEqualTo(febDetail.at("/run/displayedRevisionNo").asInt());
+        assertThat(v.at("/comparison/status").asText()).isEqualTo("PAID");
+        assertThat(v.at("/comparison/revisionNo").asInt()).isEqualTo(janDetail.at("/run/displayedRevisionNo").asInt());
+        assertThat(v.get("warnings")).hasSize(1);
+        assertThat(v.at("/warnings/0").asText()).isEqualTo("2026-02 is DRAFT, not Paid: its figures may change.");
+        assertThat(v.get("sample").asText()).isEqualTo("Sample explanation — no AI model called.");
+
+        // Amount parity with the run page's own figures, and the server's exact differences.
+        for (String f : List.of("gross", "totalDeductions", "netPay")) {
+            BigDecimal sel = febDetail.at("/run/totals/" + f).decimalValue(), prev = janDetail.at("/run/totals/" + f).decimalValue();
+            assertThat(new BigDecimal(v.at("/" + f + "/selected").asText())).isEqualByComparingTo(sel);
+            assertThat(new BigDecimal(v.at("/" + f + "/previous").asText())).isEqualByComparingTo(prev);
+            assertThat(new BigDecimal(v.at("/" + f + "/change").asText())).isEqualByComparingTo(sel.subtract(prev));
+        }
+        assertThat(v.at("/gross/change").asText()).startsWith("+");
+        Map<String, JsonNode> janRows = new java.util.HashMap<>(), febRows = new java.util.HashMap<>();
+        for (JsonNode e : janDetail.get("employees")) janRows.put(e.get("employeeId").asText(), e);
+        for (JsonNode e : febDetail.get("employees")) febRows.put(e.get("employeeId").asText(), e);
+        assertThat(v.get("employees")).hasSize(3);
+        int changed = 0;
+        for (JsonNode e : v.get("employees")) {
+            String id = e.get("employeeId").asText();
+            assertThat(e.get("presence").asText()).isEqualTo("BOTH");
+            assertThat(e.get("outcome").asText()).isEqualTo("COMPARED");
+            BigDecimal sel = febRows.get(id).get("netPay").decimalValue(), prev = janRows.get(id).get("netPay").decimalValue();
+            assertThat(new BigDecimal(e.at("/netPay/selected").asText())).isEqualByComparingTo(sel);
+            assertThat(new BigDecimal(e.at("/netPay/previous").asText())).isEqualByComparingTo(prev);
+            assertThat(new BigDecimal(e.at("/netPay/change").asText())).isEqualByComparingTo(sel.subtract(prev));
+            assertThat(e.get("changed").asBoolean()).isEqualTo(sel.compareTo(prev) != 0 || new BigDecimal(e.at("/gross/change").asText()).signum() != 0
+                    || new BigDecimal(e.at("/totalDeductions/change").asText()).signum() != 0);
+            if (e.get("changed").asBoolean()) changed++;
+        }
+        assertThat(changed).isGreaterThanOrEqualTo(1);
+        assertThat(v.at("/employees").toString()).contains(acc.employeeAId().toString());
+        // No identity detail, rule identifiers or calculation intermediates.
+        assertThat(v.toString()).doesNotContain(EMPLOYEE_A_IDENTITY).doesNotContain("identitySuffix").doesNotContain("ruleId").doesNotContain("annualTax");
+        assertThat(v.get("explanation").asText()).contains("do not record why an amount changed, so no cause is given");
+
+        // Boundaries: a month with no run, the same month twice, a malformed month (existing messages), and nothing is written.
+        get("/api/payroll/runs/2026-02/change-from/2026-03", admin, 404);
+        get("/api/payroll/runs/2026-03/change-from/2026-02", officer, 404);
+        get("/api/payroll/runs/2026-02/change-from/2026-02", admin, 400);
+        get("/api/payroll/runs/2026-02/change-from/not-a-month", admin, 400);
+        long audit = count("select count(*) from audit_event");
+        get(path, admin, 200);
+        assertThat(count("select count(*) from audit_event")).isEqualTo(audit);
+    }
+
     String csvText(String token) throws Exception {
         var res = mvc.perform(MockMvcRequestBuilders.get("/api/payroll/runs/2026-01/summary.csv").header("Authorization", token)).andReturn().getResponse();
         assertThat(res.getStatus()).isEqualTo(200);

@@ -79,4 +79,27 @@ public final class PayrollManagementViews {
     public record ChangeLine(String kind, String code, String label, String previous, String selected, String change, boolean changed) {}
 
     public record AmountLine(String code, String label, String amount) {}
+
+    /** One side of a company comparison: the month, the run status and the displayed revision (approved when there is one, else current). */
+    public record RunSide(String wageMonth, String status, Integer revisionNo, boolean paid, boolean hasSavedRevision) {}
+
+    /** An exact amount pair; {@code change} (selected minus comparison, signed) is null whenever either amount is unavailable. */
+    public record AmountChange(String previous, String selected, String change) {}
+
+    /**
+     * One employee matched by employee id across the two displayed revisions. {@code presence}: BOTH, ADDED (only in the selected month) or
+     * REMOVED (only in the comparison month). {@code outcome}: COMPARED, ADDED, REMOVED or BLOCKED (a blocked result on either side: no
+     * amount, no change). A side's status is null when the employee is not in that run, INCLUDED or BLOCKED otherwise.
+     */
+    public record EmployeeChange(UUID employeeId, String employeeNo, String fullName, String presence, String outcome, String comparisonStatus,
+                                 String selectedStatus, String comparisonBlockedReason, String selectedBlockedReason, AmountChange gross,
+                                 AmountChange totalDeductions, AmountChange netPay, boolean changed) {}
+
+    /**
+     * "What changed in this month's company payroll?" (Admin and Payroll Officer). When either run has no saved revision, {@code comparable}
+     * is false, {@code missing} says what is missing, and there are no figures or employee rows: nothing is estimated.
+     */
+    public record CompanyChangeView(RunSide selected, RunSide comparison, String direction, String source, String sample, boolean comparable,
+                                    List<String> warnings, List<String> missing, String explanation, AmountChange gross,
+                                    AmountChange totalDeductions, AmountChange netPay, List<EmployeeChange> employees) {}
 }

@@ -21,6 +21,7 @@ import { PayrollPage } from './pages/PayrollPage';
 import { PayslipChangePage } from './pages/PayslipChangePage';
 import { PayslipExplanationPage } from './pages/PayslipExplanationPage';
 import { PayslipsPage } from './pages/PayslipsPage';
+import { PayrollChangePage } from './pages/PayrollChangePage';
 import { PayrollRunPage } from './pages/PayrollRunPage';
 import { SubstituteDaysPage } from './pages/SubstituteDaysPage';
 import { ApprovalsCountProvider, useApprovalsCount } from './approvalsCount';
@@ -188,6 +189,7 @@ export function App() {
         <Route path="/payroll" element={<OnlyFor roles={['ADMIN', 'PAYROLL_OFFICER']}><PayrollPage /></OnlyFor>} />
         <Route path="/payroll/:month/employees/:id" element={<OnlyFor roles={['ADMIN', 'PAYROLL_OFFICER']}><PayrollEmployeePage /></OnlyFor>} />
         <Route path="/company/payroll" element={<OnlyFor roles={['ADMIN']}><CompanyPayrollPage /></OnlyFor>} />
+        <Route path="/payroll/:month/changes/:comparisonMonth" element={<OnlyFor roles={['ADMIN', 'PAYROLL_OFFICER']}><PayrollChangePage /></OnlyFor>} />
         <Route path="/payroll/:month" element={<OnlyFor roles={['ADMIN', 'PAYROLL_OFFICER']}><PayrollRunPage /></OnlyFor>} />
         <Route path="/payslips" element={<OnlyFor roles={['EMPLOYEE', 'PAYROLL_OFFICER']}><PayslipsPage /></OnlyFor>} />
         <Route path="/payslips/:runId/explanation" element={<OnlyFor roles={['EMPLOYEE', 'PAYROLL_OFFICER']}><PayslipExplanationPage /></OnlyFor>} />

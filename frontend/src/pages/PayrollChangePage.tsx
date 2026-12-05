@@ -1,0 +1,149 @@
+import { Link, useParams } from 'react-router-dom';
+import { ApiError, api } from '../api';
+import { ErrorState, Loading, useLoad } from '../components';
+import type { PayrollAmountChange, PayrollCompanyChange, PayrollEmployeeChange } from '../types';
+import { statusText } from './PayrollPage';
+
+const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
+
+/** Saved amounts and signed changes are shown exactly as the server sent them; nothing is parsed, rounded or recomputed here. */
+const rm = (saved: string | null) => (saved === null ? 'Unavailable' : `RM ${saved}`);
+const delta = (a: PayrollAmountChange) => (a.change === null ? 'Unavailable' : a.change);
+
+const OUTCOME: Record<PayrollEmployeeChange['outcome'], string> = {
+  COMPARED: 'In both months',
+  ADDED: 'Added (only in the selected month)',
+  REMOVED: 'Removed (only in the comparison month)',
+  BLOCKED: 'Blocked result',
+};
+
+function Totals({ data }: { data: PayrollCompanyChange }) {
+  const rows: [string, PayrollAmountChange][] = [['Gross pay', data.gross!], ['Total deductions', data.totalDeductions!], ['Net pay', data.netPay!]];
+  return (
+    <table className="table">
+      <caption>Company totals (included employees)</caption>
+      <thead>
+        <tr><th scope="col">Figure</th><th scope="col">Comparison ({data.comparison.wageMonth})</th><th scope="col">Selected ({data.selected.wageMonth})</th><th scope="col">Change (selected minus comparison)</th></tr>
+      </thead>
+      <tbody>
+        {rows.map(([label, a]) => <tr key={label}><th scope="row">{label}</th><td>{rm(a.previous)}</td><td>{rm(a.selected)}</td><td>{delta(a)}</td></tr>)}
+      </tbody>
+    </table>
+  );
+}
+
+/** Gross pay, total deductions and net pay on three labelled lines, using the API's strings; a missing or blocked value reads Unavailable. */
+function Figures({ e, pick }: { e: PayrollEmployeeChange; pick: (a: PayrollAmountChange) => string }) {
+  return (
+    <>
+      <div>Gross: {pick(e.gross)}</div>
+      <div>Deductions: {pick(e.totalDeductions)}</div>
+      <div>Net pay: {pick(e.netPay)}</div>
+    </>
+  );
+}
+
+function EmployeeRow({ e, data }: { e: PayrollEmployeeChange; data: PayrollCompanyChange }) {
+  const blockedNote = (status: string | null, reason: string | null, month: string) =>
+    status === 'BLOCKED' ? <div className="muted">Blocked in {month}{reason ? ` (${reason})` : ''}: no amount</div> : null;
+  return (
+    <tr>
+      <th scope="row">{e.employeeNo} {e.fullName}</th>
+      <td>
+        {OUTCOME[e.outcome]}{e.outcome === 'COMPARED' && !e.changed ? ' — no change' : ''}
+        {blockedNote(e.comparisonStatus, e.comparisonBlockedReason, data.comparison.wageMonth)}
+        {blockedNote(e.selectedStatus, e.selectedBlockedReason, data.selected.wageMonth)}
+      </td>
+      <td><Figures e={e} pick={(a) => rm(a.previous)} /></td>
+      <td><Figures e={e} pick={(a) => rm(a.selected)} /></td>
+      <td><Figures e={e} pick={delta} /></td>
+      <td>
+        {e.selectedStatus !== null && <Link to={`/payroll/${data.selected.wageMonth}/employees/${e.employeeId}`}>{`Breakdown for ${e.fullName} in ${data.selected.wageMonth}`}</Link>}
+        {e.selectedStatus !== null && e.comparisonStatus !== null && ' · '}
+        {e.comparisonStatus !== null && <Link to={`/payroll/${data.comparison.wageMonth}/employees/${e.employeeId}`}>{`Breakdown for ${e.fullName} in ${data.comparison.wageMonth}`}</Link>}
+      </td>
+    </tr>
+  );
+}
+
+const BACK = <p><Link to="/payroll">← All payroll runs</Link></p>;
+
+/**
+ * "What changed in this month's company payroll?" for Admin and Payroll Officer: the selected month minus a month they chose.
+ * Fixed wording from saved revisions, read-only, no AI model. The route component only validates the pair; the loader is keyed by
+ * that pair, so a different pair always starts with fresh state and can never show the previous pair's figures or links.
+ */
+export function PayrollChangePage() {
+  const { month = '', comparisonMonth = '' } = useParams();
+  const valid = MONTH.test(month) && MONTH.test(comparisonMonth) && month !== comparisonMonth;
+  return (
+    <section aria-labelledby="pchange-h">
+      <h1 id="pchange-h">What changed in this month&apos;s company payroll?</h1>
+      {valid ? (
+        <ChangeLoader key={`${month}|${comparisonMonth}`} month={month} comparisonMonth={comparisonMonth} />
+      ) : (
+        <>
+          <p role="alert" className="state state-error">Choose two different months in the form YYYY-MM.</p>
+          {BACK}
+        </>
+      )}
+    </section>
+  );
+}
+
+function ChangeLoader({ month, comparisonMonth }: { month: string; comparisonMonth: string }) {
+  const { data, error, loading, reload } = useLoad<PayrollCompanyChange>(() => api.payrollChange(month, comparisonMonth), [month, comparisonMonth]);
+  const refused = error instanceof ApiError && (error.status === 404 || error.status === 400);
+  return (
+    <>
+      {loading && <Loading />}
+      {!loading && refused && <p role="alert" className="state state-error">{(error as ApiError).message}</p>}
+      {!loading && error != null && !refused && <ErrorState error={error} onRetry={reload} />}
+      {!loading && !error && data && (
+        <>
+          <p className="muted" role="note">{data.sample}</p>
+          <table className="table">
+            <caption>The two runs</caption>
+            <thead><tr><th scope="col">Role</th><th scope="col">Month</th><th scope="col">Run status</th><th scope="col">Revision</th></tr></thead>
+            <tbody>
+              {([['Selected month', data.selected], ['Comparison month', data.comparison]] as const).map(([role, s]) => (
+                <tr key={role}>
+                  <th scope="row">{role}</th>
+                  <td><Link to={`/payroll/${s.wageMonth}`}>{s.wageMonth}</Link></td>
+                  <td>{statusText(s.status)}</td>
+                  <td>{s.revisionNo ?? 'None saved'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {data.warnings.map((w) => <p key={w} role="alert" className="warning">{w}</p>)}
+          <p>{data.direction}</p>
+          {!data.comparable ? (
+            <>
+              {data.missing.map((m) => <p key={m} role="status">{m}</p>)}
+              <p>{data.explanation}</p>
+            </>
+          ) : (
+            <>
+              <p>{data.explanation}</p>
+              <Totals data={data} />
+              <table className="table">
+                <caption>Employees matched by employee ID</caption>
+                <thead>
+                  <tr><th scope="col">Employee</th><th scope="col">Result</th><th scope="col">Comparison ({data.comparison.wageMonth})</th><th scope="col">Selected ({data.selected.wageMonth})</th><th scope="col">Change (selected minus comparison)</th><th scope="col">Records</th></tr>
+                </thead>
+                <tbody>{data.employees.map((e) => <EmployeeRow key={e.employeeId} e={e} data={data} />)}</tbody>
+              </table>
+            </>
+          )}
+          <p className="muted">{data.source}</p>
+        </>
+      )}
+      <p>
+        <Link to={`/payroll/${month}`}>Back to the {month} run page</Link>
+        {' · '}
+        <Link to="/payroll">All payroll runs</Link>
+      </p>
+    </>
+  );
+}

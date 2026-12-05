@@ -1,5 +1,6 @@
 package com.portfolio.hrpayroll.payroll.web;
 
+import com.portfolio.hrpayroll.payroll.web.PayrollManagementViews.CompanyChangeView;
 import com.portfolio.hrpayroll.payroll.web.PayrollManagementViews.EmployeeBreakdownView;
 import com.portfolio.hrpayroll.payroll.web.PayrollManagementViews.NetPayChangeView;
 import com.portfolio.hrpayroll.payroll.web.PayrollManagementViews.OwnPayslipList;
@@ -47,6 +48,14 @@ class PayrollManagementController {
             description = "Shows the approved revision when there is one, else the current one. A BLOCKED employee has a reason code and no amount.")
     RunDetailView detail(@PathVariable String month) {
         return service.detail(month);
+    }
+
+    @GetMapping("/api/payroll/runs/{month}/change-from/{comparisonMonth}")
+    @PreAuthorize("hasAnyRole('ADMIN','PAYROLL_OFFICER')")
+    @Operation(summary = "\"What changed in this month's company payroll?\": one run minus another, as the run page displays them (Admin and Payroll Officer)",
+            description = "Read-only, from the saved displayed revisions. A run with no saved revision gives a non-comparable result with no figures; nothing is estimated. No AI model is called.")
+    CompanyChangeView companyChange(@PathVariable String month, @PathVariable String comparisonMonth) {
+        return service.companyChange(month, comparisonMonth);
     }
 
     @GetMapping("/api/payroll/runs/{month}/employees/{employeeId}")

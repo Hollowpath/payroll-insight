@@ -4,7 +4,7 @@ import { ApiError, api } from '../api';
 import { UNCERTAIN_NOTE, useGuardedAction } from '../actions';
 import { useAuth } from '../auth';
 import { ErrorState, Loading, money, useLoad } from '../components';
-import type { PayrollCheck, PayrollEmployeeLine, PayrollReadiness, PayrollRunDetail } from '../types';
+import type { PayrollCheck, PayrollEmployeeLine, PayrollReadiness, PayrollRunDetail, PayrollRunList } from '../types';
 import { BlockedPanel, TransitionPanel, WindowExplanation } from './PayrollActions';
 import { CsvButton, statusText } from './PayrollPage';
 import { PayrollRevisions } from './PayrollRevisions';
@@ -108,6 +108,37 @@ function DeclarationCard(props: {
   );
 }
 
+/**
+ * "What changed in this month's company payroll?": the caller explicitly chooses a second month that has a saved revision; nothing is
+ * pre-selected. Only months that have a saved revision are offered, and the page it opens compares them as saved.
+ */
+function CompanyChangeChooser({ month }: { month: string }) {
+  const runs = useLoad<PayrollRunList>(() => api.payrollRuns(), []);
+  const [other, setOther] = useState('');
+  const choices = (runs.data?.runs ?? []).filter((r) => r.wageMonth !== month && r.displayedRevisionNo !== null);
+  return (
+    <section className="card" aria-labelledby="chg-h">
+      <h2 id="chg-h">What changed in this month&apos;s company payroll?</h2>
+      {runs.loading && <Loading />}
+      {!runs.loading && runs.error != null && <p className="muted">The other months could not be loaded.</p>}
+      {!runs.loading && !runs.error && choices.length === 0 && <p className="muted">No other month has a saved revision to compare with yet.</p>}
+      {!runs.loading && !runs.error && choices.length > 0 && (
+        <div className="actions">
+          <label>
+            Compare with{' '}
+            <select value={other} onChange={(e) => setOther(e.target.value)}>
+              <option value="">Choose a month</option>
+              {choices.map((r) => <option key={r.wageMonth} value={r.wageMonth}>{r.wageMonth} ({statusText(r.status)}, revision {r.displayedRevisionNo})</option>)}
+            </select>
+          </label>
+          {other ? <Link className="button" to={`/payroll/${month}/changes/${other}`}>Show what changed</Link>
+            : <button type="button" className="button" disabled>Show what changed</button>}
+        </div>
+      )}
+    </section>
+  );
+}
+
 /** Admin and Payroll Officer: one month's run, its readiness (with the reason for every blocking check) and the declarations. */
 export function PayrollRunPage() {
   const { month = '' } = useParams();
@@ -186,6 +217,8 @@ export function PayrollRunPage() {
             {calc.failure && <p role="alert" className="field-error">{calc.failure}</p>}
             {calc.uncertain && <p role="status" className="muted">{UNCERTAIN_NOTE}</p>}
           </section>
+
+          {run && <CompanyChangeChooser month={month} />}
 
           {run?.status === 'BLOCKED_UNSUPPORTED' && <BlockedPanel run={run} />}
           {run && user && <TransitionPanel month={month} run={run} readiness={r} role={user.role} onChanged={reloadAll} />}
