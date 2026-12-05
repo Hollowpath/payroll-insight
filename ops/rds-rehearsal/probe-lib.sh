@@ -95,6 +95,28 @@ pgss_norm() { # RAW [none]
   else echo malformed; fi
 }
 
+# Setup and readability check for the audit's two views, run BEFORE any password-bearing SQL (the extension is per database: a library that is
+# preloaded does not create the views). It follows the rehearsal's proven path (CREATE EXTENSION IF NOT EXISTS pg_stat_statements as the master, in
+# the database the audit reads), then READS both views, so a view that exists but cannot be read (not preloaded, privilege) is refused too.
+# PGSS_SETUP_VERDICT: ready | setup-failed | unreadable ; PGSS_SETUP_DETAIL: first sanitized error line, or fixed words per view. Never statement text.
+pgss_ensure_views() { # FN   (called as FN -Atq -F, -f -)
+  local fn="$1" out err rc v1 v2
+  out="$(mktemp)"; err="$(mktemp)"
+  "$fn" -Atq -F, -f - >"$out" 2>"$err" <<'SQL'; rc=$?
+\set ON_ERROR_STOP on
+CREATE EXTENSION IF NOT EXISTS pg_stat_statements;
+select 'pgss', count(*) from pg_stat_statements;
+select 'info', dealloc from pg_stat_statements_info;
+SQL
+  if [ "$rc" -ne 0 ]; then
+    PGSS_SETUP_VERDICT=setup-failed; PGSS_SETUP_DETAIL="exit $rc: $(probe_sanitize_file "$err" | head -n 1)"; rm -f "$out" "$err"; return 0
+  fi
+  v1="$(pgss_norm "$(awk -F, '$1=="pgss"{print $2; exit}' "$out")")"; v2="$(pgss_norm "$(awk -F, '$1=="info"{print $2; exit}' "$out")")"
+  rm -f "$out" "$err"
+  if [[ "$v1" =~ ^[0-9]+$ ]] && [[ "$v2" =~ ^[0-9]+$ ]]; then PGSS_SETUP_VERDICT=ready; PGSS_SETUP_DETAIL="pg_stat_statements and pg_stat_statements_info read"
+  else PGSS_SETUP_VERDICT=unreadable; PGSS_SETUP_DETAIL="pg_stat_statements=$([[ "$v1" =~ ^[0-9]+$ ]] && echo ok || echo "$v1"), pg_stat_statements_info=$([[ "$v2" =~ ^[0-9]+$ ]] && echo ok || echo "$v2")"; fi
+}
+
 # Baseline read, taken BEFORE the password-bearing SQL (same query shape as the audit). FN is called as: FN -Atq -F, -f -   (SQL on stdin).
 # Sets PGSS_SNAP_DEALLOC and PGSS_SNAP_RESET to a number / missing / malformed (reset may also be none), and PGSS_SNAP_VERDICT: ok | query-failed.
 # Prints nothing. Never any statement text.

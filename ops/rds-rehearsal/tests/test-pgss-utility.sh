@@ -29,12 +29,13 @@ for n in app_pw maint_pw mig_pw master_pw canary; do SECRET[$n]="SYNTH-$n-$(od -
 
 start_pg() { # name [postgres -c options...] -> sets CT, waits until the final server (with pg_stat_statements preloaded) answers
   CT="$RUNTAG-$1"; shift; CTS+=("$CT")
-  docker run -d --name "$CT" -e POSTGRES_PASSWORD=synthetic-not-a-secret "$PG_IMAGE" -c shared_preload_libraries=pg_stat_statements "$@" >/dev/null || return 1
+  docker run -d --name "$CT" -e POSTGRES_PASSWORD=synthetic-not-a-secret "$PG_IMAGE" -c shared_preload_libraries="$([ -n "${NOPRELOAD:-}" ] || echo pg_stat_statements)" "$@" >/dev/null || return 1
   local i
-  for i in $(seq 1 60); do
-    [ "$(docker exec "$CT" psql -U postgres -d postgres -Atqc "show shared_preload_libraries" 2>/dev/null)" = pg_stat_statements ] && break; sleep 1
+  for i in $(seq 1 60); do   # the final server (the one started with the -c options) is the one that answers on TCP / shows the preload
+    docker exec "$CT" pg_isready -h 127.0.0.1 -q || { sleep 1; continue; }; if [ -n "${NOPRELOAD:-}" ]; then break
+    else [ "$(docker exec "$CT" psql -U postgres -d postgres -Atqc "show shared_preload_libraries" 2>/dev/null)" = pg_stat_statements ] && break; fi; sleep 1
   done
-  docker exec "$CT" psql -U postgres -d postgres -qc "CREATE EXTENSION pg_stat_statements" || return 1
+  [ -n "${NO_EXT:-}" ] || docker exec "$CT" psql -U postgres -d postgres -qc "CREATE EXTENSION pg_stat_statements" || return 1
   docker exec -u root "$CT" mkdir -p /sec
   local n; for n in "${!SECRET[@]}"; do printf '%s\n' "${SECRET[$n]}" | docker exec -i -u root "$CT" sh -c "cat > /sec/$n && chmod 644 /sec/$n"; done
   docker exec "$CT" psql -U postgres -d postgres -qc "CREATE ROLE lowpriv LOGIN CREATEROLE" || return 1
@@ -146,6 +147,38 @@ SINCE_G="$(now_in_ct)"; pgss_snapshot ctr_psql; run_sql lowpriv 1 pw_sql; eq "pa
 pgss_audit ctr_psql "$SINCE_G" "$PGSS_SNAP_DEALLOC" "$PGSS_SNAP_RESET"; eq "(real) clean pass with a baseline" "$PGSS_VERDICT" ok
 has "the clean pass reports before=0 after=0" "$PGSS_DETAIL" "evictions: before=0 after=0"
 no_secret_text "$PGSS_DETAIL" && ok "no secret in the clean detail" || bad "secret in the clean detail"
+
+echo "=== 6c. the audit views start ABSENT: guarded setup succeeds, or stops before any password-bearing SQL"
+NO_EXT=1 start_pg H -c pg_stat_statements.track_utility=off
+eq "(control) the extension is absent: the info view does not exist" "$(ctr_psql -Atqc "select to_regclass('pg_stat_statements_info') is null")" t
+pgss_audit ctr_psql "$(now_in_ct)" 0 1; eq "the audit stays fail-closed with the views absent: query-failed" "$PGSS_VERDICT" query-failed
+has "and says which relation is missing (first error line only)" "$PGSS_DETAIL" "does not exist"
+case "$PGSS_DETAIL" in *"LINE "*|*"select "*) bad "statement text in the detail";; *) ok "no statement text in the error detail";; esac
+pgss_snapshot ctr_psql; eq "the baseline read is refused too (query-failed, counters missing)" "$PGSS_SNAP_VERDICT/$PGSS_SNAP_DEALLOC/$PGSS_SNAP_RESET" "query-failed/missing/missing"
+pgss_ensure_views ctr_psql; eq "setup as the master creates the extension and reads both views" "$PGSS_SETUP_VERDICT" ready
+eq "the view now exists" "$(ctr_psql -Atqc "select to_regclass('pg_stat_statements_info') is not null")" t
+pgss_ensure_views ctr_psql; eq "setup is idempotent" "$PGSS_SETUP_VERDICT" ready
+SINCE_H="$(now_in_ct)"; pgss_snapshot ctr_psql; eq "baseline readable after setup" "$PGSS_SNAP_VERDICT" ok
+run_sql postgres 1 pw_sql; eq "password SQL runs only after the setup passed" "$?" 0
+pgss_audit ctr_psql "$SINCE_H" "$PGSS_SNAP_DEALLOC" "$PGSS_SNAP_RESET"; eq "and the audit then passes" "$PGSS_VERDICT" ok
+# stop cases: the caller sends password SQL only when setup returned ready
+guarded_pw() { pgss_ensure_views "$1"; [ "$PGSS_SETUP_VERDICT" = ready ] || return 9; run_sql postgres 1 pw_sql; }
+NO_EXT=1 start_pg I -c pg_stat_statements.track_utility=off; ctr_psql_low() { docker exec -i "$CT" psql -U lowpriv -d postgres "$@"; }
+guarded_pw ctr_psql_low; eq "an unprivileged role cannot create the extension: stopped before password SQL" "$?" 9
+eq "setup verdict is setup-failed" "$PGSS_SETUP_VERDICT" setup-failed
+has "with the permission error as its first line" "$PGSS_SETUP_DETAIL" "permission denied"
+eq "no password-bearing statement ran: the role was not created" "$(ctr_psql -Atqc "select count(*) from pg_roles where rolname='tmig'")" 0
+NOPRELOAD=1 NO_EXT=1 start_pg J
+guarded_pw ctr_psql; eq "library not preloaded: the view cannot be read, stopped before password SQL" "$?" 9
+eq "setup verdict is setup-failed" "$PGSS_SETUP_VERDICT" setup-failed
+has "the first error line names the preload requirement" "$PGSS_SETUP_DETAIL" "shared_preload_libraries"
+eq "no password-bearing statement ran: the role was not created" "$(ctr_psql -Atqc "select count(*) from pg_roles where rolname='tmig'")" 0
+unreadable_fn() { cat >/dev/null; printf 'pgss,3\n'; return 0; }
+pgss_ensure_views unreadable_fn; eq "(stub) the info view row missing: unreadable, not ready" "$PGSS_SETUP_VERDICT" unreadable
+has "named with a fixed word" "$PGSS_SETUP_DETAIL" "pg_stat_statements_info=missing"
+PROBE_SECRET_FILES=(); tmp="$(mktemp)"; printf '%s\n' "${SECRET[mig_pw]}" > "$tmp"; PROBE_SECRET_FILES=("$tmp")
+pgss_ensure_views fail_fn; no_secret_text "$PGSS_SETUP_DETAIL" && ok "a secret in the first error line is withheld from the setup detail" || bad "secret in setup detail"
+rm -f "$tmp"; PROBE_SECRET_FILES=()
 
 echo "=== 7. wiring in the rehearsal scripts"
 R="$HERE/../runner-checks.sh"; C="$HERE/../10-create.sh"

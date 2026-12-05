@@ -99,9 +99,17 @@ stage_provision() {
   # GATES BEFORE ANY PASSWORD-BEARING SQL. Each prints the exact value the server returned, never just 'not on'.
   [ "$(probe_setting log_statement probe_sql; printf '%s' "$PROBE_VALUE")" = none ] && [ "$(probe_setting log_min_error_statement probe_sql; printf '%s' "$PROBE_VALUE")" = panic ] \
     && pass "logging is none/panic before any password is sent" || { fail "logging is none/panic before step 0" "refusing to send passwords; $(describe_setting log_statement); $(describe_setting log_min_error_statement)"; finish; }
+  # The audit's two views must exist and be READABLE before any password exists. The extension is per database (a preloaded library does not create the views); the
+  # rehearsal's proven path is CREATE EXTENSION IF NOT EXISTS pg_stat_statements as the master in this same database (master.env, database postgres).
+  pgss_ensure_views probe_sql
+  [ "$PGSS_SETUP_VERDICT" = ready ] && pass "pg_stat_statements and pg_stat_statements_info exist and are readable in the audit database before any password-bearing SQL"     || { fail "pg_stat_statements setup ($PGSS_SETUP_VERDICT)" "refusing to send passwords; $PGSS_SETUP_DETAIL"; finish; }
   probe_setting pg_stat_statements.track_utility probe_sql
   if [ "$PROBE_KIND" = value ] && [ "$PROBE_VALUE" = off ]; then pass "pg_stat_statements.track_utility is off server-wide before any password-bearing SQL"
   else fail "pg_stat_statements.track_utility is off before password SQL" "refusing to send passwords; $(describe_setting pg_stat_statements.track_utility)"; finish; fi
+  # the baseline (eviction counter, statistics-reset time) is read here too, still before any password exists; kept in memory, never in a file
+  pgss_snapshot probe_sql
+  { [ "$PGSS_SNAP_VERDICT" = ok ] && [[ "$PGSS_SNAP_DEALLOC" =~ ^[0-9]+$ ]] && [[ "$PGSS_SNAP_RESET" =~ ^([0-9]+|none)$ ]]; }     && pass "pg_stat_statements baseline read before any password: evictions=$PGSS_SNAP_DEALLOC, stats_reset=$PGSS_SNAP_RESET"     || { fail "pg_stat_statements baseline" "refusing to send passwords; query $PGSS_SNAP_VERDICT, evictions=$PGSS_SNAP_DEALLOC, stats_reset=$PGSS_SNAP_RESET"; finish; }
+  PGSS_B_DEALLOC="$PGSS_SNAP_DEALLOC"; PGSS_B_RESET="$PGSS_SNAP_RESET"
 
   local s; for s in mig_pw app_pw maint_pw; do rand > "$H/sec/$s"; done
   openssl rand -base64 32 > "$H/sec/pkce"; openssl rand -base64 32 > "$H/sec/csrf"
@@ -110,7 +118,6 @@ stage_provision() {
   PROBE_SECRET_FILES=("$H"/sec/*)   # probe-lib withholds any error line that contains one of these values (a secret can appear in the FIRST line of a SQL error)
   conn_env "$H/mig.env" hrpayroll hrpayroll_migrator mig_pw; conn_env "$H/app.env" hrpayroll hrpayroll_app app_pw; conn_env "$H/maint.env" hrpayroll hrpayroll_maint maint_pw
   date +%s > "$H/step0.epoch"
-  pgss_snapshot probe_sql; PGSS_B_DEALLOC="$PGSS_SNAP_DEALLOC"; PGSS_B_RESET="$PGSS_SNAP_RESET"   # eviction counter and reset time BEFORE any password SQL; kept in memory, never in a file (an unreadable baseline makes the audit fail closed: no-counter)
   { pgss_guard_sql; cat <<'SQL'
 \set mig hrpayroll_migrator
 \set db hrpayroll
