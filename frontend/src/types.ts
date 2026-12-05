@@ -558,6 +558,15 @@ export interface PayslipExplanation {
   totalDeductions: string;
   netPay: string;
   sample: string;
+  /** Present only when a provider's choices were accepted: server-rendered sentences and the authorized evidence each cites. */
+  statements?: ExplanationStatement[];
+}
+
+/** One accepted statement. `text` and every evidence `amount` and `link` are rendered by the server from the caller's saved payslip. */
+export interface ExplanationStatement {
+  type: string;
+  text: string;
+  evidence: { id: string; label: string; amount: string; link: string }[];
 }
 
 /** "Why did my net pay change?": selected month minus comparison month. Every figure is a saved decimal string; `change` is signed. */
