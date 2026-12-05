@@ -129,6 +129,24 @@ SINCE_E="$(now_in_ct)"
 for i in $(seq 1 150); do echo "select $(seq -s, 1 "$i");"; done | docker exec -i "$CT" psql -U postgres -d postgres -q -f - >/dev/null
 pgss_audit ctr_psql "$SINCE_E"; eq "evicted entries are refused (a match could have been dropped)" "$PGSS_VERDICT" evicted
 
+echo "=== 6b. real PostgreSQL: counters before and after (the canned-output cases are in test-pgss-counters.sh)"
+start_pg F -c pg_stat_statements.track_utility=off -c pg_stat_statements.max=100
+SINCE_F="$(now_in_ct)"; pgss_snapshot ctr_psql
+eq "(real) baseline read from PostgreSQL: valid numbers" "$PGSS_SNAP_VERDICT" ok
+[[ "$PGSS_SNAP_DEALLOC" =~ ^[0-9]+$ && "$PGSS_SNAP_RESET" =~ ^[0-9]+$ ]] && ok "baseline evictions=$PGSS_SNAP_DEALLOC and reset epoch=$PGSS_SNAP_RESET are validated integers" || bad "baseline not numeric: '$PGSS_SNAP_DEALLOC' '$PGSS_SNAP_RESET'"
+BD="$PGSS_SNAP_DEALLOC"; BR="$PGSS_SNAP_RESET"
+for i in $(seq 1 150); do echo "select $(seq -s, 1 "$i");"; done | docker exec -i "$CT" psql -U postgres -d postgres -q -f - >/dev/null
+pgss_audit ctr_psql "$SINCE_F" "$BD" "$BR"; eq "(real) genuine eviction against the baseline" "$PGSS_VERDICT" evicted
+[[ "$PGSS_DETAIL" =~ evictions:\ before=0\ after=[1-9][0-9]* ]] && ok "the detail shows before=0 and a positive after" || bad "eviction detail: $PGSS_DETAIL"
+sleep 1; ctr_psql -qc "select pg_stat_statements_reset()" >/dev/null; ctr_psql -qc "select 1" >/dev/null
+pgss_audit ctr_psql "$SINCE_F" "$BD" "$BR"; eq "(real) a statistics reset after the baseline" "$PGSS_VERDICT" reset
+[[ "$PGSS_DETAIL" =~ stats_reset:\ before=$BR\ after=[0-9]+ ]] && ok "the detail shows the before and after reset timestamps" || bad "reset detail: $PGSS_DETAIL"
+start_pg G -c pg_stat_statements.track_utility=off
+SINCE_G="$(now_in_ct)"; pgss_snapshot ctr_psql; run_sql lowpriv 1 pw_sql; eq "password SQL ran" "$?" 0
+pgss_audit ctr_psql "$SINCE_G" "$PGSS_SNAP_DEALLOC" "$PGSS_SNAP_RESET"; eq "(real) clean pass with a baseline" "$PGSS_VERDICT" ok
+has "the clean pass reports before=0 after=0" "$PGSS_DETAIL" "evictions: before=0 after=0"
+no_secret_text "$PGSS_DETAIL" && ok "no secret in the clean detail" || bad "secret in the clean detail"
+
 echo "=== 7. wiring in the rehearsal scripts"
 R="$HERE/../runner-checks.sh"; C="$HERE/../10-create.sh"
 g="$(awk '/pgss_guard_sql/{print NR; exit}' "$R")"; s="$(awk '/CREATE ROLE :"mig"/{print NR; exit}' "$R")"

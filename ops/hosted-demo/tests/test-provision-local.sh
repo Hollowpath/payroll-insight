@@ -48,6 +48,18 @@ run_case() { # label  [ENV=value ...]  -> OUT (stdout+stderr), REPORT (report-pr
       [ "${TEST_DROP_CANARY:-}" = yes ] && [ "$*" = "-Atq -F, -f -" ] && rm -f "$H/sec/canary"
       docker exec -u root "$CT" sh -c 'rm -rf /sec/*' >/dev/null 2>&1; docker cp "$(wp "$H/sec")/." "$CT:/sec" >/dev/null 2>&1
       cat "$H/sec/"* >> "$SEEN" 2>/dev/null
+      if [ -n "${TEST_AUDIT_MODE:-}" ] && [ "$*" = "-Atq -F, -f -" ]; then   # call 1 = the baseline snapshot, call 2 = the audit
+        local n=$(( $(cat "$W/calls-$CT" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$W/calls-$CT"
+        case "$TEST_AUDIT_MODE:$n" in
+          basefail:1) cat >/dev/null; echo "ERROR:  synthetic baseline failure" >&2; return 3;;
+          sqlerr:2) cat >/dev/null; printf 'ERROR:  invalid input %s
+LINE 1: CREATE ROLE canary_probe LOGIN PASSWORD '"'"'x'"'"'
+' "$(cat "$H/sec/mig_pw")" >&2; return 3;;
+          nocounter:2) docker exec -i -e PGDATABASE="$d" "$CT" psql -U "$u" "$@" | grep -v '^dealloc,'; return 0;;
+          evict:2) for i in $(seq 1 150); do echo "select $(seq -s, 1 "$i");"; done | docker exec -i "$CT" psql -U postgres -d postgres -q -f - >/dev/null;;
+          reset:2) docker exec "$CT" psql -U postgres -d postgres -qc "select pg_stat_statements_reset()" >/dev/null;;
+        esac
+      fi
       docker exec -i -e PGDATABASE="$d" "$CT" psql -U "$u" "$@"; }
     dc() { local ef="" svc="" a; while [ $# -gt 0 ]; do case "$1" in --env-file) ef="$2"; shift;; run|--rm|--profile) [ "$1" = --profile ] && shift;; *) svc="$1";; esac; shift; done
       local v; v() { sed -n "s/^$1=//p" "$ef" | tail -1; }; local mu; mu="$(v HOSTED_MIGRATION_USER)"
@@ -68,7 +80,7 @@ SQL
     aws() { case "$*" in *"secrets/cognito.env"*) local dest="$4"; printf 'COGNITO_ISSUER=https://cognito-idp.ap-southeast-1.amazonaws.com/ap-southeast-1_SYNTH\nCOGNITO_CLIENT_ID=synthclient\nCOGNITO_CLIENT_SECRET=SYNTH-client-%s\nCOGNITO_DOMAIN_HOST=synth.auth.ap-southeast-1.amazoncognito.com\nADMIN_SUB=00000000-0000-0000-0000-000000000001\n' "$(openssl rand -hex 12)" > "$dest"; sed -n 's/^COGNITO_CLIENT_SECRET=//p' "$dest" >> "$SEEN";; esac; return 0; }
     stat() { echo 600; }    # Windows file modes are not Unix modes; the mode check is not what this suite tests
     cat "$H/sec/"* >/dev/null 2>&1
-    stage_provision; echo "STAGE-RETURNED"
+    stage_provision; echo "STAGE-RETURNED"; echo "FAILED-FLAG=$FAILED"
   ) > "$c/out.txt" 2>&1
   OUT="$(cat "$c/out.txt")"; REPORT="$(cat "$HD/report-provision.txt" 2>/dev/null)"
   docker rm -f "$CT" >/dev/null 2>&1
@@ -88,6 +100,7 @@ yes_ "container-output scan covers master, migration, runtime, maintenance and c
 yes_ "retention passes: nothing left in /run/hrp (including run.env, db_ip, step0.epoch, prep's error text)" 'printf "%s\n" "$REPORT" | grep -q "^PASS password retention: no secret file remains" && [ ! -e "$HD/run.env" ] && [ -z "$(find "$HD" -type f ! -name "report-*.txt")" ]'
 yes_ "only report files remain at the top level of /run/hrp" '[ "$(find "$HD" -maxdepth 1 -type f | sed "s|.*/||" | grep -vc "^report-")" = 0 ]'
 yes_ "the stack environment and the cleanup environment exist; no migration password variable is in them" '[ -s "$W/ok/E/stack.env" ] && [ -s "$W/ok/E/cleanup.env" ] && ! grep -q "^HOSTED_MIGRATION_PASSWORD" "$W/ok/E/stack.env" "$W/ok/E/cleanup.env"'
+yes_ "the clean pass reports the baseline path: evictions before=0 after=0, equal reset times; FAILED stays 0" 'L="$(printf "%s\n" "$REPORT" | grep "^PASS pg_stat_statements holds no")"; case "$L" in *"evictions: before=0 after=0, "*) ;; *) exit 1;; esac; r="${L#*stats_reset: before=}"; [ "${r%% *}" = "$(echo "${r##*after=}" | tr -d ")")" ] && printf "%s" "$OUT" | grep -q "^FAILED-FLAG=0"'
 yes_ "no secret value (migration, runtime, maintenance, master, canary, client secret, keys) appears in the stage output or the report" '[ "$(leaks)" = 0 ]'
 yes_ "no statement text appears in the stage output or the report" '[ "$(statement_text)" = 0 ]'
 OK_OUT="$OUT"; [ -n "${SHOW_OUT:-}" ] && printf "%s
@@ -107,6 +120,33 @@ run_case leak STUB_LEAK=mig
 yes_ "a migration password printed by a container is still caught (container output scan, count only)" 'printf "%s\n" "$REPORT" | grep -q "^FAIL container output: mig_pw -- count=1" && [ "$(leaks)" = 0 ]'
 TRACK=on run_case trackon
 yes_ "with track_utility ON server-wide the stage refuses BEFORE any password exists (gate unchanged)" 'printf "%s\n" "$REPORT" | grep -q "^FAIL pg_stat_statements.track_utility is off before password SQL" && [ ! -e "$W/trackon/H/sec/mig_pw" ] && ! printf "%s\n" "$REPORT" | grep -q "^PASS step 0"'
+echo "=== 3. counter and SQL-error failures keep startup blocked (real stage, real PostgreSQL; the failing read is injected at the edge)"
+blocked() { # label: no PASS for the audit, an INCONCLUSIVE FAIL, the FAILED flag set, no secret and no statement text anywhere
+  printf "%s
+" "$REPORT" | grep -q "^FAIL pg_stat_statements INCONCLUSIVE" && ! printf "%s
+" "$REPORT" | grep -q "^PASS pg_stat_statements holds no"     && printf "%s" "$OUT" | grep -q "^FAILED-FLAG=1" && [ "$(leaks)" = 0 ] && [ "$(statement_text)" = 0 ]; }
+TEST_AUDIT_MODE=nocounter run_case nocounter
+yes_ "eviction counter absent from the audit result: INCONCLUSIVE (no-counter), after=missing, never 'evicted'" 'printf "%s
+" "$REPORT" | grep -q "^FAIL pg_stat_statements INCONCLUSIVE (no-counter)" && printf "%s
+" "$REPORT" | grep -q "evictions: before=0 after=missing" && ! printf "%s
+" "$REPORT" | grep -q "INCONCLUSIVE (evicted)"'
+yes_ "(no counter) startup stays blocked, no secret, no statement text" 'blocked'
+TEST_AUDIT_MODE=basefail run_case basefail
+yes_ "baseline read failed: INCONCLUSIVE (no-counter), before=missing" 'printf "%s
+" "$REPORT" | grep -q "^FAIL pg_stat_statements INCONCLUSIVE (no-counter)" && printf "%s
+" "$REPORT" | grep -q "evictions: before=missing"'
+yes_ "(baseline failed) startup stays blocked, no secret, no statement text" 'blocked'
+TEST_AUDIT_MODE=sqlerr run_case sqlerr
+yes_ "SQL error whose FIRST line holds the migration password: query-failed and the line is withheld" 'printf "%s
+" "$REPORT" | grep -q "^FAIL pg_stat_statements INCONCLUSIVE (query-failed) -- exit 3: (message withheld: it contains a secret)"'
+yes_ "(sql error) startup stays blocked, no secret value (even from the first error line), no statement text (the LINE 1 echo)" 'blocked'
+PGOPTS="-c pg_stat_statements.max=100" TEST_AUDIT_MODE=evict run_case evict
+yes_ "genuine eviction during the run: INCONCLUSIVE (evicted), before and after shown, after greater than before" 'L="$(printf "%s\n" "$REPORT" | grep "^FAIL pg_stat_statements INCONCLUSIVE (evicted)")"; [ -n "$L" ] || exit 1; e="${L#*evictions: before=}"; b="${e%% *}"; a="${e#*after=}"; a="${a%%,*}"; [ "$a" -gt "$b" ]'
+TEST_AUDIT_MODE=reset run_case reset
+yes_ "statistics reset during the run: INCONCLUSIVE (reset), both timestamps shown" 'printf "%s
+" "$REPORT" | grep -q "^FAIL pg_stat_statements INCONCLUSIVE (reset)" && printf "%s
+" "$REPORT" | grep -Eq "stats_reset: before=[0-9]+ after=[0-9]+"'
+yes_ "(reset) startup stays blocked, no secret, no statement text" 'blocked'
 echo "--- static: the cause of each failure"
 yes_ "cause 1: the audit probes /sec/canary and the provision stage now creates it (and scans it)" 'grep -q "cat /sec/canary" "$REH/probe-lib.sh" && grep -q "sec/canary" "$OPS/host-stages.sh" && grep -q "maint_pw canary; do" "$OPS/host-stages.sh"'
 yes_ "cause 2: run.env (ids only, an *.env file in /run/hrp) is now removed with the other files" 'grep -q "\"\$H/run.env\"" "$OPS/host-stages.sh"'
