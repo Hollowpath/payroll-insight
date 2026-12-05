@@ -137,6 +137,7 @@ confirm() { [ "${ASSUME_YES:-}" = 1 ] && return 0; local a; read -r -p "$1 Type 
 # Settings the shared readiness library (ops/rds-rehearsal/ready-lib.sh) reads. The host plays the rehearsal runner's part: SG_RUNNER names
 # the host's security group so the sanitized diagnostics work unchanged.
 READY_SCRIPT="$REH/runner-ready.sh"
+READY_TEARDOWN_CMD="bash ops/hosted-demo/90-teardown.sh"   # what the readiness gate prints when it stops a hosted run
 READY_EXTRA_ARGS="need=compose"
 set_ready_artifacts() {
   READY_ARTIFACTS=(); local i

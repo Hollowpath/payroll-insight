@@ -6,6 +6,7 @@
 # Timing knobs exist only so the offline tests do not wait for real minutes.
 SSM_ONLINE_ATTEMPTS="${SSM_ONLINE_ATTEMPTS:-45}"; SSM_POLL_SECONDS="${SSM_POLL_SECONDS:-20}"
 READY_POLL_ATTEMPTS="${READY_POLL_ATTEMPTS:-120}"; READY_POLL_SECONDS="${READY_POLL_SECONDS:-5}"
+READY_TEARDOWN_CMD="${READY_TEARDOWN_CMD:-bash ops/rds-rehearsal/90-teardown.sh}"   # the teardown command a stop message prints; ops/hosted-demo/lib.sh sets its own, so a hosted run never points at the rehearsal
 declare -p READY_ARTIFACTS >/dev/null 2>&1 || READY_ARTIFACTS=()
 
 # One safe line per fact. Nothing here prints an address, an ARN, a key, a token or a secret: yes/no, states, counts and keyword-filtered log lines.
@@ -76,12 +77,12 @@ ready_gate() {
   say "waiting for the runner to register with Session Manager (up to $((SSM_ONLINE_ATTEMPTS * SSM_POLL_SECONDS / 60)) min; outbound only)"
   if ! wait_ssm_online; then
     runner_diagnostics
-    die "the runner did not register with Session Manager; STOPPED BEFORE RDS: no database, DB subnet group, parameter group or database password was created. Cause not established. Teardown: bash ops/rds-rehearsal/90-teardown.sh $RUN_ID"
+    die "the runner did not register with Session Manager; STOPPED BEFORE RDS: no database, DB subnet group, parameter group or database password was created. Cause not established. Teardown: $READY_TEARDOWN_CMD $RUN_ID"
   fi
   say "runner is Online; running the harmless readiness command (Docker, staged image artifacts, outbound HTTPS)"
   if ! run_ready_check; then
     runner_diagnostics
-    die "the runner readiness command failed; STOPPED BEFORE RDS: no database, DB subnet group, parameter group or database password was created. Teardown: bash ops/rds-rehearsal/90-teardown.sh $RUN_ID"
+    die "the runner readiness command failed (read the FAIL and INFO lines above; an https line gives the curl exit code and category); STOPPED BEFORE RDS: no database, DB subnet group, parameter group or database password was created. Teardown: $READY_TEARDOWN_CMD $RUN_ID"
   fi
   say "runner ready: Session Manager online, Docker answering, staged artifacts readable. Creating the database now."
 }

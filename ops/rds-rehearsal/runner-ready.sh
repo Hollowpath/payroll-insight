@@ -34,7 +34,46 @@ for kv in "$@"; do
   aws s3api get-object --bucket "$BUCKET" --key "$key" --range bytes=0-1023 /dev/null >/dev/null 2>&1 && pass "staged $key: readable" || fail "staged $key: ranged read refused"
 done
 
-curl -fsSI --max-time 20 https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem >/dev/null 2>&1 \
-  && pass "outbound HTTPS reaches the RDS trust store host" || fail "outbound HTTPS to the RDS trust store host failed"
+# Outbound HTTPS to the RDS trust store host. A bounded retry for TRANSIENT failures only; the check stays fail-closed (every attempt failing is a FAIL, and the gate
+# then stops before RDS exists). Each attempt prints ONE sanitized line: the curl exit code, a fixed category and the HTTP status. curl's own error text is never
+# printed (it names the host and, behind a proxy, can contain addresses). The category is a fact about THIS attempt, not a proven cause.
+TRUST_URL="https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem"
+https_category() { # CURL_EXIT -> ok | dns | timeout | connect | tls | http | reset | other
+  case "$1" in
+    0) echo ok;;
+    5|6) echo dns;;                                  # could not resolve proxy / host
+    28) echo timeout;;                               # operation or connection timed out
+    7) echo connect;;                                # connection refused / unreachable
+    35|51|53|54|58|59|60|64|66|77|80|82|83|90|91) echo tls;;   # handshake, certificate, trust-store, pinning
+    52|55|56) echo reset;;                           # empty reply, send/receive failure, connection reset
+    22) echo http;;                                  # server answered with an HTTP error status (-f)
+    *) echo other;;
+  esac
+}
+https_transient() { # CATEGORY HTTP_CODE -> 0 if another attempt is worthwhile
+  case "$1" in
+    dns|timeout|connect|reset|other) return 0;;
+    http) case "$2" in 429|5[0-9][0-9]) return 0;; *) return 1;; esac;;   # a 4xx other than 429 will not change by waiting
+    *) return 1;;                                                       # tls: a verification or handshake failure is not a transient network fault
+  esac
+}
+trust_store_check() {
+  local tries="${READY_HTTPS_TRIES:-3}" pause="${READY_HTTPS_PAUSE:-5}" n=0 rc=0 code cat_=""
+  while [ "$n" -lt "$tries" ]; do
+    n=$((n+1))
+    code="$(curl -fsSI --max-time "${READY_HTTPS_MAX_TIME:-20}" -o /dev/null -w '%{http_code}' "$TRUST_URL" 2>/dev/null)"; rc=$?
+    code="$(printf '%s' "$code" | tr -dc 0-9 | cut -c1-3)"; code="${code:-000}"
+    cat_="$(https_category "$rc")"
+    if [ "$rc" -eq 0 ]; then
+      [ "$n" -gt 1 ] && info "trust store HTTPS: recovered on attempt $n of $tries"
+      pass "outbound HTTPS reaches the RDS trust store host (attempt $n of $tries, HTTP $code)"; return 0
+    fi
+    info "trust store HTTPS attempt $n of $tries: curl exit $rc, category $cat_, HTTP $code"
+    https_transient "$cat_" "$code" || break
+    [ "$n" -lt "$tries" ] && sleep "$pause"
+  done
+  fail "outbound HTTPS to the RDS trust store host failed after $n attempt(s) (last: curl exit $rc, category $cat_, HTTP $code; a category is a fact about the attempt, not a proven cause)"
+}
+trust_store_check
 
 [ "$FAILS" -eq 0 ]
