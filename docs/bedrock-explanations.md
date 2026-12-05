@@ -29,6 +29,7 @@ A hard in-process deadline applies even if the client hangs (the SDK call timeou
 `{"choices":[{"type":...,"evidenceIds":[...]}]}`; concurrent calls are limited, and a busy provider falls back immediately. Every failure gives the saved
 breakdown with no partial provider output. Request and response bodies are never logged: logs carry the exception class and a fixed message only.
 Do not enable Bedrock model invocation logging or SDK debug logging for this application.
+For HTTP 429 `ThrottlingException`, check the account's applied on-demand request and token quotas for the model in the target Region in AWS Service Quotas before retrying. The error alone does not distinguish a zero quota from temporary rate limiting.
 
 ## Before enabling (owner)
 Verify the region and model access and the data-retention terms of the chosen model/API, estimate spend against the credit ceiling, and enable the
