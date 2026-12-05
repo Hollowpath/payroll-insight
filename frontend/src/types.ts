@@ -374,6 +374,54 @@ export interface PayrollRunDetail {
   employees: PayrollEmployeeLine[];
 }
 
+/** "What changed in this month's company payroll?": selected month minus comparison month. Amounts are exact decimal strings; `change` is signed and null when unavailable. */
+export interface PayrollAmountChange {
+  previous: string | null;
+  selected: string | null;
+  change: string | null;
+}
+
+export interface PayrollChangeSide {
+  wageMonth: string;
+  status: string;
+  revisionNo: number | null;
+  paid: boolean;
+  hasSavedRevision: boolean;
+}
+
+export interface PayrollEmployeeChange {
+  employeeId: string;
+  employeeNo: string;
+  fullName: string;
+  presence: 'BOTH' | 'ADDED' | 'REMOVED';
+  outcome: 'COMPARED' | 'ADDED' | 'REMOVED' | 'BLOCKED';
+  /** null when the employee is not in that run, else INCLUDED or BLOCKED. */
+  comparisonStatus: string | null;
+  selectedStatus: string | null;
+  comparisonBlockedReason: string | null;
+  selectedBlockedReason: string | null;
+  gross: PayrollAmountChange;
+  totalDeductions: PayrollAmountChange;
+  netPay: PayrollAmountChange;
+  changed: boolean;
+}
+
+export interface PayrollCompanyChange {
+  selected: PayrollChangeSide;
+  comparison: PayrollChangeSide;
+  direction: string;
+  source: string;
+  sample: string;
+  comparable: boolean;
+  warnings: string[];
+  missing: string[];
+  explanation: string;
+  gross: PayrollAmountChange | null;
+  totalDeductions: PayrollAmountChange | null;
+  netPay: PayrollAmountChange | null;
+  employees: PayrollEmployeeChange[];
+}
+
 export interface PayrollCheck {
   code: string;
   ok: boolean;

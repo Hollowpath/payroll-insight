@@ -40,6 +40,7 @@ import type {
   PayrollRevisions,
   SubstituteHoliday,
   PayrollRunAction,
+  PayrollCompanyChange,
   PayrollRunDetail,
   PayrollRunList,
   PayrollDeclaration,
@@ -132,6 +133,7 @@ export const api = {
 
   // Payroll (Step 13: run list, readiness and the two declarations; the lifecycle transitions come later)
   payrollRuns: () => request<PayrollRunList>('/payroll/runs'),
+  payrollChange: (month: string, comparisonMonth: string) => request<PayrollCompanyChange>(`/payroll/runs/${month}/change-from/${comparisonMonth}`),
   payrollRun: (month: string) => request<PayrollRunDetail>(`/payroll/runs/${month}`),
   payrollReadiness: (month: string) => request<PayrollReadiness>(`/payroll/runs/${month}/readiness`),
   preparePayrollRun: (month: string, intendedPaymentDate: string, key?: string) =>

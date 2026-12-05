@@ -7,6 +7,7 @@ import com.portfolio.hrpayroll.payroll.PayrollSettingsService;
 import com.portfolio.hrpayroll.payroll.run.CanonicalJson;
 import com.portfolio.hrpayroll.payroll.run.PayrollRunViews.Totals;
 import com.portfolio.hrpayroll.payroll.web.PayrollManagementViews.AmountLine;
+import com.portfolio.hrpayroll.payroll.web.PayrollManagementViews.CompanyChangeView;
 import com.portfolio.hrpayroll.payroll.web.PayrollManagementViews.ComponentView;
 import com.portfolio.hrpayroll.payroll.web.PayrollManagementViews.EmployeeBreakdownView;
 import com.portfolio.hrpayroll.payroll.web.PayrollManagementViews.EmployeeLine;
@@ -106,6 +107,19 @@ public class PayrollManagementService {
             lines.sort(java.util.Comparator.comparing(EmployeeLine::employeeNo));
         }
         return new RunDetailView(summary(run), lines);
+    }
+
+    /**
+     * "What changed in this month's company payroll?": both runs exactly as {@link #detail} displays them (approved revision when there is
+     * one, else the current one), selected minus comparison. A run with no saved revision makes the result non-comparable, with no figures.
+     * A month with no run at all is the existing 404 and a malformed month the existing 400. Read-only.
+     */
+    @Transactional(readOnly = true)
+    public CompanyChangeView companyChange(String selectedMonth, String comparisonMonth) {
+        if (selectedMonth.equals(comparisonMonth)) {
+            throw new com.portfolio.hrpayroll.common.ApiExceptions.ValidationFailedException("comparisonMonth", "Choose a different month to compare with.");
+        }
+        return RunChangeComparison.compare(detail(selectedMonth), detail(comparisonMonth), SAMPLE_LABEL);
     }
 
     /** The source-facts block of every employee of a revision, from its canonical payload. */

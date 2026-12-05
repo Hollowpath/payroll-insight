@@ -112,7 +112,7 @@ class SecurityConfig {
                         // Payroll Step 11: management views (Admin and Officer, masked for the Officer) and the Employee's own
                         // Paid-only payslip data (the Officer as an employee; never the Admin, who has no employee record).
                         .requestMatchers(HttpMethod.GET, "/api/payroll/runs", "/api/payroll/runs/*", "/api/payroll/runs/*/employees/*",
-                                "/api/payroll/runs/*/summary.csv")
+                                "/api/payroll/runs/*/summary.csv", "/api/payroll/runs/*/change-from/*")
                         .hasAnyRole("ADMIN", "PAYROLL_OFFICER")
                         .requestMatchers(HttpMethod.GET, "/api/me/payslips", "/api/me/payslips/*", "/api/me/payslips/*/document",
                                 "/api/me/payslips/*/explanation", "/api/me/payslips/*/compare/*")
