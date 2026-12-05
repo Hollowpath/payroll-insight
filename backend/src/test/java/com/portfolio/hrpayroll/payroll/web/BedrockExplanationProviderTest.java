@@ -33,7 +33,15 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.atomic.AtomicBoolean;
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
+import com.portfolio.hrpayroll.payroll.web.ExplanationProvider.FailureCategory;
+import software.amazon.awssdk.core.exception.ApiCallTimeoutException;
 import software.amazon.awssdk.core.exception.SdkClientException;
+import software.amazon.awssdk.services.bedrockruntime.model.AccessDeniedException;
+import software.amazon.awssdk.services.bedrockruntime.model.BedrockRuntimeException;
+import software.amazon.awssdk.services.bedrockruntime.model.ModelTimeoutException;
+import software.amazon.awssdk.services.bedrockruntime.model.ServiceQuotaExceededException;
+import software.amazon.awssdk.services.bedrockruntime.model.ThrottlingException;
+import software.amazon.awssdk.services.bedrockruntime.model.ValidationException;
 import software.amazon.awssdk.http.ExecutableHttpRequest;
 import software.amazon.awssdk.http.HttpExecuteRequest;
 import software.amazon.awssdk.http.HttpExecuteResponse;
@@ -506,6 +514,127 @@ class BedrockExplanationProviderTest {
         while (provider.availableSlots() == 0 && System.nanoTime() < deadline) Thread.sleep(10);
         assertThat(exited).isTrue();
         assertThat(provider.availableSlots()).isEqualTo(1);                                                 // released once, after the exit
+    }
+
+    // ---- failure categories: fixed, type-derived, and the only thing that crosses the worker boundary and reaches the log
+
+    static final String MARK = "SECRET-SDK-MARKER 3482.35 Synthetic Person Name EMP-7777 AKIDTESTONLY0000";
+
+    static BedrockRuntimeException status(int code) {
+        return (BedrockRuntimeException) BedrockRuntimeException.builder().message(MARK).statusCode(code).build();
+    }
+
+    @Test
+    void theSdkAdapterDerivesACategoryFromTheExceptionTypeOrStatusNeverTheMessage() {
+        java.util.LinkedHashMap<RuntimeException, FailureCategory> cases = new java.util.LinkedHashMap<>();
+        cases.put(AccessDeniedException.builder().message(MARK).build(), FailureCategory.CREDENTIALS_OR_PERMISSION);
+        cases.put(status(403), FailureCategory.CREDENTIALS_OR_PERMISSION);
+        cases.put(status(401), FailureCategory.CREDENTIALS_OR_PERMISSION);
+        cases.put(ThrottlingException.builder().message(MARK).build(), FailureCategory.THROTTLING);
+        cases.put(ServiceQuotaExceededException.builder().message(MARK).build(), FailureCategory.THROTTLING);
+        cases.put(status(429), FailureCategory.THROTTLING);
+        cases.put(ModelTimeoutException.builder().message(MARK).build(), FailureCategory.TIMEOUT);
+        cases.put(ApiCallTimeoutException.create(1000L), FailureCategory.TIMEOUT);
+        cases.put(SdkClientException.builder().message(MARK).cause(new java.net.SocketTimeoutException(MARK)).build(), FailureCategory.TIMEOUT);
+        cases.put(status(504), FailureCategory.TIMEOUT);
+        cases.put(status(500), FailureCategory.SERVICE_ERROR);
+        cases.put(status(503), FailureCategory.SERVICE_ERROR);
+        cases.put(ValidationException.builder().message(MARK).build(), FailureCategory.SERVICE_ERROR);
+        cases.put(SdkClientException.create(MARK), FailureCategory.SERVICE_ERROR);
+        cases.put(new IllegalStateException(MARK), FailureCategory.SERVICE_ERROR);              // an unknown failure inside the SDK call
+        BedrockRuntimeClient sdk = mock(BedrockRuntimeClient.class);
+        AwsSdkBedrockExplanationClient client = new AwsSdkBedrockExplanationClient(sdk, "model-x");
+        cases.forEach((thrown, expected) -> {
+            when(sdk.converse(any(ConverseRequest.class))).thenThrow(thrown);
+            assertThatThrownBy(() -> client.complete("s", "u", 100)).as(thrown.getClass().getSimpleName())
+                    .isInstanceOfSatisfying(ProviderException.class, e -> assertThat(e.category()).isEqualTo(expected))
+                    .hasNoCause().hasMessage(expected.message()).message().doesNotContain("SECRET");
+        });
+    }
+
+    @Test
+    void incompleteResponsesGetTheirOwnCategory() {
+        BedrockRuntimeClient sdk = mock(BedrockRuntimeClient.class);
+        AwsSdkBedrockExplanationClient client = new AwsSdkBedrockExplanationClient(sdk, "model-x");
+        ContentBlock text = ContentBlock.fromText(VALID);
+        for (ConverseResponse bad : List.of(response(StopReason.MAX_TOKENS, text), response(StopReason.END_TURN, text, text),
+                response(StopReason.END_TURN), response(StopReason.CONTENT_FILTERED, text), ConverseResponse.builder().build())) {
+            when(sdk.converse(any(ConverseRequest.class))).thenReturn(bad);
+            assertThatThrownBy(() -> client.complete("s", "u", 100))
+                    .isInstanceOfSatisfying(ProviderException.class, e -> assertThat(e.category()).isEqualTo(FailureCategory.INCOMPLETE_RESPONSE));
+        }
+    }
+
+    @Test
+    void everyCategorySurvivesTheWorkerBoundaryWithFixedTextAndNoCause() {
+        for (FailureCategory c : FailureCategory.values()) {
+            bedrock.providerFailure = new ProviderException(c);
+            bedrock.failure = null;
+            BedrockExplanationProvider p = new BedrockExplanationProvider(bedrock, props(2000, 4096, 4));
+            assertThatThrownBy(() -> p.suggest(input())).isInstanceOfSatisfying(ProviderException.class, e -> assertThat(e.category()).isEqualTo(c))
+                    .hasNoCause().hasMessage(c.message());
+            p.shutdown();
+        }
+        // A client that throws a raw SDK exception on the worker thread is classified by type, and its message is dropped.
+        bedrock.providerFailure = null;
+        bedrock.failure = ThrottlingException.builder().message(MARK).build();
+        provider = new BedrockExplanationProvider(bedrock, props(2000, 4096, 4));
+        assertThatThrownBy(() -> provider.suggest(input())).isInstanceOfSatisfying(ProviderException.class, e -> assertThat(e.category()).isEqualTo(FailureCategory.THROTTLING))
+                .hasNoCause().message().doesNotContain("SECRET");
+        bedrock.failure = new IllegalStateException(MARK);
+        assertThatThrownBy(() -> provider.suggest(input())).isInstanceOfSatisfying(ProviderException.class, e -> assertThat(e.category()).isEqualTo(FailureCategory.SERVICE_ERROR));
+        // The provider's own failures: timeout at the deadline, invalid JSON and an oversized reply.
+        bedrock.failure = null;
+        bedrock.delayMillis = 2000;
+        BedrockExplanationProvider slow = new BedrockExplanationProvider(bedrock, props(100, 4096, 4));
+        assertThatThrownBy(() -> slow.suggest(input())).isInstanceOfSatisfying(ProviderException.class, e -> assertThat(e.category()).isEqualTo(FailureCategory.TIMEOUT));
+        slow.shutdown();
+        bedrock.delayMillis = 0;
+        for (String reply : List.of("not json", "{\"choices\":[]}", "[]")) {
+            bedrock.reply = reply;
+            assertThatThrownBy(() -> provider.suggest(input())).isInstanceOfSatisfying(ProviderException.class, e -> assertThat(e.category()).isEqualTo(FailureCategory.INVALID_JSON));
+        }
+        bedrock.reply = "";
+        assertThatThrownBy(() -> provider.suggest(input())).isInstanceOfSatisfying(ProviderException.class, e -> assertThat(e.category()).isEqualTo(FailureCategory.INCOMPLETE_RESPONSE));
+        bedrock.reply = VALID + " ".repeat(5000);
+        assertThatThrownBy(() -> provider.suggest(input())).isInstanceOfSatisfying(ProviderException.class, e -> assertThat(e.category()).isEqualTo(FailureCategory.INCOMPLETE_RESPONSE));
+    }
+
+    /** The one service log line per fallback, as the formatted text. */
+    List<String> fallbackLines() {
+        return logs.list.stream().map(ILoggingEvent::getFormattedMessage).filter(m -> m.startsWith("Explanation provider failed")).toList();
+    }
+
+    @Test
+    void theServiceLogCarriesOnlyTheFixedCategoryAndNeverAnyMarker() {
+        java.util.List<Runnable> runs = new java.util.ArrayList<>();
+        java.util.List<FailureCategory> expected = new java.util.ArrayList<>();
+        java.util.function.BiConsumer<Runnable, FailureCategory> add = (r, c) -> { runs.add(r); expected.add(c); };
+        add.accept(() -> { bedrock.failure = AccessDeniedException.builder().message(MARK).build(); explain(service(props(2000, 4096, 4))); }, FailureCategory.CREDENTIALS_OR_PERMISSION);
+        add.accept(() -> { bedrock.failure = ThrottlingException.builder().message(MARK).build(); explain(service(props(2000, 4096, 4))); }, FailureCategory.THROTTLING);
+        add.accept(() -> { bedrock.failure = status(500); explain(service(props(2000, 4096, 4))); }, FailureCategory.SERVICE_ERROR);
+        add.accept(() -> { bedrock.failure = null; bedrock.delayMillis = 2000; explain(service(props(100, 4096, 4))); bedrock.delayMillis = 0; }, FailureCategory.TIMEOUT);
+        add.accept(() -> { bedrock.failure = null; bedrock.reply = MARK + " {not json"; explain(service(props(2000, 4096, 4))); }, FailureCategory.INVALID_JSON);
+        add.accept(() -> { bedrock.reply = ""; explain(service(props(2000, 4096, 4))); }, FailureCategory.INCOMPLETE_RESPONSE);
+        add.accept(() -> { bedrock.reply = VALID.replace("total.net", "SECRET-ID-MARKER"); explain(service(props(2000, 4096, 4))); }, FailureCategory.REJECTED_EVIDENCE);
+        for (int i = 0; i < runs.size(); i++) {
+            logs.list.clear();
+            runs.get(i).run();
+            List<String> lines = fallbackLines();
+            assertThat(lines).as(expected.get(i).name()).hasSize(1);
+            assertThat(lines.get(0)).isEqualTo("Explanation provider failed (category=" + expected.get(i) + "); using the saved breakdown.");
+            for (ILoggingEvent e : logs.list) {
+                assertThat(e.getThrowableProxy()).as("no exception attached to a log event").isNull();
+                assertThat(e.getFormattedMessage() + " " + e.getArgumentArray() + " " + e.getMDCPropertyMap() + " " + e.getKeyValuePairs())
+                        .doesNotContain("SECRET").doesNotContain("3482.35").doesNotContain("Synthetic Person Name").doesNotContain("EMP-7777")
+                        .doesNotContain("AKIDTESTONLY").doesNotContain("evidenceIds").doesNotContain("choices");
+            }
+            bedrock.reply = VALID;
+            bedrock.failure = null;
+        }
+        // Labels are unchanged by categories: every one of these fell back with the same user-facing label.
+        bedrock.failure = ThrottlingException.builder().message(MARK).build();
+        assertThat(explain(service(props(2000, 4096, 4))).sample()).isEqualTo(BedrockExplanationProvider.FALLBACK_LABEL);
     }
 
     // ---- disabled by default

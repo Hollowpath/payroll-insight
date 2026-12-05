@@ -1,5 +1,6 @@
 package com.portfolio.hrpayroll.payroll.web;
 
+import com.portfolio.hrpayroll.payroll.web.ExplanationProvider.FailureCategory;
 import com.portfolio.hrpayroll.payroll.web.ExplanationProvider.ProviderException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -130,16 +131,20 @@ public class BedrockExplanationProvider implements ExplanationProvider {
             reply = call.get(timeoutMillis, TimeUnit.MILLISECONDS);
         } catch (TimeoutException e) {
             call.cancel(true);
-            throw new ProviderException("provider timed out");
+            throw new ProviderException(FailureCategory.TIMEOUT);
         } catch (InterruptedException e) {
             call.cancel(true);
             Thread.currentThread().interrupt();
             throw new ProviderException("provider interrupted");
         } catch (ExecutionException e) {
-            throw new ProviderException("provider error");                       // the cause is dropped: it could carry request or response text
+            // The worker's failure crosses the thread boundary as a CATEGORY only: a fresh exception with fixed text, the cause dropped
+            // (it could carry request or response text).
+            Throwable cause = e.getCause();
+            throw new ProviderException(cause instanceof ProviderException pe ? pe.category()
+                    : cause instanceof Exception || cause instanceof LinkageError ? BedrockFailureClassifier.classify(cause) : FailureCategory.UNCLASSIFIED);
         }
-        if (reply == null || reply.isBlank()) throw new ProviderException("empty reply");
-        if (reply.getBytes(StandardCharsets.UTF_8).length > maxResponseBytes) throw new ProviderException("reply too large");
+        if (reply == null || reply.isBlank()) throw new ProviderException(FailureCategory.INCOMPLETE_RESPONSE);
+        if (reply.getBytes(StandardCharsets.UTF_8).length > maxResponseBytes) throw new ProviderException(FailureCategory.INCOMPLETE_RESPONSE);
         return parse(reply);
     }
 
@@ -165,7 +170,7 @@ public class BedrockExplanationProvider implements ExplanationProvider {
         try {
             root = mapper.readTree(reply.strip());
         } catch (RuntimeException e) {
-            throw new ProviderException("malformed reply");                      // the parser's message can quote the reply: never forwarded
+            throw new ProviderException(FailureCategory.INVALID_JSON);                // the parser's message can quote the reply: never forwarded
         }
         if (root == null || !root.isObject() || root.size() != 1 || !root.has("choices") || !root.get("choices").isArray()) throw malformed();
         JsonNode choices = root.get("choices");
@@ -186,7 +191,7 @@ public class BedrockExplanationProvider implements ExplanationProvider {
     }
 
     private static ProviderException malformed() {
-        return new ProviderException("malformed reply");
+        return new ProviderException(FailureCategory.INVALID_JSON);
     }
 
     /** For tests and shutdown: ends the worker threads. */
