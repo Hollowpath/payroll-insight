@@ -352,6 +352,7 @@ class PayrollManagementIT extends PayrollLifecycleTestBase {
         assertThat(x.get("explanation").asText()).contains("2026-01").contains("RM 4000.00").contains("RM 517.65").contains("RM 3482.35")
                 .contains("EPF RM 440.00").contains("PCB (monthly tax deduction) RM 50.00");
         assertThat(x.get("sample").asText()).isEqualTo("Sample explanation — no AI model called.");
+        assertThat(x.has("statements")).isFalse();                  // default mode (no provider): the response shape is unchanged
         // Projection only: no identity, employer, day counts, rule identifiers or intermediates.
         assertThat(x.toString()).doesNotContain("Test Employee A").doesNotContain("2222").doesNotContain(EMPLOYEE_A_IDENTITY)
                 .doesNotContain("Example Sdn Bhd").doesNotContain("dayCounts").doesNotContain("employerContributions")

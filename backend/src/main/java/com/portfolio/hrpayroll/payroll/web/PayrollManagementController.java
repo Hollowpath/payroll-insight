@@ -30,9 +30,11 @@ import org.springframework.web.bind.annotation.RestController;
 @Tag(name = "Payroll views")
 class PayrollManagementController {
     private final PayrollManagementService service;
+    private final PayslipExplanationService explanations;
 
-    PayrollManagementController(PayrollManagementService service) {
+    PayrollManagementController(PayrollManagementService service, PayslipExplanationService explanations) {
         this.service = service;
+        this.explanations = explanations;
     }
 
     @GetMapping("/api/payroll/runs")
@@ -99,7 +101,7 @@ class PayrollManagementController {
     @Operation(summary = "A fixed-wording \"Explain my pay\" for the caller's own Paid month (no AI model is called)",
             description = "Read-only, from the saved approved revision. An unpaid month, another employee's run, a run with no result for the caller and an unknown id all return the same 404.")
     PayslipExplanationView ownPayslipExplanation(@AuthenticationPrincipal AppPrincipal principal, @PathVariable UUID runId) {
-        return service.ownPayslipExplanation(principal.employeeId(), runId);
+        return explanations.explain(principal.employeeId(), runId);
     }
 
     @GetMapping("/api/me/payslips/{runId}/compare/{comparisonRunId}")

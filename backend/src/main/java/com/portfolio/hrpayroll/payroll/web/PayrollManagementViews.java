@@ -65,7 +65,21 @@ public final class PayrollManagementViews {
      * {@code earnings} and {@code deductions} are the saved lines in display order; {@code sample} is the fixed no-model label.
      */
     public record PayslipExplanationView(UUID runId, String wageMonth, String status, String explanation, List<AmountLine> earnings,
-                                         List<AmountLine> deductions, String gross, String totalDeductions, String netPay, String sample) {}
+                                         List<AmountLine> deductions, String gross, String totalDeductions, String netPay, String sample,
+                                         @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+                                         List<ExplanationStatement> statements) {
+        /** The saved breakdown: exactly the default answer, with no provider output (the {@code statements} field is absent from the JSON). */
+        public PayslipExplanationView(UUID runId, String wageMonth, String status, String explanation, List<AmountLine> earnings,
+                                      List<AmountLine> deductions, String gross, String totalDeductions, String netPay, String sample) {
+            this(runId, wageMonth, status, explanation, earnings, deductions, gross, totalDeductions, netPay, sample, null);
+        }
+    }
+
+    /** One accepted statement: its approved type, the sentence the server rendered, and the authorized evidence it cites. */
+    public record ExplanationStatement(String type, String text, List<EvidenceRef> evidence) {}
+
+    /** A cited saved figure: the approved evidence id, its fixed label, the exact saved amount and a link the server resolved from the authorized payslip. */
+    public record EvidenceRef(String id, String label, String amount, String link) {}
 
     /**
      * "Why did my net pay change?" for two of the caller's own Paid months. {@code change} is selected minus comparison, signed, exact
