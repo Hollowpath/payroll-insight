@@ -1,7 +1,8 @@
 # Documented browser flows (payroll demonstration)
 
 These are manual, repeatable walk-throughs for a person using the local application with the **synthetic** seed accounts. They
-are **not automated end-to-end tests** and nothing in this repository has recorded them passing in a browser: the automated
+are **not automated end-to-end tests**. The only browser run recorded so far is one owner-observed sample-mode smoke test of "Explain my
+pay" (see [Recorded manual browser runs](#recorded-manual-browser-runs)); the other flows are not recorded as run in a browser. The automated
 evidence is the Vitest screen tests (mocked `fetch`) and the backend integration tests listed in [testing.md](testing.md).
 Where a flow cannot be completed with the evidence the owner has supplied, that is stated rather than worked around.
 
@@ -91,6 +92,16 @@ Created on the owner's explicit approval by `scripts/demo-db.ps1` (see the READM
 | The overtime case (WE-02) | **Seeded by re-running the demo plan after the Admin completes the year** (overtime needs a Complete year; until then it is reported "not seeded") |
 | Payslip list and PDF for a Paid month (Flow 7) | **Demonstrated end to end on `hrpayroll_demo` on 2026-11-16** (V14 applied there only, document worker on, `-OffsetDays 290`): January calculated, both declarations, submitted, approved, payment recorded through the API, seven payslips issued, one downloaded by its employee, rendered and inspected (see the plan, section 37). Requires the worker; a name outside Latin, Greek and Cyrillic stays pending by design |
 | Employee and Officer self-service empty state, role restrictions | **Possible** |
+
+## Recorded manual browser runs
+These are owner-observed, not automated, and cover only what is written here. Earlier evidence in this guide (for example the
+2026-11-16 January run through the API) is kept as history and was not a browser run.
+
+| Date | Run | Observed |
+|---|---|---|
+| 2026-12-05 | Local sample-mode smoke test of "Explain my pay" for **Synthetic Employee A's January 2026 payslip** (Bedrock disabled, as by default) | The explanation page showed **Paid** and "Sample explanation — no AI model called." Gross pay **RM 3,800.00**, total deductions **RM 454.95** and net pay **RM 3,345.05** matched the payslip and the downloaded bilingual PDF. "Back to this payslip" reopened January's details. |
+
+This single run does not cover other months, other roles, the statement view with accepted provider output, or any other flow in this guide.
 
 ## Evidence status
 | Item | Status |

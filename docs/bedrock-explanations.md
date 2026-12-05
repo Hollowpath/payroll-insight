@@ -1,7 +1,8 @@
 # Bedrock-backed "Explain my pay" (optional, off by default)
 
-Status: implemented and tested with a fake Bedrock client only. **No live AWS call has been made, no model has been activated and nothing has been
-spent.** Those are the owner's decisions.
+Status: implemented and tested offline with a fake Bedrock client. Live attempts were made. The latest recorded attempt returned HTTP 429 (see
+[Latest recorded live attempt](#latest-recorded-live-attempt-2026-12-05)); **successful live model output remains unverified and billing is
+unconfirmed.** Bedrock is **off by default**. Live calls, model activation and spending are the owner's decisions.
 
 ## What it does
 "Explain my pay" has a provider seam. With no provider (the default) the answer is the saved breakdown, labelled
@@ -27,9 +28,22 @@ those login credentials (set `AWS_PROFILE`, or use the default profile). Nothing
 ## Bounds and failure handling
 A hard in-process deadline applies even if the client hangs (the SDK call timeout is set too); the reply is capped in bytes and must be exactly
 `{"choices":[{"type":...,"evidenceIds":[...]}]}`; concurrent calls are limited, and a busy provider falls back immediately. Every failure gives the saved
-breakdown with no partial provider output. Request and response bodies are never logged: logs carry the exception class and a fixed message only.
+breakdown with no partial provider output. Request and response bodies are never logged. A failed attempt logs one line with a fixed failure category (local credential resolution failure
+vs credentials refused by AWS, timeout, throttling, other service error, incomplete response, invalid response JSON, rejected evidence) and, only for a
+service response, the numeric HTTP status, an AWS error code from a fixed allowlist and a validated request ID. Exception messages, headers,
+prompts, replies, payroll data and credentials are never logged.
 Do not enable Bedrock model invocation logging or SDK debug logging for this application.
 For HTTP 429 `ThrottlingException`, check the account's applied on-demand request and token quotas for the model in the target Region in AWS Service Quotas before retrying. The error alone does not distinguish a zero quota from temporary rate limiting.
+
+## Latest recorded live attempt (2026-12-05)
+Recorded from the owner's observation; nothing here was re-checked from the repository.
+- A single live `Converse` request to Amazon Nova Micro (`amazon.nova-micro-v1:0`) in Sydney (`ap-southeast-2`) returned **HTTP 429
+  `ThrottlingException`**.
+- The account's applied on-demand quotas for that model in that Region were both **zero** (requests per minute and tokens per minute). The
+  zero quotas are the blocker for that Sydney model, not a code fault.
+- The local API returned the saved breakdown, and its totals matched the payslip.
+- **Not verified:** any successful live model output, the real Converse reply behaviour, and the billing impact (unconfirmed).
+- Account identifiers, request IDs and credentials are deliberately not recorded in this repository.
 
 ## Before enabling (owner)
 Verify the region and model access and the data-retention terms of the chosen model/API, estimate spend against the credit ceiling, and enable the
