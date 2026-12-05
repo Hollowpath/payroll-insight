@@ -114,7 +114,8 @@ class SecurityConfig {
                         .requestMatchers(HttpMethod.GET, "/api/payroll/runs", "/api/payroll/runs/*", "/api/payroll/runs/*/employees/*",
                                 "/api/payroll/runs/*/summary.csv")
                         .hasAnyRole("ADMIN", "PAYROLL_OFFICER")
-                        .requestMatchers(HttpMethod.GET, "/api/me/payslips", "/api/me/payslips/*", "/api/me/payslips/*/document")
+                        .requestMatchers(HttpMethod.GET, "/api/me/payslips", "/api/me/payslips/*", "/api/me/payslips/*/document",
+                                "/api/me/payslips/*/explanation")
                         .hasAnyRole("EMPLOYEE", "PAYROLL_OFFICER")
                         // Payroll Step 10: the Officer declares the month-end inputs and submits; the Admin declares the
                         // unsupported wage items and sends back, approves, reopens and records payment.

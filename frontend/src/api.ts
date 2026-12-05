@@ -33,6 +33,7 @@ import type {
   NotificationList,
   OwnPayslip,
   OwnPayslipList,
+  PayslipExplanation,
   PayrollComparison,
   PayrollReadiness,
   PayrollRevisions,
@@ -176,6 +177,7 @@ export const api = {
   // Employee self-service payslips
   myPayslips: () => request<OwnPayslipList>('/me/payslips'),
   myPayslip: (runId: string) => request<OwnPayslip>(`/me/payslips/${runId}`),
+  myPayslipExplanation: (runId: string) => request<PayslipExplanation>(`/me/payslips/${runId}/explanation`),
   /** Never cached by the browser; the token travels only in the Authorization header. */
   myPayslipPdf: (runId: string) => requestBlob(`/me/payslips/${runId}/document`, { cache: 'no-store' }, 'application/pdf'),
 

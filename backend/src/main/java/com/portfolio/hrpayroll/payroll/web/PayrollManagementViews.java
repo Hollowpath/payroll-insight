@@ -58,4 +58,14 @@ public final class PayrollManagementViews {
                                  String fullName, String identitySuffix, Map<String, Object> dayCounts, Map<String, Object> earnings,
                                  Map<String, Object> deductions, String totalDeductions, String netPay,
                                  Map<String, Object> employerContributionsInformational) {}
+
+    /**
+     * The guided "Explain my pay" answer for one of the caller's own Paid months. Only what the explanation needs: no identity, employer
+     * section, day counts or intermediates. Every amount is the saved decimal string, exactly as the approved revision stored it.
+     * {@code earnings} and {@code deductions} are the saved lines in display order; {@code sample} is the fixed no-model label.
+     */
+    public record PayslipExplanationView(UUID runId, String wageMonth, String status, String explanation, List<AmountLine> earnings,
+                                         List<AmountLine> deductions, String gross, String totalDeductions, String netPay, String sample) {}
+
+    public record AmountLine(String code, String label, String amount) {}
 }

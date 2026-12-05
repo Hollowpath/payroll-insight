@@ -296,6 +296,110 @@ class PayrollManagementIT extends PayrollLifecycleTestBase {
         assertThat(OWNER_JDBC.queryForObject("select register_payload from wage_register_record where superseded_at is null", String.class)).isEqualTo(registerBefore);
     }
 
+    // ---- "Explain my pay": one guided, fixed-wording answer for one Paid payslip (no AI model)
+
+    @Test
+    void explainMyPayIsUnavailableTheSameWayForUnpaidUnknownAndNotTheCallersRun() throws Exception {
+        januaryReadyToSubmit();
+        UUID runId = OWNER_JDBC.queryForObject("select id from payroll_run", UUID.class);
+        JsonNode unpaid = get("/api/me/payslips/" + runId + "/explanation", employee, 404);
+        JsonNode unknown = get("/api/me/payslips/" + UUID.randomUUID() + "/explanation", employee, 404);
+        submit("2026-01", "x1", 200);
+        clock.set(JAN_30_1830);
+        approve("2026-01", 1, "x2", 200);
+        JsonNode approved = get("/api/me/payslips/" + runId + "/explanation", employee, 404);      // Approved is not Paid
+        var c = employeeService.create(new CreateEmployeeRequest("Test Employee C", "000000444444", LocalDate.of(1992, 4, 20), "MALAYSIAN",
+                "c@example.invalid", null, Role.EMPLOYEE, LocalDate.of(2026, 2, 2), new BigDecimal("3000.00"), TaxResidency.RESIDENT,
+                MaritalStatus.SINGLE, Dependants.NONE), TEST_ACTOR);
+        String empC = bearer(login("c@example.invalid", c.initialPassword()));
+        pay("2026-01", "2026-01-30", "x3", 200);
+        JsonNode noResult = get("/api/me/payslips/" + runId + "/explanation", empC, 404);          // Paid, but no result for this caller
+        for (JsonNode other : List.of(unknown, approved, noResult)) {
+            // The same response, not just the same status: everything but the echoed request path is identical.
+            for (String field : List.of("status", "title", "detail")) assertThat(other.get(field)).isEqualTo(unpaid.get(field));
+            assertThat(other.propertyNames()).isEqualTo(unpaid.propertyNames());
+        }
+        assertThat(unpaid.get("detail").asText()).isEqualTo("This payslip is not available.");
+        get("/api/me/payslips/" + runId + "/explanation", admin, 403);                              // the Admin has no payslip
+        // The caller comes from the token: another employee's identity in the request changes nothing.
+        mvc.perform(MockMvcRequestBuilders.get("/api/me/payslips/" + runId + "/explanation?employeeId=" + acc.employeeAId()).header("Authorization", empC))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isNotFound());
+    }
+
+    @Test
+    void explainMyPayShowsTheSavedAmountsExactlyAndFollowsNoLaterEditToTheEmployeeRecord() throws Exception {
+        paidJanuary();
+        UUID runId = OWNER_JDBC.queryForObject("select id from payroll_run", UUID.class);
+        long auditBefore = count("select count(*) from audit_event");
+        JsonNode slip = get("/api/me/payslips/" + runId, employee, 200);
+        JsonNode list = get("/api/me/payslips", employee, 200).at("/payslips/0");
+        JsonNode x = get("/api/me/payslips/" + runId + "/explanation", employee, 200);
+        // Parity with the saved payslip and the list: same exact strings, no rounding, no recomputation.
+        assertThat(x.get("wageMonth").asText()).isEqualTo("2026-01");
+        assertThat(x.get("status").asText()).isEqualTo("Paid");
+        assertThat(x.get("gross").asText()).isEqualTo("4000.00").isEqualTo(slip.at("/earnings/gross").asText());
+        assertThat(x.get("totalDeductions").asText()).isEqualTo("517.65").isEqualTo(slip.get("totalDeductions").asText());
+        assertThat(x.get("netPay").asText()).isEqualTo("3482.35").isEqualTo(slip.get("netPay").asText());
+        assertThat(new BigDecimal(x.get("netPay").asText())).isEqualByComparingTo(list.get("netPay").decimalValue());
+        assertThat(new BigDecimal(x.get("gross").asText())).isEqualByComparingTo(list.get("gross").decimalValue());
+        assertThat(new BigDecimal(x.get("totalDeductions").asText())).isEqualByComparingTo(list.get("totalDeductions").decimalValue());
+        assertThat(x.at("/earnings/0/code").asText()).isEqualTo("basicPayable");
+        assertThat(x.at("/earnings/0/amount").asText()).isEqualTo(slip.at("/earnings/basicPayable").asText());
+        for (JsonNode d : x.get("deductions")) {
+            assertThat(d.get("amount").asText()).isEqualTo(slip.at("/deductions/" + d.get("code").asText()).asText());
+        }
+        assertThat(x.get("deductions")).hasSize(5);
+        assertThat(x.get("explanation").asText()).contains("2026-01").contains("RM 4000.00").contains("RM 517.65").contains("RM 3482.35")
+                .contains("EPF RM 440.00").contains("PCB (monthly tax deduction) RM 50.00");
+        assertThat(x.get("sample").asText()).isEqualTo("Sample explanation — no AI model called.");
+        // Projection only: no identity, employer, day counts, rule identifiers or intermediates.
+        assertThat(x.toString()).doesNotContain("Test Employee A").doesNotContain("2222").doesNotContain(EMPLOYEE_A_IDENTITY)
+                .doesNotContain("Example Sdn Bhd").doesNotContain("dayCounts").doesNotContain("employerContributions")
+                .doesNotContain("ruleId").doesNotContain("annualTax").doesNotContain("597.05");
+
+        // Editing the live employee record afterwards (name, number, identity, phone, current salary) changes nothing saved.
+        String before = x.toString();
+        OWNER_JDBC.update("UPDATE employee SET full_name = 'Renamed After Payment', employee_no = 'E-CHANGED', identity_number = '999999999999', "
+                + "phone = '+60 99-999 9999' WHERE id = ?", acc.employeeAId());
+        OWNER_JDBC.update("UPDATE salary_version SET monthly_basic_salary = 9999.99 WHERE employee_id = ?", acc.employeeAId());
+        assertThat(get("/api/me/payslips/" + runId + "/explanation", employee, 200).toString()).isEqualTo(before);
+        // Read-only: asking, twice, wrote no audit event and changed no payroll row.
+        get("/api/me/payslips/" + runId + "/explanation", employee, 200);
+        assertThat(count("select count(*) from audit_event")).isEqualTo(auditBefore);
+    }
+
+    @Test
+    void explainMyPayGivesTheEmployeeAndTheOfficerEachTheirOwnAmountsForTheSameRun() throws Exception {
+        // The shared fixture pays every employee the same, so give the Officer a higher saved salary before the month is calculated.
+        OWNER_JDBC.update("UPDATE salary_version SET monthly_basic_salary = 5000.00 WHERE employee_id = ?", acc.officerId());
+        paidJanuary();
+        UUID runId = OWNER_JDBC.queryForObject("select id from payroll_run", UUID.class);
+        String path = "/api/me/payslips/" + runId;
+        JsonNode empSlip = get(path, employee, 200);
+        JsonNode offSlip = get(path, officer, 200);
+        JsonNode empX = get(path + "/explanation", employee, 200);
+        JsonNode offX = get(path + "/explanation", officer, 200);
+        // The fixture really gives the two callers distinct amounts (otherwise this test proves nothing).
+        assertThat(empSlip.at("/earnings/gross").asText()).isEqualTo("4000.00");
+        assertThat(offSlip.at("/earnings/gross").asText()).isEqualTo("5000.00");
+        assertThat(offSlip.get("netPay").asText()).isNotEqualTo(empSlip.get("netPay").asText());
+        assertThat(offSlip.get("totalDeductions").asText()).isNotEqualTo(empSlip.get("totalDeductions").asText());
+        // Each explanation is exactly that caller's own payslip: same run, different amounts, no cross-over.
+        for (var pair : List.of(java.util.Map.entry(empSlip, empX), java.util.Map.entry(offSlip, offX))) {
+            JsonNode slip = pair.getKey(), x = pair.getValue();
+            assertThat(x.get("gross").asText()).isEqualTo(slip.at("/earnings/gross").asText());
+            assertThat(x.get("totalDeductions").asText()).isEqualTo(slip.get("totalDeductions").asText());
+            assertThat(x.get("netPay").asText()).isEqualTo(slip.get("netPay").asText());
+            assertThat(x.at("/earnings/0/amount").asText()).isEqualTo(slip.at("/earnings/basicPayable").asText());
+            for (JsonNode d : x.get("deductions")) {
+                assertThat(d.get("amount").asText()).isEqualTo(slip.at("/deductions/" + d.get("code").asText()).asText());
+            }
+        }
+        assertThat(offX.toString()).isNotEqualTo(empX.toString());
+        assertThat(empX.get("explanation").asText()).contains("RM " + empSlip.get("netPay").asText()).doesNotContain(offSlip.get("netPay").asText());
+        assertThat(offX.get("explanation").asText()).contains("RM " + offSlip.get("netPay").asText()).doesNotContain(empSlip.get("netPay").asText());
+    }
+
     String csvText(String token) throws Exception {
         var res = mvc.perform(MockMvcRequestBuilders.get("/api/payroll/runs/2026-01/summary.csv").header("Authorization", token)).andReturn().getResponse();
         assertThat(res.getStatus()).isEqualTo(200);

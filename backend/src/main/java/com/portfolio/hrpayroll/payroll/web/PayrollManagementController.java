@@ -3,6 +3,7 @@ package com.portfolio.hrpayroll.payroll.web;
 import com.portfolio.hrpayroll.payroll.web.PayrollManagementViews.EmployeeBreakdownView;
 import com.portfolio.hrpayroll.payroll.web.PayrollManagementViews.OwnPayslipList;
 import com.portfolio.hrpayroll.payroll.web.PayrollManagementViews.OwnPayslipView;
+import com.portfolio.hrpayroll.payroll.web.PayrollManagementViews.PayslipExplanationView;
 import com.portfolio.hrpayroll.payroll.web.PayrollManagementViews.RunDetailView;
 import com.portfolio.hrpayroll.payroll.web.PayrollManagementViews.RunListView;
 import com.portfolio.hrpayroll.security.AppPrincipal;
@@ -81,5 +82,13 @@ class PayrollManagementController {
             description = "An unpaid month, another employee's run and an unknown id all return the same 404 (AC-VIS-1).")
     OwnPayslipView ownPayslip(@AuthenticationPrincipal AppPrincipal principal, @PathVariable UUID runId) {
         return service.ownPayslip(principal.employeeId(), runId);
+    }
+
+    @GetMapping("/api/me/payslips/{runId}/explanation")
+    @PreAuthorize("hasAnyRole('EMPLOYEE','PAYROLL_OFFICER')")
+    @Operation(summary = "A fixed-wording \"Explain my pay\" for the caller's own Paid month (no AI model is called)",
+            description = "Read-only, from the saved approved revision. An unpaid month, another employee's run, a run with no result for the caller and an unknown id all return the same 404.")
+    PayslipExplanationView ownPayslipExplanation(@AuthenticationPrincipal AppPrincipal principal, @PathVariable UUID runId) {
+        return service.ownPayslipExplanation(principal.employeeId(), runId);
     }
 }
