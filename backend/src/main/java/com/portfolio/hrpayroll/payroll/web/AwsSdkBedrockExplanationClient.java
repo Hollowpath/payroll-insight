@@ -1,5 +1,6 @@
 package com.portfolio.hrpayroll.payroll.web;
 
+import com.portfolio.hrpayroll.payroll.web.ExplanationProvider.FailureCategory;
 import com.portfolio.hrpayroll.payroll.web.ExplanationProvider.ProviderException;
 import java.time.Duration;
 import software.amazon.awssdk.auth.credentials.AwsCredentialsProvider;
@@ -64,14 +65,14 @@ public class AwsSdkBedrockExplanationClient implements BedrockExplanationClient,
                     .inferenceConfig(InferenceConfiguration.builder().maxTokens(maxOutputTokens).temperature(0f).build())
                     .build());
         } catch (RuntimeException e) {
-            throw new ProviderException("Bedrock service error");
+            throw new ProviderException(BedrockFailureClassifier.classify(e));
         }
-        if (r == null || r.stopReason() != StopReason.END_TURN) throw new ProviderException("reply did not end normally");
-        if (r.output() == null || r.output().message() == null || r.output().message().content() == null) throw new ProviderException("empty reply");
+        if (r == null || r.stopReason() != StopReason.END_TURN) throw new ProviderException(FailureCategory.INCOMPLETE_RESPONSE);
+        if (r.output() == null || r.output().message() == null || r.output().message().content() == null) throw new ProviderException(FailureCategory.INCOMPLETE_RESPONSE);
         var blocks = r.output().message().content();
-        if (blocks.size() != 1) throw new ProviderException("unexpected reply content");
+        if (blocks.size() != 1) throw new ProviderException(FailureCategory.INCOMPLETE_RESPONSE);
         ContentBlock only = blocks.get(0);
-        if (only.type() != ContentBlock.Type.TEXT || only.text() == null) throw new ProviderException("unexpected reply content");
+        if (only.type() != ContentBlock.Type.TEXT || only.text() == null) throw new ProviderException(FailureCategory.INCOMPLETE_RESPONSE);
         return only.text();
     }
 

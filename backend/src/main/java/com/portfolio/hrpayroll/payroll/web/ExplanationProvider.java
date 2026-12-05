@@ -35,9 +35,47 @@ public interface ExplanationProvider {
 
     record Suggestion(List<Choice> choices) {}
 
+    /**
+     * Why a provider attempt did not produce usable output: a fixed, closed set, safe to log. Derived from exception types and known response
+     * states, never from message text. {@code UNCLASSIFIED} covers everything else (a busy provider, a failing test fake, an unknown bug).
+     */
+    enum FailureCategory {
+        CREDENTIALS_OR_PERMISSION("credentials or permission refused"),
+        TIMEOUT("provider timed out"),
+        THROTTLING("provider throttled"),
+        SERVICE_ERROR("Bedrock service error"),
+        INCOMPLETE_RESPONSE("incomplete response"),
+        INVALID_JSON("invalid response JSON"),
+        REJECTED_EVIDENCE("rejected evidence"),
+        UNCLASSIFIED("provider error");
+
+        private final String message;
+
+        FailureCategory(String message) {
+            this.message = message;
+        }
+
+        String message() {
+            return message;
+        }
+    }
+
+    /** A failed attempt. The message is fixed text per category (or a fixed phrase for UNCLASSIFIED); it never carries SDK, prompt or reply text. */
     class ProviderException extends Exception {
+        private final FailureCategory category;
+
         public ProviderException(String message) {
             super(message);
+            this.category = FailureCategory.UNCLASSIFIED;
+        }
+
+        public ProviderException(FailureCategory category) {
+            super(category.message());
+            this.category = category;
+        }
+
+        public FailureCategory category() {
+            return category;
         }
     }
 }
