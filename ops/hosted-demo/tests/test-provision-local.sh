@@ -20,10 +20,13 @@ wp() { command -v cygpath >/dev/null 2>&1 && cygpath -m "$1" || printf '%s' "$1"
 
 start_pg() { # name [extra postgres -c options]  -> CT
   CT="hrp-prov-$$-$1"; shift; CTS+=("$CT")
-  docker run -d --name "$CT" -e POSTGRES_PASSWORD=synthetic-not-a-secret "$PG_IMAGE" -c shared_preload_libraries=pg_stat_statements -c pg_stat_statements.track_utility="${TRACK:-off}" \
+  docker run -d --name "$CT" -e POSTGRES_PASSWORD=synthetic-not-a-secret "$PG_IMAGE" -c shared_preload_libraries="$([ -n "${NOPRELOAD:-}" ] || echo pg_stat_statements)" -c pg_stat_statements.track_utility="${TRACK:-off}" \
     -c log_statement=none -c log_min_error_statement=panic "$@" >/dev/null || return 1
-  local i; for i in $(seq 1 60); do [ "$(docker exec "$CT" psql -U postgres -d postgres -Atqc "show shared_preload_libraries" 2>/dev/null)" = pg_stat_statements ] && break; sleep 1; done
-  docker exec "$CT" psql -U postgres -d postgres -qc "CREATE EXTENSION pg_stat_statements" >/dev/null && docker exec -u root "$CT" mkdir -p /sec && sleep 1
+  local i; for i in $(seq 1 60); do
+    docker exec "$CT" pg_isready -h 127.0.0.1 -q || { sleep 1; continue; }; if [ -n "${NOPRELOAD:-}" ]; then break
+    else [ "$(docker exec "$CT" psql -U postgres -d postgres -Atqc "show shared_preload_libraries" 2>/dev/null)" = pg_stat_statements ] && break; fi; sleep 1; done
+  [ -n "${NO_EXT:-}" ] || docker exec "$CT" psql -U postgres -d postgres -qc "CREATE EXTENSION pg_stat_statements" >/dev/null || return 1   # NO_EXT: start with the audit views ABSENT
+  docker exec -u root "$CT" mkdir -p /sec && sleep 1
 }
 
 # one stage run: fresh container, fresh /run/hrp-like tree, the real functions evaluated from $HS
@@ -48,16 +51,16 @@ run_case() { # label  [ENV=value ...]  -> OUT (stdout+stderr), REPORT (report-pr
       [ "${TEST_DROP_CANARY:-}" = yes ] && [ "$*" = "-Atq -F, -f -" ] && rm -f "$H/sec/canary"
       docker exec -u root "$CT" sh -c 'rm -rf /sec/*' >/dev/null 2>&1; docker cp "$(wp "$H/sec")/." "$CT:/sec" >/dev/null 2>&1
       cat "$H/sec/"* >> "$SEEN" 2>/dev/null
-      if [ -n "${TEST_AUDIT_MODE:-}" ] && [ "$*" = "-Atq -F, -f -" ]; then   # call 1 = the baseline snapshot, call 2 = the audit
+      if [ -n "${TEST_AUDIT_MODE:-}" ] && [ "$*" = "-Atq -F, -f -" ]; then   # call 1 = view setup, call 2 = the baseline snapshot, call 3 = the audit
         local n=$(( $(cat "$W/calls-$CT" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$W/calls-$CT"
         case "$TEST_AUDIT_MODE:$n" in
-          basefail:1) cat >/dev/null; echo "ERROR:  synthetic baseline failure" >&2; return 3;;
-          sqlerr:2) cat >/dev/null; printf 'ERROR:  invalid input %s
+          basefail:2) cat >/dev/null; echo "ERROR:  synthetic baseline failure" >&2; return 3;;
+          sqlerr:3) cat >/dev/null; printf 'ERROR:  invalid input %s
 LINE 1: CREATE ROLE canary_probe LOGIN PASSWORD '"'"'x'"'"'
 ' "$(cat "$H/sec/mig_pw")" >&2; return 3;;
-          nocounter:2) docker exec -i -e PGDATABASE="$d" "$CT" psql -U "$u" "$@" | grep -v '^dealloc,'; return 0;;
-          evict:2) for i in $(seq 1 150); do echo "select $(seq -s, 1 "$i");"; done | docker exec -i "$CT" psql -U postgres -d postgres -q -f - >/dev/null;;
-          reset:2) docker exec "$CT" psql -U postgres -d postgres -qc "select pg_stat_statements_reset()" >/dev/null;;
+          nocounter:3) docker exec -i -e PGDATABASE="$d" "$CT" psql -U "$u" "$@" | grep -v '^dealloc,'; return 0;;
+          evict:3) for i in $(seq 1 150); do echo "select $(seq -s, 1 "$i");"; done | docker exec -i "$CT" psql -U postgres -d postgres -q -f - >/dev/null;;
+          reset:3) docker exec "$CT" psql -U postgres -d postgres -qc "select pg_stat_statements_reset()" >/dev/null;;
         esac
       fi
       docker exec -i -e PGDATABASE="$d" "$CT" psql -U "$u" "$@"; }
@@ -132,10 +135,8 @@ yes_ "eviction counter absent from the audit result: INCONCLUSIVE (no-counter), 
 " "$REPORT" | grep -q "INCONCLUSIVE (evicted)"'
 yes_ "(no counter) startup stays blocked, no secret, no statement text" 'blocked'
 TEST_AUDIT_MODE=basefail run_case basefail
-yes_ "baseline read failed: INCONCLUSIVE (no-counter), before=missing" 'printf "%s
-" "$REPORT" | grep -q "^FAIL pg_stat_statements INCONCLUSIVE (no-counter)" && printf "%s
-" "$REPORT" | grep -q "evictions: before=missing"'
-yes_ "(baseline failed) startup stays blocked, no secret, no statement text" 'blocked'
+yes_ "baseline read failed: the stage STOPS before any password (FAIL baseline, no step 0, no secret file, stage never returns)" 'printf "%s\n" "$REPORT" | grep -q "^FAIL pg_stat_statements baseline -- refusing to send passwords; query query-failed, evictions=missing, stats_reset=missing" && ! printf "%s\n" "$REPORT" | grep -q "^PASS step 0" && [ ! -e "$W/basefail/H/sec/mig_pw" ] && ! printf "%s" "$OUT" | grep -q "STAGE-RETURNED"'
+yes_ "(baseline failed) no secret value, no statement text" '[ "$(leaks)" = 0 ] && [ "$(statement_text)" = 0 ]'
 TEST_AUDIT_MODE=sqlerr run_case sqlerr
 yes_ "SQL error whose FIRST line holds the migration password: query-failed and the line is withheld" 'printf "%s
 " "$REPORT" | grep -q "^FAIL pg_stat_statements INCONCLUSIVE (query-failed) -- exit 3: (message withheld: it contains a secret)"'
@@ -147,6 +148,15 @@ yes_ "statistics reset during the run: INCONCLUSIVE (reset), both timestamps sho
 " "$REPORT" | grep -q "^FAIL pg_stat_statements INCONCLUSIVE (reset)" && printf "%s
 " "$REPORT" | grep -Eq "stats_reset: before=[0-9]+ after=[0-9]+"'
 yes_ "(reset) startup stays blocked, no secret, no statement text" 'blocked'
+echo "=== 4. the audit views start ABSENT in the hosted audit database (the second live run's failure)"
+NO_EXT=1 run_case noext
+yes_ "extension absent: provisioning CREATEs it as the master, reads both views and passes BEFORE any password" 'printf "%s\n" "$REPORT" | grep -q "^PASS pg_stat_statements and pg_stat_statements_info exist and are readable in the audit database before any password-bearing SQL"'
+yes_ "the setup line comes before the baseline, step 0 and every password line" 'n(){ printf "%s\n" "$REPORT" | grep -n "$1" | head -1 | cut -d: -f1; }; a="$(n "views\|pg_stat_statements_info exist")"; b="$(n "^PASS pg_stat_statements baseline read")"; c="$(n "^PASS step 0")"; [ -n "$a" ] && [ -n "$b" ] && [ -n "$c" ] && [ "$a" -lt "$b" ] && [ "$b" -lt "$c" ]'
+yes_ "the whole stage then runs clean: no FAIL, audit PASS with a before/after baseline, FAILED=0" '! printf "%s\n" "$REPORT" | grep -q "^FAIL" && printf "%s\n" "$REPORT" | grep -q "^PASS pg_stat_statements holds no.*evictions: before=0 after=0" && printf "%s" "$OUT" | grep -q "^FAILED-FLAG=0"'
+yes_ "(extension absent) no secret value, no statement text" '[ "$(leaks)" = 0 ] && [ "$(statement_text)" = 0 ]'
+NOPRELOAD=1 NO_EXT=1 run_case nopreload
+yes_ "library not preloaded and no extension: the stage STOPS before any password (setup-failed, first error line only)" 'printf "%s\n" "$REPORT" | grep -q "^FAIL pg_stat_statements setup (setup-failed) -- refusing to send passwords; exit [0-9]*: " && ! printf "%s\n" "$REPORT" | grep -q "^PASS step 0" && [ ! -e "$W/nopreload/H/sec/mig_pw" ] && ! printf "%s" "$OUT" | grep -q "STAGE-RETURNED"'
+yes_ "(not preloaded) no secret value, no statement text" '[ "$(leaks)" = 0 ] && [ "$(statement_text)" = 0 ]'
 echo "--- static: the cause of each failure"
 yes_ "cause 1: the audit probes /sec/canary and the provision stage now creates it (and scans it)" 'grep -q "cat /sec/canary" "$REH/probe-lib.sh" && grep -q "sec/canary" "$OPS/host-stages.sh" && grep -q "maint_pw canary; do" "$OPS/host-stages.sh"'
 yes_ "cause 2: run.env (ids only, an *.env file in /run/hrp) is now removed with the other files" 'grep -q "\"\$H/run.env\"" "$OPS/host-stages.sh"'
