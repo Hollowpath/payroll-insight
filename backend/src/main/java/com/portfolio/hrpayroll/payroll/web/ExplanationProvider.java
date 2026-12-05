@@ -40,7 +40,8 @@ public interface ExplanationProvider {
      * states, never from message text. {@code UNCLASSIFIED} covers everything else (a busy provider, a failing test fake, an unknown bug).
      */
     enum FailureCategory {
-        CREDENTIALS_OR_PERMISSION("credentials or permission refused"),
+        CREDENTIALS_UNRESOLVED("local credential resolution failed"),          // this JVM could not obtain credentials: no request reached AWS
+        CREDENTIALS_OR_PERMISSION("credentials or permission refused"),       // AWS answered and refused
         TIMEOUT("provider timed out"),
         THROTTLING("provider throttled"),
         SERVICE_ERROR("Bedrock service error"),
@@ -60,18 +61,59 @@ public interface ExplanationProvider {
         }
     }
 
+    /**
+     * The only service-response facts ever kept from a failure, each validated on construction whatever its source: a numeric HTTP status, an
+     * AWS error code from a fixed allowlist, and a bounded request id of letters, digits and hyphens. Anything else becomes null.
+     */
+    record FailureDetail(Integer httpStatus, String errorCode, String requestId) {
+        static final Set<String> KNOWN_CODES = Set.of("AccessDeniedException", "ExpiredTokenException", "UnrecognizedClientException",
+                "InvalidSignatureException", "IncompleteSignature", "MissingAuthenticationToken", "InvalidClientTokenId", "ThrottlingException",
+                "TooManyRequestsException", "ServiceQuotaExceededException", "ModelTimeoutException", "ModelNotReadyException",
+                "ModelErrorException", "ValidationException", "ResourceNotFoundException", "InternalServerException",
+                "ServiceUnavailableException", "RequestTimeout");
+        private static final java.util.regex.Pattern REQUEST_ID = java.util.regex.Pattern.compile("[A-Za-z0-9-]{8,64}");
+
+        public FailureDetail {
+            httpStatus = httpStatus != null && httpStatus >= 100 && httpStatus <= 599 ? httpStatus : null;
+            errorCode = errorCode != null && KNOWN_CODES.contains(errorCode) ? errorCode : null;
+            requestId = requestId != null && REQUEST_ID.matcher(requestId).matches() ? requestId : null;
+        }
+
+        boolean isEmpty() {
+            return httpStatus == null && errorCode == null && requestId == null;
+        }
+
+        /** ", httpStatus=403, errorCode=AccessDeniedException, requestId=..." for the parts present; safe by construction. */
+        String describe() {
+            return (httpStatus == null ? "" : ", httpStatus=" + httpStatus) + (errorCode == null ? "" : ", errorCode=" + errorCode)
+                    + (requestId == null ? "" : ", requestId=" + requestId);
+        }
+    }
+
     /** A failed attempt. The message is fixed text per category (or a fixed phrase for UNCLASSIFIED); it never carries SDK, prompt or reply text. */
     class ProviderException extends Exception {
         private final FailureCategory category;
+        private final FailureDetail detail;
 
         public ProviderException(String message) {
             super(message);
             this.category = FailureCategory.UNCLASSIFIED;
+            this.detail = null;
         }
 
         public ProviderException(FailureCategory category) {
+            this(category, null);
+        }
+
+        public ProviderException(FailureCategory category, FailureDetail detail) {
             super(category.message());
             this.category = category;
+            this.detail = detail == null || detail.isEmpty() ? null : detail;
+        }
+
+        /** Validated service-response facts, or null (always null for a local failure). */
+        public FailureDetail detail() {
+            return detail;
         }
 
         public FailureCategory category() {

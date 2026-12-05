@@ -34,6 +34,12 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
 import com.portfolio.hrpayroll.payroll.web.ExplanationProvider.FailureCategory;
+import com.portfolio.hrpayroll.payroll.web.ExplanationProvider.FailureDetail;
+import java.io.ByteArrayInputStream;
+import java.nio.charset.StandardCharsets;
+import software.amazon.awssdk.awscore.exception.AwsErrorDetails;
+import software.amazon.awssdk.http.AbortableInputStream;
+import software.amazon.awssdk.http.SdkHttpResponse;
 import software.amazon.awssdk.core.exception.ApiCallTimeoutException;
 import software.amazon.awssdk.core.exception.SdkClientException;
 import software.amazon.awssdk.services.bedrockruntime.model.AccessDeniedException;
@@ -622,7 +628,8 @@ class BedrockExplanationProviderTest {
             runs.get(i).run();
             List<String> lines = fallbackLines();
             assertThat(lines).as(expected.get(i).name()).hasSize(1);
-            assertThat(lines.get(0)).isEqualTo("Explanation provider failed (category=" + expected.get(i) + "); using the saved breakdown.");
+            String metadata = expected.get(i) == FailureCategory.SERVICE_ERROR ? ", httpStatus=500" : "";       // the one case built with a status
+            assertThat(lines.get(0)).isEqualTo("Explanation provider failed (category=" + expected.get(i) + metadata + "); using the saved breakdown.");
             for (ILoggingEvent e : logs.list) {
                 assertThat(e.getThrowableProxy()).as("no exception attached to a log event").isNull();
                 assertThat(e.getFormattedMessage() + " " + e.getArgumentArray() + " " + e.getMDCPropertyMap() + " " + e.getKeyValuePairs())
@@ -635,6 +642,157 @@ class BedrockExplanationProviderTest {
         // Labels are unchanged by categories: every one of these fell back with the same user-facing label.
         bedrock.failure = ThrottlingException.builder().message(MARK).build();
         assertThat(explain(service(props(2000, 4096, 4))).sample()).isEqualTo(BedrockExplanationProvider.FALLBACK_LABEL);
+    }
+
+    // ---- local credential failure vs service response, and the safe metadata kept from a response
+
+    static final String REQUEST_ID = "7c9d1e52-3b0a-4f66-9a1e-5d2c8f0b6a11";
+
+    /** A transport that answers every request with a fixed HTTP status, headers and a body full of markers. Nothing leaves the process. */
+    static class StatusTransport extends FailingTransport {
+        final int status;
+        final String errorType, requestId;
+
+        StatusTransport(int status, String errorType, String requestId) {
+            this.status = status;
+            this.errorType = errorType;
+            this.requestId = requestId;
+        }
+
+        @Override
+        public ExecutableHttpRequest prepareRequest(HttpExecuteRequest request) {
+            return new ExecutableHttpRequest() {
+                @Override
+                public HttpExecuteResponse call() {
+                    attempts.incrementAndGet();
+                    byte[] body = ("{\"message\":\"" + MARK + "\"}").getBytes(StandardCharsets.UTF_8);
+                    SdkHttpResponse.Builder r = SdkHttpResponse.builder().statusCode(status).putHeader("Content-Type", "application/json")
+                            .putHeader("Content-Length", String.valueOf(body.length)).putHeader("x-amzn-ErrorMessage", MARK);
+                    if (errorType != null) r.putHeader("x-amzn-ErrorType", errorType);
+                    if (requestId != null) r.putHeader("x-amzn-RequestId", requestId);
+                    return HttpExecuteResponse.builder().response(r.build()).responseBody(AbortableInputStream.create(new ByteArrayInputStream(body))).build();
+                }
+
+                @Override
+                public void abort() {}
+            };
+        }
+    }
+
+    ProviderException realSdkFailure(SdkHttpClient transport, software.amazon.awssdk.auth.credentials.AwsCredentialsProvider credentials) {
+        BedrockRuntimeClient sdk = AwsSdkBedrockExplanationClient.build("us-east-1", Duration.ofSeconds(5), transport, credentials);
+        try {
+            new AwsSdkBedrockExplanationClient(sdk, "model-x").complete("sys", "usr", 100);
+            throw new AssertionError("expected a failure");
+        } catch (ProviderException e) {
+            return e;
+        } finally {
+            sdk.close();
+        }
+    }
+
+    @Test
+    void aLocalCredentialResolutionFailureIsNotAServiceResponse() {
+        StatusTransport transport = new StatusTransport(200, null, null);
+        ProviderException e = realSdkFailure(transport, () -> { throw SdkClientException.create(MARK + " could not load credentials"); });
+        assertThat(e.category()).isEqualTo(FailureCategory.CREDENTIALS_UNRESOLVED);
+        assertThat(e.detail()).isNull();                                                                    // there is no response to describe
+        assertThat(e).hasNoCause().hasMessage(FailureCategory.CREDENTIALS_UNRESOLVED.message());
+        assertThat(transport.attempts).hasValue(0);                                                         // nothing was sent
+        // An AWS refusal, by contrast, is a service response with its own category.
+        assertThat(FailureCategory.CREDENTIALS_UNRESOLVED).isNotEqualTo(FailureCategory.CREDENTIALS_OR_PERMISSION);
+    }
+
+    @Test
+    void aServiceDenialKeepsOnlyTheStatusAnAllowlistedCodeAndAValidRequestId() {
+        StatusTransport transport = new StatusTransport(403, "AccessDeniedException", REQUEST_ID);
+        ProviderException e = realSdkFailure(transport, TEST_CREDENTIALS);
+        assertThat(e.category()).isEqualTo(FailureCategory.CREDENTIALS_OR_PERMISSION);
+        assertThat(e.detail()).isEqualTo(new FailureDetail(403, "AccessDeniedException", REQUEST_ID));
+        assertThat(e).hasNoCause().message().doesNotContain("SECRET");
+        assertThat(transport.attempts).hasValue(1);
+
+        // An unrecognized error code and an unvalidated request id are dropped; the numeric status stays.
+        for (String badId : new String[] {"SECRET id with spaces", "x".repeat(65), "short", "id;DROP", "a\tb-12345678"}) {
+            ProviderException odd = realSdkFailure(new StatusTransport(403, "SECRET-ERROR-CODE", badId), TEST_CREDENTIALS);
+            assertThat(odd.detail()).isEqualTo(new FailureDetail(403, null, null));
+        }
+        ProviderException throttled = realSdkFailure(new StatusTransport(429, "ThrottlingException", REQUEST_ID), TEST_CREDENTIALS);
+        assertThat(throttled.category()).isEqualTo(FailureCategory.THROTTLING);
+        assertThat(throttled.detail()).isEqualTo(new FailureDetail(429, "ThrottlingException", REQUEST_ID));
+    }
+
+    @Test
+    void detailValuesAreValidatedWhateverTheirSource() {
+        assertThat(new FailureDetail(99, "AccessDeniedException", REQUEST_ID)).isEqualTo(new FailureDetail(null, "AccessDeniedException", REQUEST_ID));
+        assertThat(new FailureDetail(600, null, null).isEmpty()).isTrue();
+        assertThat(new FailureDetail(null, "NotAwsCode " + MARK, MARK).isEmpty()).isTrue();
+        assertThat(new FailureDetail(500, null, "A".repeat(64)).requestId()).hasSize(64);
+        assertThat(new ProviderException(FailureCategory.SERVICE_ERROR, new FailureDetail(null, null, null)).detail()).isNull();
+        for (String code : FailureDetail.KNOWN_CODES) assertThat(new FailureDetail(null, code, null).errorCode()).isEqualTo(code);
+    }
+
+    @Test
+    void theSafeMetadataSurvivesTheWorkerBoundaryButNothingElseDoes() {
+        FailureDetail detail = new FailureDetail(403, "AccessDeniedException", REQUEST_ID);
+        bedrock.providerFailure = new ProviderException(FailureCategory.CREDENTIALS_OR_PERMISSION, detail);
+        provider = new BedrockExplanationProvider(bedrock, props(2000, 4096, 4));
+        assertThatThrownBy(() -> provider.suggest(input())).isInstanceOfSatisfying(ProviderException.class, e -> {
+            assertThat(e.category()).isEqualTo(FailureCategory.CREDENTIALS_OR_PERMISSION);
+            assertThat(e.detail()).isEqualTo(detail);
+        }).hasNoCause();
+        // A raw service exception thrown on the worker is reduced to the same safe facts, with its message and other details dropped.
+        bedrock.providerFailure = null;
+        bedrock.failure = AccessDeniedException.builder().message(MARK).statusCode(403).requestId(REQUEST_ID)
+                .awsErrorDetails(AwsErrorDetails.builder().errorCode("AccessDeniedException").errorMessage(MARK).serviceName(MARK).build()).build();
+        assertThatThrownBy(() -> provider.suggest(input())).isInstanceOfSatisfying(ProviderException.class, e -> assertThat(e.detail()).isEqualTo(detail))
+                .hasNoCause().message().doesNotContain("SECRET");
+        // A local failure that crosses the worker has no detail.
+        bedrock.failure = null;
+        bedrock.providerFailure = new ProviderException(FailureCategory.CREDENTIALS_UNRESOLVED);
+        assertThatThrownBy(() -> provider.suggest(input())).isInstanceOfSatisfying(ProviderException.class, e -> {
+            assertThat(e.category()).isEqualTo(FailureCategory.CREDENTIALS_UNRESOLVED);
+            assertThat(e.detail()).isNull();
+        });
+    }
+
+    @Test
+    void theServiceLogShowsLocalVersusServiceDenialsAndNeverAMarker() {
+        root.setLevel(Level.INFO);                                                                           // production's level: the SDK's own DEBUG output is off (and documented as never to be enabled)
+        FailureDetail detail = new FailureDetail(403, "AccessDeniedException", REQUEST_ID);
+        String expectedService = "Explanation provider failed (category=CREDENTIALS_OR_PERMISSION, httpStatus=403, errorCode=AccessDeniedException, requestId="
+                + REQUEST_ID + "); using the saved breakdown.";
+        String expectedLocal = "Explanation provider failed (category=CREDENTIALS_UNRESOLVED); using the saved breakdown.";
+        // The whole path with a real SDK client: service denial, then a local credential failure, each ending in the saved breakdown.
+        for (boolean local : new boolean[] {false, true}) {
+            logs.list.clear();
+            BedrockRuntimeClient sdk = AwsSdkBedrockExplanationClient.build("us-east-1", Duration.ofSeconds(5),
+                    new StatusTransport(403, "AccessDeniedException", REQUEST_ID), local ? () -> { throw new IllegalStateException(MARK); } : TEST_CREDENTIALS);
+            BedrockExplanationProvider p = new BedrockExplanationProvider(new AwsSdkBedrockExplanationClient(sdk, "model-x"), props(3000, 4096, 4));
+            provider = p;
+            DefaultListableBeanFactory f = new DefaultListableBeanFactory();
+            f.registerSingleton("provider", p);
+            when(management.ownPayslip(any(), any())).thenReturn(PayslipExplanationServiceTest.slip());
+            PayslipExplanationView v = explain(new PayslipExplanationService(management, f.getBeanProvider(ExplanationProvider.class)));
+            sdk.close();
+            assertThat(v.sample()).isEqualTo(BedrockExplanationProvider.FALLBACK_LABEL);                    // user-facing label unchanged
+            assertThat(fallbackLines()).containsExactly(local ? expectedLocal : expectedService);
+            for (ILoggingEvent e : logs.list) {
+                assertThat(e.getThrowableProxy()).isNull();
+                assertThat(e.getFormattedMessage() + " " + e.getMDCPropertyMap() + " " + e.getKeyValuePairs()).doesNotContain("SECRET")
+                        .doesNotContain("3482.35").doesNotContain("Synthetic Person Name").doesNotContain("EMP-7777").doesNotContain("AKIDTESTONLY")
+                        .doesNotContain("synthetic-test-secret").doesNotContain("evidenceIds");
+            }
+            // The application's own events (the SDK's debug lines at this test's forced DEBUG level list header NAMES only, and are off in production).
+            assertThat(logs.list.stream().filter(e -> e.getLoggerName().startsWith("com.portfolio")).map(ILoggingEvent::getFormattedMessage))
+                    .allSatisfy(m -> assertThat(m).doesNotContain("x-amzn").doesNotContain("Content-Type").doesNotContain("Authorization"));
+        }
+        // A fake that throws a hostile detail still logs only validated parts.
+        logs.list.clear();
+        bedrock.providerFailure = new ProviderException(FailureCategory.SERVICE_ERROR, new FailureDetail(503, "SECRET-CODE", "SECRET request id"));
+        explain(service(props(2000, 4096, 4)));
+        assertThat(fallbackLines()).containsExactly("Explanation provider failed (category=SERVICE_ERROR, httpStatus=503); using the saved breakdown.");
+        assertThat(detail.describe()).doesNotContain("SECRET");
     }
 
     // ---- disabled by default

@@ -3,7 +3,12 @@ package com.portfolio.hrpayroll.payroll.web;
 import com.portfolio.hrpayroll.payroll.web.ExplanationProvider.FailureCategory;
 import com.portfolio.hrpayroll.payroll.web.ExplanationProvider.ProviderException;
 import java.time.Duration;
+import java.util.concurrent.CompletableFuture;
+import software.amazon.awssdk.auth.credentials.AwsCredentials;
 import software.amazon.awssdk.auth.credentials.AwsCredentialsProvider;
+import software.amazon.awssdk.auth.credentials.DefaultCredentialsProvider;
+import software.amazon.awssdk.identity.spi.AwsCredentialsIdentity;
+import software.amazon.awssdk.identity.spi.ResolveIdentityRequest;
 import software.amazon.awssdk.awscore.retry.AwsRetryStrategy;
 import software.amazon.awssdk.http.SdkHttpClient;
 import software.amazon.awssdk.regions.Region;
@@ -50,8 +55,33 @@ public class AwsSdkBedrockExplanationClient implements BedrockExplanationClient,
                 .region(Region.of(region))
                 .overrideConfiguration(c -> c.apiCallTimeout(timeout).apiCallAttemptTimeout(timeout).retryStrategy(AwsRetryStrategy.doNotRetry()));
         if (http != null) b.httpClient(http);
-        if (credentials != null) b.credentialsProvider(credentials);
+        // The default chain is unchanged; it is only wrapped so a LOCAL failure to resolve credentials is told apart from an AWS refusal.
+        b.credentialsProvider(new LocalFailureMarking(credentials != null ? credentials : DefaultCredentialsProvider.create()));
         return b.build();
+    }
+
+    /** Delegates to the real provider and turns any failure into the fixed, message-free {@link BedrockFailureClassifier.LocalCredentialFailure}. */
+    private record LocalFailureMarking(AwsCredentialsProvider delegate) implements AwsCredentialsProvider {
+        @Override
+        public AwsCredentials resolveCredentials() {
+            try {
+                return delegate.resolveCredentials();
+            } catch (RuntimeException e) {
+                throw new BedrockFailureClassifier.LocalCredentialFailure();
+            }
+        }
+
+        @Override
+        public CompletableFuture<AwsCredentialsIdentity> resolveIdentity(ResolveIdentityRequest request) {
+            try {
+                return delegate.resolveIdentity(request).<AwsCredentialsIdentity>handle((identity, error) -> {
+                    if (error != null) throw new BedrockFailureClassifier.LocalCredentialFailure();
+                    return identity;
+                });
+            } catch (RuntimeException e) {
+                throw new BedrockFailureClassifier.LocalCredentialFailure();
+            }
+        }
     }
 
     @Override
@@ -65,7 +95,7 @@ public class AwsSdkBedrockExplanationClient implements BedrockExplanationClient,
                     .inferenceConfig(InferenceConfiguration.builder().maxTokens(maxOutputTokens).temperature(0f).build())
                     .build());
         } catch (RuntimeException e) {
-            throw new ProviderException(BedrockFailureClassifier.classify(e));
+            throw BedrockFailureClassifier.toException(e);
         }
         if (r == null || r.stopReason() != StopReason.END_TURN) throw new ProviderException(FailureCategory.INCOMPLETE_RESPONSE);
         if (r.output() == null || r.output().message() == null || r.output().message().content() == null) throw new ProviderException(FailureCategory.INCOMPLETE_RESPONSE);
