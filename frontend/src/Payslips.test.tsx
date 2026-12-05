@@ -272,6 +272,100 @@ describe('Explain my pay (one guided, fixed-wording question)', () => {
     expect(await screen.findByRole('heading', { name: 'Payslip details' })).toBeInTheDocument();
   });
 
+  const ACCEPTED = 'AI-assisted explanation — an Amazon Bedrock model chose which saved figures to show. The wording, amounts and links come from your saved payslip, not from the model.';
+  const link = `/payslips?payslip=${RUN}`;
+  const withStatements = {
+    ...explanation, sample: ACCEPTED,
+    explanation: 'Gross pay for 2026-01: Basic pay payable RM 4000.00; Gross pay RM 4000.00. Net pay for 2026-01: Net pay RM 3482.35.',
+    statements: [
+      { type: 'GROSS_PAY_COMPOSITION', text: 'Gross pay for 2026-01: Basic pay payable RM 4000.00; Gross pay RM 4000.00.',
+        evidence: [{ id: 'earn.basicPayable', label: 'Basic pay payable', amount: '4000.00', link }, { id: 'total.gross', label: 'Gross pay', amount: '4000.00', link }] },
+      { type: 'NET_PAY_SUMMARY', text: 'Net pay for 2026-01: Net pay RM 3482.35.',
+        evidence: [{ id: 'total.net', label: 'Net pay', amount: '3482.35', link: 'https://example.invalid/steal' }] },
+    ],
+  };
+
+  it('shows server-rendered statements with their evidence, shows the explanation once, and follows only the authorized payslip route', async () => {
+    const calls = mockApi(routes(() => ({ status: 200, body: withStatements })));
+    const user = start('/payslips');
+    await signIn(user);
+    await user.click(await screen.findByRole('button', { name: 'View details for 2026-01' }));
+    await user.click(await screen.findByRole('link', { name: 'Explain my pay' }));
+    const page = (await screen.findByRole('heading', { name: 'Explain my pay' })).closest('section')!;
+    expect(screen.getByRole('note')).toHaveTextContent(ACCEPTED);
+    expect(screen.queryByText(/no AI model called/)).not.toBeInTheDocument();
+    const list = within(page).getByRole('list', { name: 'Explanation' });
+    expect(within(list).getAllByText(/Gross pay for 2026-01:/)).toHaveLength(1);
+    expect(within(list).getAllByText(/Net pay for 2026-01:/)).toHaveLength(1);
+    // The combined explanation string is not rendered a second time.
+    expect(within(page).queryByText(withStatements.explanation)).not.toBeInTheDocument();
+    // Evidence amounts are exactly what the server returned.
+    const cited = within(page).getAllByRole('list', { name: 'Saved figures cited' });
+    expect(cited).toHaveLength(2);
+    expect(cited[0]).toHaveTextContent('Basic pay payable: RM 4000.00');
+    expect(cited[0]).toHaveTextContent('Gross pay: RM 4000.00');
+    expect(cited[1]).toHaveTextContent('Net pay: RM 3482.35');
+    // Only the link to this payslip's own route is a link; a foreign link from the response is shown as text only.
+    expect(within(cited[0]).getAllByRole('link', { name: 'View in payslip' })).toHaveLength(2);
+    expect(within(cited[1]).queryByRole('link')).not.toBeInTheDocument();
+    expect(page.querySelector('a[href*="example.invalid"]')).toBeNull();
+    // The saved breakdown is still there, and the page made only the one GET.
+    expect(within(page).getByText('EPF').nextSibling).toHaveTextContent('RM 440.00');
+    expect(calls.filter((c) => c.key.includes('/explanation')).map((c) => c.key)).toEqual([`GET /api/me/payslips/${RUN}/explanation`]);
+    await user.click(within(cited[0]).getAllByRole('link', { name: 'View in payslip' })[0]);
+    expect(await screen.findByRole('heading', { name: 'Payslip details' })).toBeInTheDocument();
+  });
+
+  it('starts a different explanation with fresh state: no previous statements, amounts or evidence links while pending, then the neutral message on a 404', async () => {
+    const OTHER = '9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d';
+    let release: (r: { status: number; body: unknown }) => void = () => {};
+    const pending = new Promise<{ status: number; body: unknown }>((resolve) => { release = resolve; });
+    const calls = mockApi({
+      ...routes(() => ({ status: 200, body: withStatements })),
+      [`GET /api/me/payslips/${OTHER}/explanation`]: () => pending,
+    });
+    const user = start('/payslips');
+    await signIn(user);
+    await open(`/payslips/${RUN}/explanation`);
+    expect(await screen.findByRole('list', { name: 'Explanation' })).toBeInTheDocument();
+    expect(screen.getAllByRole('link', { name: 'View in payslip' }).length).toBeGreaterThan(0);
+    expect(screen.getByText(/Net pay RM 3482\.35/)).toBeInTheDocument();
+
+    // Straight to a different valid explanation, whose response is still pending: nothing from the first may remain.
+    await open(`/payslips/${OTHER}/explanation`);
+    await waitFor(() => expect(calls.some((c) => c.key === `GET /api/me/payslips/${OTHER}/explanation`)).toBe(true));
+    expect(screen.queryByRole('list', { name: 'Explanation' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('list', { name: 'Saved figures cited' })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Gross pay for 2026-01/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/RM /)).not.toBeInTheDocument();
+    expect(screen.queryByRole('note')).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'View in payslip' })).not.toBeInTheDocument();
+    expect(document.querySelector(`a[href*="${RUN}"]`)).toBeNull();                                      // no link to the first payslip survives
+
+    await act(async () => { release({ status: 404, body: { title: 'Not found', detail: 'This payslip is not available.' } }); });
+    expect(await screen.findByText('This payslip is not available.')).toBeInTheDocument();
+    expect(screen.queryByText(/RM /)).not.toBeInTheDocument();
+    expect(screen.queryByRole('list', { name: 'Explanation' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'View in payslip' })).not.toBeInTheDocument();
+    expect(document.querySelector(`a[href*="${RUN}"]`)).toBeNull();
+  });
+
+  it('shows the explanation paragraph and saved breakdown, with the fallback label, when the response has no statements', async () => {
+    const FALLBACK = 'Saved breakdown — an Amazon Bedrock explanation was attempted but not used.';
+    mockApi(routes(() => ({ status: 200, body: { ...explanation, sample: FALLBACK } })));
+    const user = start('/payslips');
+    await signIn(user);
+    await user.click(await screen.findByRole('button', { name: 'View details for 2026-01' }));
+    await user.click(await screen.findByRole('link', { name: 'Explain my pay' }));
+    const page = (await screen.findByRole('heading', { name: 'Explain my pay' })).closest('section')!;
+    expect(screen.getByRole('note')).toHaveTextContent(FALLBACK);
+    expect(within(page).getAllByText(explanation.explanation)).toHaveLength(1);
+    expect(within(page).queryByRole('list', { name: 'Explanation' })).not.toBeInTheDocument();
+    expect(within(page).queryByRole('list', { name: 'Saved figures cited' })).not.toBeInTheDocument();
+    expect(within(page).getByText('Gross pay').nextSibling).toHaveTextContent('RM 4000.00');
+    expect(within(page).getByText(/Net pay: RM 3482\.35/)).toBeInTheDocument();
+  });
+
   it('shows the same neutral message for an unavailable payslip and none of the explanation', async () => {
     mockApi(routes(() => ({ status: 404, body: { title: 'Not Found', detail: 'This payslip is not available.' } })));
     const user = start('/payslips');
