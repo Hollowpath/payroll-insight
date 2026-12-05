@@ -49,7 +49,7 @@ Let `DEMO_HOST` be the chosen name (decision 2). All values come from `docs/host
 | `APP_HOSTED_ISSUER` | `https://cognito-idp.ap-southeast-1.amazonaws.com/<pool id>` |
 | `..._DISCOVERY_URI`, `..._JWKS_URI` | issuer + `/.well-known/openid-configuration`, issuer + `/.well-known/jwks.json` |
 | `..._AUTHORIZE_ENDPOINT`, `..._TOKEN_ENDPOINT`, `..._REVOCATION_ENDPOINT`, `..._LOGOUT_ENDPOINT` | `https://<prefix>.auth.ap-southeast-1.amazoncognito.com` + `/oauth2/authorize`, `/oauth2/token`, `/oauth2/revoke`, `/logout` (revocation shares the token host, as required) |
-| `HOSTED_PUBLISH` | `443:8443` (the proxy listens on 8443 inside the container) |
+| `HOSTED_PUBLISH` | `0.0.0.0:443` (host side only; Compose appends `:8443`, the proxy's port inside the container). Reachability is limited by the security group to the owner's IP |
 
 Order of dependency: DNS name chosen, then Elastic IP and A record, then certificate, then the Cognito client (its URLs need only the name), then the application. The app refuses to start if the origin,
 redirect or sign-out address disagree. Cognito requires https callbacks, so the certificate must be valid before the first sign-in.

@@ -233,7 +233,7 @@ yes_ "no secret is passed on a command line (no docker -e, no --password, no PGP
 yes_ "the retained files are the stack and cleanup env only, and a check proves the migration password is not in them" 'grep -q "stack.env and \$E/cleanup.env" "$HS" && grep -q "retained files hold no migration password variable" "$HS"'
 yes_ "the migration and master credentials are deleted from /run/hrp and the deletion is verified" 'grep -q "rm -f \"\$H/sec/\"\*" "$HS" && grep -q "password retention: no secret file remains" "$HS"'
 yes_ "the Compose override does not touch the base file and maps the payslip volume to the data volume" 'grep -q "device: /srv/hrp/documents" "$OPS/../../docker-compose.hosted-demo.yml" && ( cd "$OPS/../.." && git diff --quiet -- docker-compose.hosted.yml )'
-yes_ "the host never listens on port 80 (up stage checks) and the proxy publishes only 443" 'grep -q "nothing listens on port 80" "$HS" && grep -q "HOSTED_PUBLISH=443:8443" "$HS"'
+yes_ "the host never listens on port 80 (up stage checks) and the proxy publishes only 443" 'grep -q "nothing listens on port 80" "$HS" && grep -q "HOSTED_PUBLISH=0.0.0.0:443" "$HS" && ! grep -q "HOSTED_PUBLISH=443:8443" "$HS"'
 
 echo; echo "launch/teardown offline tests: $PASSES passed, $FAILS failed"
 [ "$FAILS" -eq 0 ]
