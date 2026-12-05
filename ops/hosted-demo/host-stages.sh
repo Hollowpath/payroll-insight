@@ -43,6 +43,10 @@ probe_sql() { dpsql "$H/master.env" "$@"; }
 describe_setting() { probe_setting "$1" probe_sql; if [ "$PROBE_KIND" = value ]; then printf "%s='%s'" "$1" "$PROBE_VALUE"; else printf '%s: %s (%s)' "$1" "$PROBE_KIND" "$PROBE_DETAIL"; fi; }
 finish() { aws s3 cp "$H/report-$STAGE.txt" "s3://$BUCKET/reports/report-$STAGE.txt" --region "$REGION" --only-show-errors 2>/dev/null; exit "$FAILED"; }
 
+# proxy.conf is bind-mounted into the NON-ROOT nginx (uid 101). This script runs with umask 077, so a plain download would be mode 600 and unreadable to it:
+# it is installed 644 (it holds no secret). The TLS private key stays 640 root:101 (install_cert) and is never made world-readable.
+install_proxy_conf() { aws s3 cp "s3://$BUCKET/deploy/proxy.conf" "$OPT/hosted/proxy.conf" --region "$REGION" --only-show-errors && chmod 755 "$OPT/hosted" && chmod 644 "$OPT/hosted/proxy.conf"; }
+
 install_cert() { # fullchain privkey : validates (names DEMO_HOST, key matches, outlives the deadline) and installs for the proxy (uid 101 reads the key)
   local out; out="$(cert_check "$1" "$2" "$DEMO_HOST" "$DEADLINE_EPOCH")" || { fail "certificate check" "$(echo "$out" | tr '\n' ';')"; finish; }
   pass "$out"
@@ -57,7 +61,7 @@ stage_prep() {
   docker compose version >/dev/null 2>&1 && pass "docker compose plugin present" || { fail "docker compose plugin"; finish; }
   aws s3 cp "s3://$BUCKET/deploy/docker-compose.hosted.yml" "$OPT/docker-compose.hosted.yml" --region "$REGION" --only-show-errors
   aws s3 cp "s3://$BUCKET/deploy/docker-compose.hosted-demo.yml" "$OPT/docker-compose.hosted-demo.yml" --region "$REGION" --only-show-errors
-  aws s3 cp "s3://$BUCKET/deploy/proxy.conf" "$OPT/hosted/proxy.conf" --region "$REGION" --only-show-errors
+  install_proxy_conf && [ "$(stat -c %a "$OPT/hosted/proxy.conf")" = 644 ] && pass "proxy.conf installed mode 644 (the non-root proxy can read it)" || { fail "proxy.conf install" "download failed or mode is not 644; the non-root proxy could not read it"; finish; }
   for i in migrate backend frontend; do aws s3 cp "s3://$BUCKET/images/$i.tar.gz" - --region "$REGION" --only-show-errors | gunzip | docker load >/dev/null; done
   docker image inspect hrpayroll-hosted-migrate:local hrpayroll-hosted-backend:local hrpayroll-hosted-frontend:local >/dev/null 2>&1 && pass "three images loaded" || { fail "images loaded"; finish; }
   local proxy; proxy="$(sed -n 's/^ *image: *\(nginxinc[^ ]*\) *$/\1/p' "$OPT/docker-compose.hosted.yml" | head -1)"
@@ -179,7 +183,7 @@ SQL
     "APP_HOSTED_AUTHORIZE_ENDPOINT=https://$COGNITO_DOMAIN_HOST/oauth2/authorize" "APP_HOSTED_TOKEN_ENDPOINT=https://$COGNITO_DOMAIN_HOST/oauth2/token" \
     "APP_HOSTED_REVOCATION_ENDPOINT=https://$COGNITO_DOMAIN_HOST/oauth2/revoke" "APP_HOSTED_LOGOUT_ENDPOINT=https://$COGNITO_DOMAIN_HOST/logout" \
     "APP_HOSTED_DISCOVERY_URI=$COGNITO_ISSUER/.well-known/openid-configuration" "APP_HOSTED_JWKS_URI=$COGNITO_ISSUER/.well-known/jwks.json" \
-    "APP_HOSTED_PKCE_KEY=$(sec pkce)" "APP_HOSTED_CSRF_KEY=$(sec csrf)" "HOSTED_TLS_DIR=$E/tls" "HOSTED_PUBLISH=443:8443" "HRPAYROLL_DOCUMENTS_WORKER_ENABLED=${DOCUMENTS_WORKER:-false}"
+    "APP_HOSTED_PKCE_KEY=$(sec pkce)" "APP_HOSTED_CSRF_KEY=$(sec csrf)" "HOSTED_TLS_DIR=$E/tls" "HOSTED_PUBLISH=0.0.0.0:443" "HRPAYROLL_DOCUMENTS_WORKER_ENABLED=${DOCUMENTS_WORKER:-false}"
   cp "$H/cleanup.env" "$E/cleanup.env"; chmod 600 "$E/stack.env" "$E/cleanup.env"
   # Remove by NAME, then count what is left by place. Counting everything (not only the names removed above) keeps this fail-closed: a file nobody listed is reported.
   # run.env holds ids and names only, but it sits in /run/hrp as an *.env file and every stage downloads it again, so it is removed here too.
@@ -198,6 +202,7 @@ SQL
 stage_up() {
   [ -f "$E/stack.env" ] && [ -s "$E/tls/fullchain.pem" ] && [ -s "$E/tls/privkey.pem" ] || { fail "stack.env or the certificate is missing (run provision and the certificate stage first)"; finish; }
   mountpoint -q "$DOCS" || { fail "payslip data volume is not mounted"; finish; }
+  [ "$(stat -c %a "$OPT/hosted/proxy.conf" 2>/dev/null)" = 644 ] && [ "$(stat -c %a "$E/tls/privkey.pem" 2>/dev/null)" = 640 ] && pass "before up: proxy.conf is mode 644 and the TLS private key is mode 640" || { fail "before up: proxy.conf must be 644 and privkey.pem 640" "the non-root proxy would fail to start, or the key is too open"; finish; }
   dc --env-file "$E/stack.env" up -d --no-build --wait > "$H/out/up.log" 2>&1 && pass "stack up and healthy (backend, frontend, proxy)" || { fail "docker compose up" "$(tail -3 "$H/out/up.log" | tr '\n' ' ' | cut -c1-200)"; finish; }
   local cacert=(); [ -s "$E/local-ca.pem" ] && cacert=(--cacert "$E/local-ca.pem")   # local-ca: verify against the demo CA; the host name is still verified
   local code; code="$(curl -sS "${cacert[@]}" --resolve "$DEMO_HOST:443:127.0.0.1" -o /dev/null -w '%{http_code}' --max-time 20 "https://$DEMO_HOST/" 2>"$H/out/curl.err")"

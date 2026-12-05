@@ -40,8 +40,8 @@ The rehearsal checks the resolved Compose model for this (variable names only).
   create a missing directory (`create_host_path: false`; that refusal was not exercised).
 - **Origin.** The proxy accepts any host name; the application's own origin is `APP_HOSTED_APP_ORIGIN` (exact `https://host[:port]`),
   with `APP_HOSTED_REDIRECT_URI` = origin + `/api/auth/hosted/callback` and `APP_HOSTED_SIGNED_OUT_URI` a page on the origin, all
-  enforced at startup. The provider is told the same redirect URI. Publish with `HOSTED_PUBLISH` (for example `443:8443`; the proxy
-  listens on 8443 inside the container). A public certificate must cover the host name.
+  enforced at startup. The provider is told the same redirect URI. Publish with `HOSTED_PUBLISH` (for example `0.0.0.0:443`: the Compose file appends the container port, so the value is the host side only, and
+  `443:8443` would resolve to the invalid `443:8443:8443`; the proxy listens on 8443 inside the container). A public certificate must cover the host name.
 - **Database TLS (required, not configurable).** Every hosted database connection verifies the server certificate against the CA in
   `HOSTED_DB_CA_DIR/ca.pem` (mounted at `/dbca`) **and** the host name: JDBC consumers (web, operator, cleanup, Flyway) use
   `sslmode=verify-full&sslrootcert=/dbca/ca.pem`, the psql scripts `PGSSLMODE=verify-full` with `PGSSLROOTCERT`. `HOSTED_DB_HOST`
