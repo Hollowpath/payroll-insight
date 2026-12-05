@@ -62,7 +62,27 @@ function Limitations() {
   );
 }
 
-function Detail({ runId, onClose }: { runId: string; onClose: () => void }) {
+/** The explicit choice of a second month for "Why did my net pay change?": only the caller's own listed months, never pre-selected. */
+function CompareChooser({ runId, months }: { runId: string; months: OwnPayslipSummary[] }) {
+  const [other, setOther] = useState('');
+  const choices = months.filter((m) => m.runId !== runId);
+  if (choices.length === 0) return <p className="muted">Net pay changes can be explained once you have a second paid payslip.</p>;
+  return (
+    <div className="actions">
+      <label>
+        Compare with{' '}
+        <select value={other} onChange={(e) => setOther(e.target.value)}>
+          <option value="">Choose a month</option>
+          {choices.map((m) => <option key={m.runId} value={m.runId}>{m.wageMonth}</option>)}
+        </select>
+      </label>
+      {other ? <Link className="button" to={`/payslips/${encodeURIComponent(runId)}/compare/${encodeURIComponent(other)}`}>Why did my net pay change?</Link>
+        : <button type="button" className="button" disabled>Why did my net pay change?</button>}
+    </div>
+  );
+}
+
+function Detail({ runId, months, onClose }: { runId: string; months: OwnPayslipSummary[]; onClose: () => void }) {
   const { data, error, loading, reload } = useLoad<OwnPayslip>(() => api.myPayslip(runId), [runId]);
   return (
     <section className="card" aria-labelledby="slip-h">
@@ -94,6 +114,7 @@ function Detail({ runId, onClose }: { runId: string; onClose: () => void }) {
           <dl className="details"><Rows values={data.employerContributionsInformational} labels={EMPLOYER_LABEL} /></dl>
         </>
       )}
+      {!loading && !error && data && <CompareChooser runId={runId} months={months} />}
       <div className="actions">
         {!loading && !error && data && <Link className="button" to={`/payslips/${encodeURIComponent(runId)}/explanation`}>Explain my pay</Link>}
         <button type="button" className="button" onClick={onClose}>Close details</button>
@@ -242,7 +263,7 @@ export function PayslipsPage() {
           <button type="button" className="button" onClick={checkAgain}>Check again</button>
         </p>
       )}
-      {selected && <Detail key={selected} runId={selected} onClose={() => setSelected(null)} />}
+      {selected && <Detail key={selected} runId={selected} months={list?.payslips ?? []} onClose={() => setSelected(null)} />}
     </section>
   );
 }

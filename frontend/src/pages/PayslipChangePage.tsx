@@ -1,0 +1,91 @@
+import { Link, useParams } from 'react-router-dom';
+import { ApiError, api } from '../api';
+import { ErrorState, Loading, useLoad } from '../components';
+import type { PayslipChange, PayslipChangeLine } from '../types';
+import { NOT_AVAILABLE, UUID } from './PayslipsPage';
+
+/** Saved amounts and signed changes are shown exactly as the server sent them; nothing is parsed, rounded or recomputed here. */
+const rm = (saved: string | null) => (saved === null ? 'not in this month' : `RM ${saved}`);
+
+function Row({ line }: { line: PayslipChangeLine }) {
+  return (
+    <tr>
+      <th scope="row">{line.label}</th>
+      <td>{rm(line.previous)}</td>
+      <td>{rm(line.selected)}</td>
+      <td>{line.change}{line.changed ? ' (changed)' : ' (no change)'}</td>
+    </tr>
+  );
+}
+
+function Table({ caption, lines, from, to }: { caption: string; lines: PayslipChangeLine[]; from: string; to: string }) {
+  return (
+    <table className="table">
+      <caption>{caption}</caption>
+      <thead>
+        <tr><th scope="col">Component</th><th scope="col">Comparison ({from})</th><th scope="col">Selected ({to})</th><th scope="col">Change (selected minus comparison)</th></tr>
+      </thead>
+      <tbody>{lines.map((l) => <Row key={l.code} line={l} />)}</tbody>
+    </table>
+  );
+}
+
+const BACK_TO_LIST = <p><Link to="/payslips">Back to my payslips</Link></p>;
+
+/**
+ * The guided question "Why did my net pay change?" for one selected Paid payslip and one other Paid payslip the caller chose.
+ * Fixed wording from the saved results, read-only, no AI model. The route component only validates the pair; the loader below is
+ * keyed by that pair, so a different pair always starts with fresh state and can never show the previous pair's figures or links.
+ * If either id is malformed or identical, or the server refuses, the same neutral message is shown with no figures and no payslip links.
+ */
+export function PayslipChangePage() {
+  const { runId = '', comparisonRunId = '' } = useParams();
+  // A malformed id never reaches the API.
+  const valid = UUID.test(runId) && UUID.test(comparisonRunId) && runId.toLowerCase() !== comparisonRunId.toLowerCase();
+  return (
+    <section aria-labelledby="change-h">
+      <h1 id="change-h">Why did my net pay change?</h1>
+      {valid ? (
+        <ComparisonLoader key={`${runId.toLowerCase()}|${comparisonRunId.toLowerCase()}`} runId={runId} comparisonRunId={comparisonRunId} />
+      ) : (
+        <>
+          <p role="alert" className="state state-error">{NOT_AVAILABLE}</p>
+          {BACK_TO_LIST}
+        </>
+      )}
+    </section>
+  );
+}
+
+function ComparisonLoader({ runId, comparisonRunId }: { runId: string; comparisonRunId: string }) {
+  const { data, error, loading, reload } = useLoad<PayslipChange>(() => api.myPayslipChange(runId, comparisonRunId), [runId, comparisonRunId]);
+  const unavailable = error instanceof ApiError && error.status === 404;
+  return (
+    <>
+      {loading && <Loading />}
+      {!loading && unavailable && <p role="alert" className="state state-error">{NOT_AVAILABLE}</p>}
+      {!loading && error != null && !unavailable && <ErrorState error={error} onRetry={reload} />}
+      {!loading && !error && data && (
+        <>
+          <p className="muted" role="note">{data.sample}</p>
+          <dl className="details">
+            <div><dt>Selected month</dt><dd>{data.selected.wageMonth}</dd></div>
+            <div><dt>Comparison month</dt><dd>{data.comparison.wageMonth}</dd></div>
+            <div><dt>Net pay change</dt><dd>{data.net.change} ({data.net.changed ? 'changed' : 'no change'})</dd></div>
+          </dl>
+          <p>{data.direction}</p>
+          <p>{data.explanation}</p>
+          <Table caption="Earnings and deductions" lines={data.components} from={data.comparison.wageMonth} to={data.selected.wageMonth} />
+          <Table caption="Totals and net pay" lines={[...data.totals, data.net]} from={data.comparison.wageMonth} to={data.selected.wageMonth} />
+          <p className="muted">{data.source}</p>
+          <p>
+            <Link to={`/payslips?payslip=${encodeURIComponent(data.selected.runId)}`}>Back to the selected payslip ({data.selected.wageMonth})</Link>
+            {' · '}
+            <Link to={`/payslips?payslip=${encodeURIComponent(data.comparison.runId)}`}>Back to the comparison payslip ({data.comparison.wageMonth})</Link>
+          </p>
+        </>
+      )}
+      {(loading || !data) && BACK_TO_LIST}
+    </>
+  );
+}

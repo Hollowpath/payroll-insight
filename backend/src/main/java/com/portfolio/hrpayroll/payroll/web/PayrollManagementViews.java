@@ -67,5 +67,16 @@ public final class PayrollManagementViews {
     public record PayslipExplanationView(UUID runId, String wageMonth, String status, String explanation, List<AmountLine> earnings,
                                          List<AmountLine> deductions, String gross, String totalDeductions, String netPay, String sample) {}
 
+    /**
+     * "Why did my net pay change?" for two of the caller's own Paid months. {@code change} is selected minus comparison, signed, exact
+     * decimal; {@code previous} is the comparison month's saved value and {@code selected} the selected month's (null when a month has none).
+     */
+    public record NetPayChangeView(MonthRef selected, MonthRef comparison, String direction, String source, String explanation,
+                                   List<ChangeLine> components, List<ChangeLine> totals, ChangeLine net, String sample) {}
+
+    public record MonthRef(UUID runId, String wageMonth) {}
+
+    public record ChangeLine(String kind, String code, String label, String previous, String selected, String change, boolean changed) {}
+
     public record AmountLine(String code, String label, String amount) {}
 }
