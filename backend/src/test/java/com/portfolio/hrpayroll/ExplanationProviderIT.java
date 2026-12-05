@@ -122,7 +122,7 @@ class ExplanationProviderIT extends PayrollLifecycleTestBase {
         assertThat(x.at("/statements/0/evidence/2/amount").asText()).isEqualTo(slip.get("totalDeductions").asText());
         assertThat(x.at("/statements/1/evidence/0/amount").asText()).isEqualTo(slip.get("netPay").asText());
         assertThat(x.get("netPay").asText()).isEqualTo(slip.get("netPay").asText());
-        assertThat(x.get("sample").asText()).isEqualTo("Sample explanation — no AI model called.");
+        assertThat(x.get("sample").asText()).isEqualTo(fake.acceptedLabel());
         assertThat(x.get("status").asText()).isEqualTo("Paid");
 
         // What the provider was given: the month, approved types and saved figures with fixed ids. No name, identifier, contact or snapshot.
@@ -142,6 +142,7 @@ class ExplanationProviderIT extends PayrollLifecycleTestBase {
         fake.fail = true;
         JsonNode saved = get(path, employee, 200);                                           // provider down: the saved breakdown
         assertThat(saved.has("statements")).isFalse();
+        assertThat(saved.get("sample").asText()).isEqualTo(fake.fallbackLabel());                 // a provider was asked: not the "no AI model called" sample label
         assertThat(saved.get("explanation").asText()).contains("RM 4000.00").contains("RM 517.65").contains("RM 3482.35");
         assertThat(saved.get("netPay").asText()).isEqualTo("3482.35");
         fake.fail = false;

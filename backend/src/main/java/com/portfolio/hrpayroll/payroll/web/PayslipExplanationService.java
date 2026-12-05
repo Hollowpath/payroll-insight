@@ -29,7 +29,8 @@ import org.springframework.stereotype.Service;
  *
  * <p>Without a provider the answer is the saved breakdown. With one, its structured choices are validated as a whole; the answer is either
  * the saved breakdown or the saved breakdown plus statements the server rendered from the authorized evidence, never a mix and never
- * provider text. The sample label is unchanged in every mode in this slice (no model is called).
+ * provider text. The label is truthful in each case: the sample label when no provider was asked, the provider's accepted label for accepted output, and its fallback label
+ * for the saved breakdown after an attempt.
  */
 @Service
 public class PayslipExplanationService {
@@ -69,26 +70,38 @@ public class PayslipExplanationService {
     public PayslipExplanationView explain(UUID employeeId, UUID runId) {
         OwnPayslipView p = management.ownPayslip(employeeId, runId);          // authorizes: the neutral 404 stops here, before any provider
         PayslipExplanationView saved = savedBreakdown(p);
-        // Everything provider-related, the lookup included, is inside this handler: any failure here is the saved breakdown. The authorized
-        // read above is not, so its neutral 404 (and any other failure of the payslip read) still propagates.
+        // The lookup is inside the fallback too (a failure to obtain the provider means no model was asked, so the sample label stays true).
+        // The authorized read above is not inside it, so its neutral 404 still propagates.
+        ExplanationProvider configured;
+        try {
+            configured = provider.getIfAvailable();
+        } catch (Exception | LinkageError e) {
+            log.warn("Explanation provider could not be obtained ({}); using the saved breakdown.", e.getClass().getSimpleName());
+            return saved;
+        }
+        if (configured == null) return saved;
+        // From here a provider was asked. Whatever happens, the label says so truthfully: accepted output, or the saved breakdown after an attempt.
         Map<String, Fact> facts = facts(p);
         Suggestion suggestion;
         try {
-            ExplanationProvider configured = provider.getIfAvailable();
-            if (configured == null) return saved;
             suggestion = configured.suggest(input(p, facts));
         } catch (Exception | LinkageError e) {
-            log.warn("Explanation provider unavailable or failed ({}); using the saved breakdown.", e.getClass().getSimpleName());
-            return saved;
+            log.warn("Explanation provider failed ({}); using the saved breakdown.", e.getClass().getSimpleName());   // class only: never a message or any body
+            return relabel(saved, configured.fallbackLabel());
         }
         List<ExplanationStatement> statements = render(suggestion, facts, p, runId);
         if (statements == null) {
             log.warn("Explanation provider output was not accepted; using the saved breakdown.");
-            return saved;
+            return relabel(saved, configured.fallbackLabel());
         }
         String text = String.join(" ", statements.stream().map(ExplanationStatement::text).toList());
         return new PayslipExplanationView(saved.runId(), saved.wageMonth(), saved.status(), text, saved.earnings(), saved.deductions(), saved.gross(),
-                saved.totalDeductions(), saved.netPay(), saved.sample(), statements);
+                saved.totalDeductions(), saved.netPay(), configured.acceptedLabel(), statements);
+    }
+
+    private static PayslipExplanationView relabel(PayslipExplanationView v, String label) {
+        return new PayslipExplanationView(v.runId(), v.wageMonth(), v.status(), v.explanation(), v.earnings(), v.deductions(), v.gross(),
+                v.totalDeductions(), v.netPay(), label);
     }
 
     // ---- the saved breakdown (the default answer)
