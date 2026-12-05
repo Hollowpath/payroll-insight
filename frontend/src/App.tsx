@@ -18,6 +18,7 @@ import { NotificationBell } from './NotificationBell';
 import { CompanyPayrollPage } from './pages/CompanyPayrollPage';
 import { PayrollEmployeePage } from './pages/PayrollEmployeePage';
 import { PayrollPage } from './pages/PayrollPage';
+import { PayslipExplanationPage } from './pages/PayslipExplanationPage';
 import { PayslipsPage } from './pages/PayslipsPage';
 import { PayrollRunPage } from './pages/PayrollRunPage';
 import { SubstituteDaysPage } from './pages/SubstituteDaysPage';
@@ -188,6 +189,7 @@ export function App() {
         <Route path="/company/payroll" element={<OnlyFor roles={['ADMIN']}><CompanyPayrollPage /></OnlyFor>} />
         <Route path="/payroll/:month" element={<OnlyFor roles={['ADMIN', 'PAYROLL_OFFICER']}><PayrollRunPage /></OnlyFor>} />
         <Route path="/payslips" element={<OnlyFor roles={['EMPLOYEE', 'PAYROLL_OFFICER']}><PayslipsPage /></OnlyFor>} />
+        <Route path="/payslips/:runId/explanation" element={<OnlyFor roles={['EMPLOYEE', 'PAYROLL_OFFICER']}><PayslipExplanationPage /></OnlyFor>} />
         <Route path="/substitute-days" element={<SubstituteDaysPage />} />
         <Route path="/calendar" element={<OnlyFor roles={['ADMIN']}><CompanyCalendarPage /></OnlyFor>} />
         <Route path="/allocations" element={<OnlyFor roles={['ADMIN']}><AllocationsPage /></OnlyFor>} />

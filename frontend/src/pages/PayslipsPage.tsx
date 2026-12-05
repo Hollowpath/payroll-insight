@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import { ApiError, api } from '../api';
 import { Empty, ErrorState, Loading, money, useLoad } from '../components';
 import { saveDownloaded } from '../download';
@@ -9,6 +10,9 @@ import type { OwnPayslip, OwnPayslipList, OwnPayslipSummary } from '../types';
  * them (24 x 5 s = two minutes), then the page stops and offers a manual check. Exported so tests can shorten it.
  */
 export const payslipPolling = { intervalMs: 5000, maxAttempts: 24 };
+
+/** Same pattern as PayrollEmployeePage. */
+export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export const NOT_AVAILABLE = 'This payslip is not available.';
 
@@ -90,7 +94,10 @@ function Detail({ runId, onClose }: { runId: string; onClose: () => void }) {
           <dl className="details"><Rows values={data.employerContributionsInformational} labels={EMPLOYER_LABEL} /></dl>
         </>
       )}
-      <div className="actions"><button type="button" className="button" onClick={onClose}>Close details</button></div>
+      <div className="actions">
+        {!loading && !error && data && <Link className="button" to={`/payslips/${encodeURIComponent(runId)}/explanation`}>Explain my pay</Link>}
+        <button type="button" className="button" onClick={onClose}>Close details</button>
+      </div>
     </section>
   );
 }
@@ -132,7 +139,10 @@ function PdfButton({ item }: { item: OwnPayslipSummary }) {
 export function PayslipsPage() {
   const first = useLoad<OwnPayslipList>(() => api.myPayslips(), []);
   const [list, setList] = useState<OwnPayslipList | null>(null);
+  // "Back to this payslip" from the explanation page returns here with the same payslip's details open.
+  const [params] = useSearchParams();
   const [selected, setSelected] = useState<string | null>(null);
+  const requested = useRef<string | null>(params.get('payslip'));
   const [pollFailure, setPollFailure] = useState<string | null>(null);
   const [gaveUp, setGaveUp] = useState(false);
   const attempts = useRef(0);
@@ -140,6 +150,15 @@ export function PayslipsPage() {
 
   useEffect(() => {
     if (first.data) setList(first.data);
+  }, [first.data]);
+
+  // Reopen a payslip named in the query string only once, only if it is a well-formed id AND is in the caller's own loaded list;
+  // anything else is ignored, so no detail request is ever made for it.
+  useEffect(() => {
+    const want = requested.current;
+    if (!first.data || want === null) return;
+    requested.current = null;
+    if (UUID.test(want) && first.data.payslips.some((p) => p.runId === want)) setSelected(want);
   }, [first.data]);
 
   const pending = (list?.payslips ?? []).some((p) => p.documentStatus === 'PENDING');

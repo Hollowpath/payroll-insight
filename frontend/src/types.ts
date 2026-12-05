@@ -498,6 +498,20 @@ export interface OwnPayslipSummary {
   documentStatus: 'PENDING' | 'READY' | null;
 }
 
+/** The guided "Explain my pay" answer: fixed wording from the saved revision. Amounts are the saved decimal strings. */
+export interface PayslipExplanation {
+  runId: string;
+  wageMonth: string;
+  status: string;
+  explanation: string;
+  earnings: { code: string; label: string; amount: string }[];
+  deductions: { code: string; label: string; amount: string }[];
+  gross: string;
+  totalDeductions: string;
+  netPay: string;
+  sample: string;
+}
+
 export interface OwnPayslipList {
   payslips: OwnPayslipSummary[];
 }

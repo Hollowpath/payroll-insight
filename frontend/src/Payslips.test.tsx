@@ -227,3 +227,103 @@ describe('document status polling', () => {
     expect(count(calls, 'GET /api/me/payslips')).toBe(at);
   });
 });
+
+describe('Explain my pay (one guided, fixed-wording question)', () => {
+  const RUN = '3f2b8c1e-5d4a-4e7b-9a10-2c6d8e0f1a23';
+  const explanation = {
+    runId: RUN, wageMonth: '2026-01', status: 'Paid',
+    explanation: 'For 2026-01, your saved gross pay is RM 4000.00, made up of Basic pay payable RM 4000.00, Overtime pay RM 0.00. '
+      + 'Your saved deductions total RM 517.65: EPF RM 440.00, SOCSO RM 19.75, SKBBK RM 0.00, EIS RM 7.90, PCB (monthly tax deduction) RM 50.00. '
+      + 'Your saved net pay is RM 3482.35.',
+    earnings: [{ code: 'basicPayable', label: 'Basic pay payable', amount: '4000.00' }, { code: 'overtimePay', label: 'Overtime pay', amount: '0.00' }],
+    deductions: [
+      { code: 'epf', label: 'EPF', amount: '440.00' }, { code: 'socso', label: 'SOCSO', amount: '19.75' }, { code: 'skbbk', label: 'SKBBK', amount: '0.00' },
+      { code: 'eis', label: 'EIS', amount: '7.90' }, { code: 'pcb', label: 'PCB (monthly tax deduction)', amount: '50.00' },
+    ],
+    gross: '4000.00', totalDeductions: '517.65', netPay: '3482.35', sample: 'Sample explanation — no AI model called.',
+  };
+  const routes = (explainer: () => { status: number; body: unknown }) => ({
+    ...base,
+    'GET /api/me/payslips': () => list(summary({ runId: RUN })),
+    [`GET /api/me/payslips/${RUN}`]: () => ({ status: 200, body: { ...slip, runId: RUN } }),
+    [`GET /api/me/payslips/${RUN}/explanation`]: explainer,
+  });
+
+  it('opens from a selected payslip, shows month, Paid status, the exact saved amounts and the sample label, and links back to the same payslip', async () => {
+    const calls = mockApi(routes(() => ({ status: 200, body: explanation })));
+    const user = start('/payslips');
+    await signIn(user);
+    await user.click(await screen.findByRole('button', { name: 'View details for 2026-01' }));
+    await user.click(await screen.findByRole('link', { name: 'Explain my pay' }));
+    expect(await screen.findByRole('heading', { name: 'Explain my pay' })).toBeInTheDocument();
+    expect(screen.getByRole('note')).toHaveTextContent('Sample explanation — no AI model called.');
+    const page = screen.getByRole('heading', { name: 'Explain my pay' }).closest('section')!;
+    expect(within(page).getByText('Pay month').nextSibling).toHaveTextContent('2026-01');
+    expect(within(page).getByText('Status').nextSibling).toHaveTextContent('Paid');
+    expect(within(page).getByText('Gross pay').nextSibling).toHaveTextContent('RM 4000.00');
+    expect(within(page).getByText('Total deductions').nextSibling).toHaveTextContent('RM 517.65');
+    expect(within(page).getByText(/Net pay: RM 3482\.35/)).toBeInTheDocument();
+    expect(within(page).getByText('EPF').nextSibling).toHaveTextContent('RM 440.00');
+    expect(within(page).getByText('PCB (monthly tax deduction)').nextSibling).toHaveTextContent('RM 50.00');
+    expect(page).toHaveTextContent(explanation.explanation);
+    // Read-only: the only request the page made was the one GET.
+    expect(calls.filter((c) => c.key.includes('/explanation')).map((c) => c.key)).toEqual([`GET /api/me/payslips/${RUN}/explanation`]);
+    await user.click(screen.getByRole('link', { name: 'Back to this payslip' }));
+    expect(await screen.findByRole('heading', { name: 'Payslip details' })).toBeInTheDocument();
+  });
+
+  it('shows the same neutral message for an unavailable payslip and none of the explanation', async () => {
+    mockApi(routes(() => ({ status: 404, body: { title: 'Not Found', detail: 'This payslip is not available.' } })));
+    const user = start('/payslips');
+    await signIn(user);
+    await user.click(await screen.findByRole('button', { name: 'View details for 2026-01' }));
+    await user.click(await screen.findByRole('link', { name: 'Explain my pay' }));
+    expect(await screen.findByText('This payslip is not available.')).toBeInTheDocument();
+    expect(screen.queryByText(/Sample explanation/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Net pay/)).not.toBeInTheDocument();
+  });
+
+  const detailCalls = (calls: { key: string }[]) => calls.filter((c) => /\/api\/me\/payslips\/[^/]+(\/explanation)?$/.test(c.key.split(' ')[1]));
+
+  it('shows the neutral message for a malformed explanation link and makes no detail request', async () => {
+    for (const bad of ['run-1', '%20', 'not-a-uuid', '3f2b8c1e-5d4a-4e7b-9a10-2c6d8e0f1a2', '..%2Fx']) {
+      const calls = mockApi(routes(() => ({ status: 200, body: explanation })));
+      const user = start('/payslips');
+      await signIn(user);
+      await screen.findByText('2026-01');
+      await open(`/payslips/${bad}/explanation`);
+      expect(await screen.findByText('This payslip is not available.')).toBeInTheDocument();
+      expect(screen.queryByText(/Sample explanation/)).not.toBeInTheDocument();
+      expect(detailCalls(calls)).toEqual([]);
+      vi.unstubAllGlobals();
+      document.body.innerHTML = '';
+      setAccessToken(null);
+    }
+  });
+
+  it("ignores a payslip query string that is malformed or not in the caller's own list, and reopens a listed one", async () => {
+    const other = '9a8b7c6d-1111-4222-8333-444455556666';
+    for (const q of ['run-1', 'not-a-uuid', other]) {
+      const calls = mockApi(routes(() => ({ status: 200, body: explanation })));
+      const user = start('/payslips');
+      await signIn(user);
+      await screen.findByText('2026-01');
+      await open(`/nowhere`);
+      await open(`/payslips?payslip=${q}`);
+      await screen.findByText('2026-01');
+      expect(screen.queryByRole('heading', { name: 'Payslip details' })).not.toBeInTheDocument();
+      expect(detailCalls(calls)).toEqual([]);
+      vi.unstubAllGlobals();
+      document.body.innerHTML = '';
+      setAccessToken(null);
+    }
+    const calls = mockApi(routes(() => ({ status: 200, body: explanation })));
+    const user = start('/payslips');
+    await signIn(user);
+    await screen.findByText('2026-01');
+    await open(`/nowhere`);
+    await open(`/payslips?payslip=${RUN}`);
+    expect(await screen.findByRole('heading', { name: 'Payslip details' })).toBeInTheDocument();
+    expect(detailCalls(calls).map((c) => c.key)).toEqual([`GET /api/me/payslips/${RUN}`]);
+  });
+});
