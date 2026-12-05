@@ -86,12 +86,12 @@ public class PayslipExplanationService {
         try {
             suggestion = configured.suggest(input(p, facts));
         } catch (Exception | LinkageError e) {
-            log.warn("Explanation provider failed (category={}); using the saved breakdown.", categoryOf(e));   // a fixed category only: never a message or any body
+            log.warn("Explanation provider failed ({}); using the saved breakdown.", describe(e));   // a fixed category only: never a message or any body
             return relabel(saved, configured.fallbackLabel());
         }
         List<ExplanationStatement> statements = render(suggestion, facts, p, runId);
         if (statements == null) {
-            log.warn("Explanation provider failed (category={}); using the saved breakdown.", ExplanationProvider.FailureCategory.REJECTED_EVIDENCE);
+            log.warn("Explanation provider failed ({}); using the saved breakdown.", "category=" + ExplanationProvider.FailureCategory.REJECTED_EVIDENCE);
             return relabel(saved, configured.fallbackLabel());
         }
         String text = String.join(" ", statements.stream().map(ExplanationStatement::text).toList());
@@ -99,8 +99,11 @@ public class PayslipExplanationService {
                 saved.totalDeductions(), saved.netPay(), configured.acceptedLabel(), statements);
     }
 
-    private static ExplanationProvider.FailureCategory categoryOf(Throwable e) {
-        return e instanceof ExplanationProvider.ProviderException pe ? pe.category() : ExplanationProvider.FailureCategory.UNCLASSIFIED;
+    /** "category=X" plus, for a service response, only the validated status, allowlisted error code and request id. Never a message. */
+    private static String describe(Throwable e) {
+        return e instanceof ExplanationProvider.ProviderException pe
+                ? "category=" + pe.category() + (pe.detail() == null ? "" : pe.detail().describe())
+                : "category=" + ExplanationProvider.FailureCategory.UNCLASSIFIED;
     }
 
     private static PayslipExplanationView relabel(PayslipExplanationView v, String label) {

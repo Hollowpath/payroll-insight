@@ -140,8 +140,9 @@ public class BedrockExplanationProvider implements ExplanationProvider {
             // The worker's failure crosses the thread boundary as a CATEGORY only: a fresh exception with fixed text, the cause dropped
             // (it could carry request or response text).
             Throwable cause = e.getCause();
-            throw new ProviderException(cause instanceof ProviderException pe ? pe.category()
-                    : cause instanceof Exception || cause instanceof LinkageError ? BedrockFailureClassifier.classify(cause) : FailureCategory.UNCLASSIFIED);
+            throw cause instanceof ProviderException pe ? new ProviderException(pe.category(), pe.detail())
+                    : cause instanceof Exception || cause instanceof LinkageError ? BedrockFailureClassifier.toException(cause)
+                    : new ProviderException(FailureCategory.UNCLASSIFIED);
         }
         if (reply == null || reply.isBlank()) throw new ProviderException(FailureCategory.INCOMPLETE_RESPONSE);
         if (reply.getBytes(StandardCharsets.UTF_8).length > maxResponseBytes) throw new ProviderException(FailureCategory.INCOMPLETE_RESPONSE);
