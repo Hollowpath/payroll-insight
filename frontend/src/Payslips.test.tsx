@@ -327,3 +327,141 @@ describe('Explain my pay (one guided, fixed-wording question)', () => {
     expect(detailCalls(calls).map((c) => c.key)).toEqual([`GET /api/me/payslips/${RUN}`]);
   });
 });
+
+describe('Why did my net pay change? (selected month minus a chosen comparison month)', () => {
+  const FEB = '3f2b8c1e-5d4a-4e7b-9a10-2c6d8e0f1a23';
+  const JAN = '7a1c9d20-8b3e-4f56-a7c8-90d1e2f3a4b5';
+  const line = (kind: string, code: string, label: string, previous: string, selected: string, change: string, changed: boolean) =>
+    ({ kind, code, label, previous, selected, change, changed });
+  const comparison = (over: Record<string, unknown> = {}) => ({
+    selected: { runId: FEB, wageMonth: '2026-02' }, comparison: { runId: JAN, wageMonth: '2026-01' },
+    direction: 'Changes are the selected payslip minus the comparison payslip.',
+    source: 'These figures come from your saved payroll results, not from current employee data.',
+    explanation: 'Your saved net pay is RM 3482.35 in 2026-02 and RM 3482.35 in 2026-01. These saved amounts differ: Basic pay payable +100.00; PCB (monthly tax deduction) +100.00. '
+      + 'They offset each other, so net pay did not change. The saved results do not record why an amount changed, so no cause is given.',
+    components: [
+      line('EARNING', 'basicPayable', 'Basic pay payable', '4000.00', '4100.00', '+100.00', true),
+      line('EARNING', 'overtimePay', 'Overtime pay', '0.00', '0.00', '0.00', false),
+      line('DEDUCTION', 'epf', 'EPF', '440.00', '440.00', '0.00', false),
+      line('DEDUCTION', 'pcb', 'PCB (monthly tax deduction)', '50.00', '150.00', '+100.00', true),
+    ],
+    totals: [line('TOTAL', 'gross', 'Gross pay', '4000.00', '4100.00', '+100.00', true), line('TOTAL', 'totalDeductions', 'Total deductions', '517.65', '617.65', '+100.00', true)],
+    net: line('NET', 'netPay', 'Net pay', '3482.35', '3482.35', '0.00', false),
+    sample: 'Sample explanation — no AI model called.', ...over,
+  });
+  const months = () => list(summary({ runId: FEB, wageMonth: '2026-02' }), summary({ runId: JAN, wageMonth: '2026-01' }));
+  const routes = (handler: () => { status: number; body: unknown }) => ({
+    ...base,
+    'GET /api/me/payslips': months,
+    [`GET /api/me/payslips/${FEB}`]: () => ({ status: 200, body: { ...slip, runId: FEB, wageMonth: '2026-02' } }),
+    [`GET /api/me/payslips/${JAN}`]: () => ({ status: 200, body: { ...slip, runId: JAN } }),
+    [`GET /api/me/payslips/${FEB}/compare/${JAN}`]: handler,
+  });
+  const compareCalls = (calls: { key: string }[]) => calls.filter((c) => c.key.includes('/compare/')).map((c) => c.key);
+
+  it('needs an explicit choice of month, shows both months, the direction, signed changes even when they offset, and links back to both payslips', async () => {
+    const calls = mockApi(routes(() => ({ status: 200, body: comparison() })));
+    const user = start('/payslips');
+    await signIn(user);
+    await user.click(await screen.findByRole('button', { name: 'View details for 2026-02' }));
+    // Nothing is chosen for the caller: the action is disabled until they pick a month, and the selected month is not offered.
+    const chooser = await screen.findByLabelText('Compare with');
+    expect(screen.getByRole('button', { name: 'Why did my net pay change?' })).toBeDisabled();
+    expect(within(chooser).queryByRole('option', { name: '2026-02' })).not.toBeInTheDocument();
+    expect(compareCalls(calls.map((c) => ({ key: c.key })))).toEqual([]);
+    await user.selectOptions(chooser, JAN);
+    await user.click(screen.getByRole('link', { name: 'Why did my net pay change?' }));
+
+    expect(await screen.findByRole('heading', { name: 'Why did my net pay change?' })).toBeInTheDocument();
+    const page = screen.getByRole('heading', { name: 'Why did my net pay change?' }).closest('section')!;
+    expect(screen.getByRole('note')).toHaveTextContent('Sample explanation — no AI model called.');
+    expect(within(page).getByText('Selected month').nextSibling).toHaveTextContent('2026-02');
+    expect(within(page).getByText('Comparison month').nextSibling).toHaveTextContent('2026-01');
+    expect(within(page).getByText('Changes are the selected payslip minus the comparison payslip.')).toBeInTheDocument();
+    expect(within(page).getByText(/come from your saved payroll results/)).toBeInTheDocument();
+    // Offsetting: net pay is flat, yet both changed components are shown with their exact previous, selected and signed values.
+    expect(within(page).getByText('Net pay change').nextSibling).toHaveTextContent('0.00 (no change)');
+    const basic = within(page).getByRole('row', { name: /Basic pay payable/ });
+    expect(basic).toHaveTextContent('RM 4000.00'); expect(basic).toHaveTextContent('RM 4100.00'); expect(basic).toHaveTextContent('+100.00 (changed)');
+    const pcb = within(page).getByRole('row', { name: /PCB/ });
+    expect(pcb).toHaveTextContent('RM 50.00'); expect(pcb).toHaveTextContent('RM 150.00'); expect(pcb).toHaveTextContent('+100.00 (changed)');
+    expect(within(page).getByRole('row', { name: /^EPF/ })).toHaveTextContent('0.00 (no change)');
+    expect(within(page).getByRole('row', { name: /Net pay/ })).toHaveTextContent('0.00 (no change)');
+    expect(page).toHaveTextContent('so no cause is given');
+    expect(compareCalls(calls.map((c) => ({ key: c.key })))).toEqual([`GET /api/me/payslips/${FEB}/compare/${JAN}`]);
+
+    // Navigation back to both authorized payslips.
+    await user.click(screen.getByRole('link', { name: 'Back to the comparison payslip (2026-01)' }));
+    expect(await screen.findByRole('heading', { name: 'Payslip details' })).toBeInTheDocument();
+    expect(calls.some((c) => c.key === `GET /api/me/payslips/${JAN}`)).toBe(true);
+    await user.click(screen.getByRole('button', { name: 'View details for 2026-02' }));
+    await open(`/payslips/${FEB}/compare/${JAN}`);
+    await user.click(await screen.findByRole('link', { name: 'Back to the selected payslip (2026-02)' }));
+    expect(await screen.findByRole('heading', { name: 'Payslip details' })).toBeInTheDocument();
+    expect(calls.some((c) => c.key === `GET /api/me/payslips/${FEB}`)).toBe(true);
+  });
+
+  it('shows a real net-pay change with its sign for two distinct months', async () => {
+    const c = comparison({
+      net: line('NET', 'netPay', 'Net pay', '3482.35', '3582.35', '+100.00', true),
+      explanation: 'Your saved net pay is RM 3582.35 in 2026-02 and RM 3482.35 in 2026-01: a change of +100.00 (higher in the selected month).',
+    });
+    mockApi(routes(() => ({ status: 200, body: c })));
+    const user = start('/payslips');
+    await signIn(user);
+    await open(`/payslips/${FEB}/compare/${JAN}`);
+    expect(await screen.findByText('Net pay change')).toBeInTheDocument();
+    expect(screen.getByText('Net pay change').nextSibling).toHaveTextContent('+100.00 (changed)');
+    expect(screen.getByRole('row', { name: /Net pay/ })).toHaveTextContent('RM 3482.35');
+    expect(screen.getByRole('row', { name: /Net pay/ })).toHaveTextContent('RM 3582.35');
+  });
+
+  it('shows the neutral message and no figures or payslip links when the server refuses, and for malformed or identical ids', async () => {
+    const calls = mockApi(routes(() => ({ status: 404, body: { title: 'Not found', detail: 'This payslip is not available.' } })));
+    const user = start('/payslips');
+    await signIn(user);
+    await open(`/payslips/${FEB}/compare/${JAN}`);
+    expect(await screen.findByText('This payslip is not available.')).toBeInTheDocument();
+    expect(screen.queryByText(/Sample explanation/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/RM /)).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /Back to the (selected|comparison) payslip/ })).not.toBeInTheDocument();
+    expect(compareCalls(calls)).toEqual([`GET /api/me/payslips/${FEB}/compare/${JAN}`]);
+    for (const bad of [`run-1/compare/${JAN}`, `${FEB}/compare/not-a-uuid`, `${FEB}/compare/${FEB}`, `%20/compare/%20`]) {
+      await open(`/payslips/${bad}`);
+      expect(await screen.findByText('This payslip is not available.')).toBeInTheDocument();
+      expect(screen.queryByText(/RM /)).not.toBeInTheDocument();
+    }
+    // Only the one well-formed, distinct pair ever reached the API.
+    expect(compareCalls(calls)).toHaveLength(1);
+  });
+
+  it('starts a different pair with fresh state: no previous figures or payslip links while pending, then the neutral message and the generic link on a 404', async () => {
+    const MAR = '5c4d3e2f-1a0b-4c9d-8e7f-6a5b4c3d2e1f';
+    let release: (r: { status: number; body: unknown }) => void = () => {};
+    const pending = new Promise<{ status: number; body: unknown }>((resolve) => { release = resolve; });
+    const calls = mockApi({
+      ...routes(() => ({ status: 200, body: comparison() })),
+      [`GET /api/me/payslips/${MAR}/compare/${JAN}`]: () => pending,
+    });
+    const user = start('/payslips');
+    await signIn(user);
+    await open(`/payslips/${FEB}/compare/${JAN}`);
+    expect(await screen.findByText('Net pay change')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Back to the selected payslip (2026-02)' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Back to the comparison payslip (2026-01)' })).toBeInTheDocument();
+
+    // Straight to a different valid pair, whose response is still pending: nothing from the first pair may remain.
+    await open(`/payslips/${MAR}/compare/${JAN}`);
+    await waitFor(() => expect(calls.some((c) => c.key === `GET /api/me/payslips/${MAR}/compare/${JAN}`)).toBe(true));
+    expect(screen.queryByText('Net pay change')).not.toBeInTheDocument();
+    expect(screen.queryByText(/RM /)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Sample explanation/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /Back to the (selected|comparison) payslip/ })).not.toBeInTheDocument();
+
+    await act(async () => { release({ status: 404, body: { title: 'Not found', detail: 'This payslip is not available.' } }); });
+    expect(await screen.findByText('This payslip is not available.')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Back to my payslips' })).toHaveAttribute('href', '/payslips');
+    expect(screen.queryByText(/RM /)).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /Back to the (selected|comparison) payslip/ })).not.toBeInTheDocument();
+  });
+});

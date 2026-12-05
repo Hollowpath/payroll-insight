@@ -10,6 +10,7 @@ import com.portfolio.hrpayroll.payroll.web.PayrollManagementViews.AmountLine;
 import com.portfolio.hrpayroll.payroll.web.PayrollManagementViews.ComponentView;
 import com.portfolio.hrpayroll.payroll.web.PayrollManagementViews.EmployeeBreakdownView;
 import com.portfolio.hrpayroll.payroll.web.PayrollManagementViews.EmployeeLine;
+import com.portfolio.hrpayroll.payroll.web.PayrollManagementViews.NetPayChangeView;
 import com.portfolio.hrpayroll.payroll.web.PayrollManagementViews.OwnPayslipList;
 import com.portfolio.hrpayroll.payroll.web.PayrollManagementViews.OwnPayslipSummary;
 import com.portfolio.hrpayroll.payroll.web.PayrollManagementViews.OwnPayslipView;
@@ -286,6 +287,19 @@ public class PayrollManagementService {
                 .append(": ").append(join(deductions)).append(". Your saved net pay is RM ").append(p.netPay()).append(".");
         return new PayslipExplanationView(runId, p.wageMonth(), "Paid", text.toString(), earnings, deductions, gross, p.totalDeductions(),
                 p.netPay(), SAMPLE_LABEL);
+    }
+
+    /**
+     * "Why did my net pay change?": the selected Paid month minus a comparison Paid month, both read through {@link #ownPayslip} for the
+     * same caller. If either is unknown, unpaid or not the caller's, or the two are the same run, the single neutral 404 is thrown before
+     * any figure is built, so nothing partial can leave. Read-only.
+     */
+    @Transactional(readOnly = true)
+    public NetPayChangeView ownNetPayChange(UUID employeeId, UUID selectedRunId, UUID comparisonRunId) {
+        if (selectedRunId.equals(comparisonRunId)) throw new NotFoundException(NOT_AVAILABLE);
+        OwnPayslipView selected = ownPayslip(employeeId, selectedRunId);
+        OwnPayslipView comparison = ownPayslip(employeeId, comparisonRunId);
+        return PayslipChangeComparison.compare(selected, comparison, SAMPLE_LABEL);
     }
 
     private static List<AmountLine> lines(List<String> order, Map<String, Object> saved, Map<String, String> labels) {

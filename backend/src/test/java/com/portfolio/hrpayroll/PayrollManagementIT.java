@@ -400,6 +400,94 @@ class PayrollManagementIT extends PayrollLifecycleTestBase {
         assertThat(offX.get("explanation").asText()).contains("RM " + offSlip.get("netPay").asText()).doesNotContain(empSlip.get("netPay").asText());
     }
 
+    // ---- "Why did my net pay change?": two of the caller's own Paid months
+
+    @Test
+    void whyDidMyNetPayChangeComparesTwoPaidMonthsAndRefusesEverythingElseWithTheSameNeutral404() throws Exception {
+        paidJanuary();
+        UUID jan = OWNER_JDBC.queryForObject("select id from payroll_run where wage_month = '2026-01-01'", UUID.class);
+        // February: the Employee's saved salary rises from 1 February (the Officer and the other employee stay at 4,000.00).
+        OWNER_JDBC.update("INSERT INTO salary_version (id, employee_id, effective_from, monthly_basic_salary, reason, created_at) "
+                + "VALUES (gen_random_uuid(), ?, '2026-02-01', 4100.00, 'synthetic test rise', now())", acc.employeeAId());
+        clock.set(java.time.Instant.parse("2026-02-10T04:00:00Z"));
+        prepare("2026-02", "2026-02-27", 201);
+        calculate("2026-02", 201);
+        declareBoth("2026-02");
+        UUID feb = OWNER_JDBC.queryForObject("select id from payroll_run where wage_month = '2026-02-01'", UUID.class);
+        // Unpaid February (Draft, then Approved) is refused exactly like an unknown month, in either position, with no figures.
+        JsonNode unknown = get("/api/me/payslips/" + jan + "/compare/" + UUID.randomUUID(), employee, 404);
+        for (String path : List.of("/api/me/payslips/" + jan + "/compare/" + feb, "/api/me/payslips/" + feb + "/compare/" + jan)) {
+            JsonNode unpaid = get(path, employee, 404);
+            assertThat(unpaid.get("detail").asText()).isEqualTo("This payslip is not available.");
+            assertThat(unpaid.toString()).doesNotContain("3482.35").doesNotContain("netPay").doesNotContain("runId");
+        }
+        clock.set(java.time.Instant.parse("2026-02-27T10:00:00Z"));
+        submit("2026-02", "w1", 200);
+        clock.set(java.time.Instant.parse("2026-02-27T10:30:00Z"));
+        approve("2026-02", 1, "w2", 200);
+        get("/api/me/payslips/" + jan + "/compare/" + feb, employee, 404);                          // Approved is not Paid
+        pay("2026-02", "2026-02-27", "w3", 200);
+
+        // Two distinct paid months: selected February minus comparison January, each figure equal to that month's own saved payslip.
+        JsonNode janSlip = get("/api/me/payslips/" + jan, employee, 200);
+        JsonNode febSlip = get("/api/me/payslips/" + feb, employee, 200);
+        assertThat(febSlip.get("netPay").asText()).isNotEqualTo(janSlip.get("netPay").asText());
+        JsonNode v = get("/api/me/payslips/" + feb + "/compare/" + jan, employee, 200);
+        assertThat(v.at("/selected/wageMonth").asText()).isEqualTo("2026-02");
+        assertThat(v.at("/comparison/wageMonth").asText()).isEqualTo("2026-01");
+        assertThat(v.at("/selected/runId").asText()).isEqualTo(feb.toString());
+        assertThat(v.at("/comparison/runId").asText()).isEqualTo(jan.toString());
+        assertThat(v.at("/net/previous").asText()).isEqualTo(janSlip.get("netPay").asText());
+        assertThat(v.at("/net/selected").asText()).isEqualTo(febSlip.get("netPay").asText());
+        BigDecimal netDiff = new BigDecimal(febSlip.get("netPay").asText()).subtract(new BigDecimal(janSlip.get("netPay").asText()));
+        assertThat(new BigDecimal(v.at("/net/change").asText())).isEqualByComparingTo(netDiff);
+        assertThat(v.at("/net/change").asText()).startsWith(netDiff.signum() > 0 ? "+" : "-");
+        for (JsonNode c : v.get("components")) {
+            String code = c.get("code").asText();
+            String group = c.get("kind").asText().equals("EARNING") ? "/earnings/" : "/deductions/";
+            assertThat(c.get("previous").asText()).isEqualTo(janSlip.at(group + code).asText());
+            assertThat(c.get("selected").asText()).isEqualTo(febSlip.at(group + code).asText());
+            BigDecimal d = new BigDecimal(c.get("selected").asText()).subtract(new BigDecimal(c.get("previous").asText()));
+            assertThat(new BigDecimal(c.get("change").asText())).isEqualByComparingTo(d);
+            assertThat(c.get("changed").asBoolean()).isEqualTo(d.signum() != 0);
+        }
+        assertThat(v.get("components").get(0).get("code").asText()).isEqualTo("basicPayable");
+        assertThat(v.at("/components/0/change").asText()).isEqualTo("+100.00");                     // 4,100.00 - 4,000.00, exact
+        assertThat(v.get("sample").asText()).isEqualTo("Sample explanation — no AI model called.");
+        assertThat(v.get("direction").asText()).contains("selected payslip minus the comparison payslip");
+        assertThat(v.toString()).doesNotContain("Test Employee A").doesNotContain(EMPLOYEE_A_IDENTITY).doesNotContain("ruleId");
+        // Reversed selection reverses the sign of the net change.
+        JsonNode r = get("/api/me/payslips/" + jan + "/compare/" + feb, employee, 200);
+        assertThat(new BigDecimal(r.at("/net/change").asText())).isEqualByComparingTo(netDiff.negate());
+
+        // Boundary: unknown, the same run twice, and a caller with no result in the run all give the one neutral 404 with no figures.
+        var c = employeeService.create(new CreateEmployeeRequest("Test Employee C", "000000444444", LocalDate.of(1992, 4, 20), "MALAYSIAN",
+                "c@example.invalid", null, Role.EMPLOYEE, LocalDate.of(2026, 2, 2), new BigDecimal("3000.00"), TaxResidency.RESIDENT,
+                MaritalStatus.SINGLE, Dependants.NONE), TEST_ACTOR);
+        String empC = bearer(login("c@example.invalid", c.initialPassword()));
+        List<JsonNode> refusals = List.of(unknown, get("/api/me/payslips/" + feb + "/compare/" + feb, employee, 404),
+                get("/api/me/payslips/" + feb + "/compare/" + jan, empC, 404), get("/api/me/payslips/" + jan + "/compare/" + feb, empC, 404),
+                get("/api/me/payslips/" + UUID.randomUUID() + "/compare/" + jan, employee, 404));
+        for (JsonNode x : refusals) {
+            for (String field : List.of("status", "title", "detail")) assertThat(x.get(field)).isEqualTo(unknown.get(field));
+            assertThat(x.propertyNames()).isEqualTo(unknown.propertyNames());
+            assertThat(x.toString()).doesNotContain("net").doesNotContain("runId").doesNotContain("3482");
+        }
+        get("/api/me/payslips/" + feb + "/compare/" + jan, admin, 403);
+        // The Officer compares their own months only (distinct callers, same runs: the Officer's amounts are not the Employee's).
+        JsonNode off = get("/api/me/payslips/" + feb + "/compare/" + jan, officer, 200);
+        assertThat(off.at("/components/0/change").asText()).isEqualTo("0.00");
+        JsonNode offJan = get("/api/me/payslips/" + jan, officer, 200);
+        JsonNode offFeb = get("/api/me/payslips/" + feb, officer, 200);
+        assertThat(off.at("/net/previous").asText()).isEqualTo(offJan.get("netPay").asText());
+        assertThat(off.at("/net/selected").asText()).isEqualTo(offFeb.get("netPay").asText());
+        assertThat(off.at("/components/0/selected").asText()).isEqualTo("4000.00").isNotEqualTo(v.at("/components/0/selected").asText());
+        // Read-only: no audit event was written by any comparison.
+        long audit = count("select count(*) from audit_event");
+        get("/api/me/payslips/" + feb + "/compare/" + jan, employee, 200);
+        assertThat(count("select count(*) from audit_event")).isEqualTo(audit);
+    }
+
     String csvText(String token) throws Exception {
         var res = mvc.perform(MockMvcRequestBuilders.get("/api/payroll/runs/2026-01/summary.csv").header("Authorization", token)).andReturn().getResponse();
         assertThat(res.getStatus()).isEqualTo(200);

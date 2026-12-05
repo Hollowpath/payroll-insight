@@ -1,6 +1,7 @@
 package com.portfolio.hrpayroll.payroll.web;
 
 import com.portfolio.hrpayroll.payroll.web.PayrollManagementViews.EmployeeBreakdownView;
+import com.portfolio.hrpayroll.payroll.web.PayrollManagementViews.NetPayChangeView;
 import com.portfolio.hrpayroll.payroll.web.PayrollManagementViews.OwnPayslipList;
 import com.portfolio.hrpayroll.payroll.web.PayrollManagementViews.OwnPayslipView;
 import com.portfolio.hrpayroll.payroll.web.PayrollManagementViews.PayslipExplanationView;
@@ -90,5 +91,13 @@ class PayrollManagementController {
             description = "Read-only, from the saved approved revision. An unpaid month, another employee's run, a run with no result for the caller and an unknown id all return the same 404.")
     PayslipExplanationView ownPayslipExplanation(@AuthenticationPrincipal AppPrincipal principal, @PathVariable UUID runId) {
         return service.ownPayslipExplanation(principal.employeeId(), runId);
+    }
+
+    @GetMapping("/api/me/payslips/{runId}/compare/{comparisonRunId}")
+    @PreAuthorize("hasAnyRole('EMPLOYEE','PAYROLL_OFFICER')")
+    @Operation(summary = "\"Why did my net pay change?\": the selected Paid month minus another of the caller's own Paid months (no AI model is called)",
+            description = "Read-only, from the saved approved revisions. If either month is unknown, unpaid or not the caller's, or both are the same run, the same 404 is returned with no figures.")
+    NetPayChangeView ownNetPayChange(@AuthenticationPrincipal AppPrincipal principal, @PathVariable UUID runId, @PathVariable UUID comparisonRunId) {
+        return service.ownNetPayChange(principal.employeeId(), runId, comparisonRunId);
     }
 }

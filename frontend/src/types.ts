@@ -512,6 +512,31 @@ export interface PayslipExplanation {
   sample: string;
 }
 
+/** "Why did my net pay change?": selected month minus comparison month. Every figure is a saved decimal string; `change` is signed. */
+export interface PayslipChangeLine {
+  kind: 'EARNING' | 'DEDUCTION' | 'TOTAL' | 'NET';
+  code: string;
+  label: string;
+  /** The comparison month's saved value (null when that month has none). */
+  previous: string | null;
+  /** The selected month's saved value (null when that month has none). */
+  selected: string | null;
+  change: string;
+  changed: boolean;
+}
+
+export interface PayslipChange {
+  selected: { runId: string; wageMonth: string };
+  comparison: { runId: string; wageMonth: string };
+  direction: string;
+  source: string;
+  explanation: string;
+  components: PayslipChangeLine[];
+  totals: PayslipChangeLine[];
+  net: PayslipChangeLine;
+  sample: string;
+}
+
 export interface OwnPayslipList {
   payslips: OwnPayslipSummary[];
 }
