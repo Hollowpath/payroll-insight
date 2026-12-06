@@ -1,8 +1,9 @@
 # Documented browser flows (payroll demonstration)
 
 These are manual, repeatable walk-throughs for a person using the local application with the **synthetic** seed accounts. They
-are **not automated end-to-end tests**. The only browser run recorded so far is one owner-observed sample-mode smoke test of "Explain my
-pay" (see [Recorded manual browser runs](#recorded-manual-browser-runs)); the other flows are not recorded as run in a browser. The automated
+are **not automated end-to-end tests**. The browser runs recorded so far are two owner-observed sample-mode runs: a smoke test of "Explain my
+pay" and the February-minus-January comparisons (see [Recorded manual browser runs](#recorded-manual-browser-runs) and
+[Flow 8](#flow-8-compare-two-paid-months-separate-demo-database)); the other flows are not recorded as run in a browser. The automated
 evidence is the Vitest screen tests (mocked `fetch`) and the backend integration tests listed in [testing.md](testing.md).
 Where a flow cannot be completed with the evidence the owner has supplied, that is stated rather than worked around.
 
@@ -77,6 +78,49 @@ again"). Another employee's or an unpaid month looks identical to an
 unknown one ("This payslip is not available."). A payslip appears only after external payment is recorded; this application does
 not make payments and is not a guarantee of statutory compliance.
 
+## Flow 8: compare two Paid months (separate demo database)
+Sample mode only: use the separate synthetic `hrpayroll_demo` database with **Bedrock disabled** (the default; no AWS credentials are used).
+The comparisons are read-only, use fixed wording from saved results and show "Sample explanation — no AI model called."; they need only that both
+months are **Paid**, not that a PDF exists (the document worker may be off). Start the backend with
+`scripts\demo-db.ps1 -Action Run -Port 8080` (see [the demo database](#the-separate-demo-database-hrpayroll_demo-and-what-it-can-and-cannot-show)).
+**Port 8080 is the default** so the browser's existing `/api` proxy (the frontend dev server on http://localhost:5173) reaches this synthetic backend; stop any
+other backend on 8080 first. The base accounts are in `.local\demo-credentials.txt`.
+
+**Path A: January and February are already Paid.** Go straight to the comparisons below.
+
+**Path B: only January is Paid.** Take February to Paid first, as follows.
+1. **Place the business time on Friday 27 February 2026 after 18:00 Asia/Kuala_Lumpur** (the final scheduled working day; submission opens at
+   that time). This is the method that worked in the owner's run: aim the advancing demo clock at **2026-02-27T19:00:00+08:00** by computing the
+   seconds from the current time to that moment and using them as the offset. In PowerShell, in the same window you start the backend from
+   (do not pass `-OffsetDays`; the script then leaves these variables as you set them):
+   ```powershell
+   $target = [DateTimeOffset]::Parse('2026-02-27T19:00:00+08:00')
+   $seconds = [long][math]::Floor(([DateTimeOffset]::Now - $target).TotalSeconds)
+   $env:APP_DEMO_TIME_ENABLED = 'true'
+   $env:APP_DEMO_TIME_OFFSET = "-PT${seconds}S"
+   scripts\demo-db.ps1 -Action Run -Port 8080      # Bedrock stays disabled: set nothing for it
+   Remove-Item Env:APP_DEMO_TIME_ENABLED, Env:APP_DEMO_TIME_OFFSET    # afterwards, so later runs use real time
+   ```
+   The clock advances from 19:00 once the backend starts, so begin soon after it is up. **Before submitting, confirm two things:** the **demo
+   business date banner** shows **February 27, 2026** (the banner shows the date only, not the time), and the February run's readiness list shows
+   the **Submission window** check confirming that submission is open (that check, not the banner, confirms the time is after 18:00). If either is
+   not true, stop the backend and start it again (the offset is limited to 400 days).
+2. **Admin: add Employee A's salary of RM 3,900.00, effective 1 February 2026**, in the employee's salary history, **before** calculating
+   (January's saved figures use the earlier salary and do not change).
+3. **Officer: Prepare a run** for 2026-02 with an intended payment date inside the month, open it and **Calculate** (Flow 4). Each month needs the
+   earlier month Paid first. Calculating creates the revision that is later approved.
+4. **Declarations:** Officer **Declare month-end inputs**, Admin **Declare no unsupported wage items** (Flow 4, step 3). Recalculating clears both.
+5. **Submit and approve:** Officer **Submit for approval**; Admin **Approve** the exact reviewed revision (Flow 5).
+6. **Record payment:** Admin **Record payment** with the actual payment date. February is then Paid.
+
+**Then compare, February minus January.**
+- **Employee A:** Payslips, open the February payslip, choose **January 2026** in **Compare with** (listed as `2026-01`), then click
+  **Why did my net pay change?**. The button is disabled until a month is selected. The page labels both months and states "selected minus
+  comparison".
+- **Company (Admin or Payroll Officer):** open the February run on the Payroll page. In **What changed in this month's company payroll?**, choose
+  **January 2026** in **Compare with** (listed as `2026-01`, with its status and revision), then click **Show what changed**, which is also disabled
+  until a month is selected. It shows each month, its status and its revision number, then company and per-employee changes.
+
 ## The separate demo database (`hrpayroll_demo`) and what it can and cannot show
 Created on the owner's explicit approval by `scripts/demo-db.ps1` (see the README). With the demo plan applied:
 
@@ -88,7 +132,7 @@ Created on the owner's explicit approval by `scripts/demo-db.ps1` (see the READM
 | Prepare and calculate **January** 2026, readiness, both declarations, employee breakdown, revision comparison (Flow 4) | **Possible** with `-OffsetDays 300` (a business date inside January; otherwise the real date is after the window and the run is D-81 blocked). Calculated January figures match WE-01 (net 2,296.15) and WE-04 (net 4,704.35, PCB 152.50) |
 | Readiness blockers | **Shown** while the year is still Draft (the calendar check blocks) and for Employees B and C in their months; once the Admin completes the year that check is met |
 | Submit, send back, approve, reopen, record payment (Flow 5) and notifications for them | **Demonstrated for January through the API on 2026-11-16** (submission needs the demo clock at or after 18:00 Asia/Kuala_Lumpur on the final working day, 30 January); not exercised by an automated browser run, and the demo database now holds a Paid January run |
-| Any month after January (August joiner, unpaid-leave and leaver months) in the UI | **Blocked**: each earlier month must be Paid first. The August basic-pay figures (1,600.00, 2,900.00, 1,600.00) are proven only at the source-reader level by `PayrollDemoPlanIT` |
+| Any month after January (August joiner, unpaid-leave and leaver months) in the UI | **Blocked** until each earlier month is Paid. February was taken to Paid on 2026-12-06 ([Flow 8](#flow-8-compare-two-paid-months-separate-demo-database)); later months still need each earlier month Paid. The August basic-pay figures (1,600.00, 2,900.00, 1,600.00) are proven only at the source-reader level by `PayrollDemoPlanIT` |
 | The overtime case (WE-02) | **Seeded by re-running the demo plan after the Admin completes the year** (overtime needs a Complete year; until then it is reported "not seeded") |
 | Payslip list and PDF for a Paid month (Flow 7) | **Demonstrated end to end on `hrpayroll_demo` on 2026-11-16** (V14 applied there only, document worker on, `-OffsetDays 290`): January calculated, both declarations, submitted, approved, payment recorded through the API, seven payslips issued, one downloaded by its employee, rendered and inspected (see the plan, section 37). Requires the worker; a name outside Latin, Greek and Cyrillic stays pending by design |
 | Employee and Officer self-service empty state, role restrictions | **Possible** |
@@ -100,8 +144,19 @@ These are owner-observed, not automated, and cover only what is written here. Ea
 | Date | Run | Observed |
 |---|---|---|
 | 2026-12-05 | Local sample-mode smoke test of "Explain my pay" for **Synthetic Employee A's January 2026 payslip** (Bedrock disabled, as by default) | The explanation page showed **Paid** and "Sample explanation — no AI model called." Gross pay **RM 3,800.00**, total deductions **RM 454.95** and net pay **RM 3,345.05** matched the payslip and the downloaded bilingual PDF. "Back to this payslip" reopened January's details. |
+| 2026-12-06 | Owner-observed **February-minus-January comparisons** on the separate synthetic `hrpayroll_demo` database, Bedrock disabled ([Flow 8](#flow-8-compare-two-paid-months-separate-demo-database)) | See the results below. |
 
-This single run does not cover other months, other roles, the statement view with accepted provider output, or any other flow in this guide.
+**Observed on 2026-12-06 (February minus January; both months Paid; January revision 1, February revision 2):**
+
+| Scope | Gross | Deductions | Net pay |
+|---|---|---|---|
+| Employee A (salary RM 3,900.00 effective 1 February) | +RM 100.00 | +RM 14.70 | +RM 85.30 |
+| Company total | +RM 62.50 | +RM 14.00 | +RM 48.50 |
+
+The February PDF was still **pending** during the check; the comparisons do not need it. The January API evidence from 2026-11-16 (in the demo database table above) is kept as
+history and was not changed.
+
+These runs do not cover other months, other roles, the statement view with accepted provider output, or any other flow in this guide.
 
 ## Evidence status
 | Item | Status |
