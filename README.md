@@ -17,12 +17,37 @@ assurance. It must not hold real data.** The limits that matter most:
   "being prepared".
 - The bundled payslip fonts (Noto Sans) cover **Latin, Greek and Cyrillic only**; a name in another script stays pending, never
   substituted.
-- Local authentication is development-only. A hosted (Cognito, cookie-session) mode now starts through the normal path (`docs/hosted-runbook.md`) but is **not deployed**; **no MFA or login throttling**.
-- **No AWS deployment, infrastructure as code or AI feature exists yet.** A local-only container stack exists ([docs/containers.md](docs/containers.md)); it is not a deployment.
+- Local authentication is development-only. A hosted (Cognito, cookie-session) mode now starts through the normal path (`docs/hosted-runbook.md`) but is **not deployed as a standing service**; **no MFA or login throttling**.
+- **No standing AWS deployment exists, and no AI model output has been verified live.** See [AWS and AI status](#aws-and-ai-status). A local-only container stack exists ([docs/containers.md](docs/containers.md)); it is not a deployment.
 - **No accessibility, load or backup/restore verification** has been done.
 
 See [docs/engineering-readiness.md](docs/engineering-readiness.md) for scope, evidence, gaps and deferred controls, and
 [docs/architecture.md](docs/architecture.md) for what is built.
+
+## Try the demo
+The default local setup needs **no AWS account or credentials**, and the AI adapter is off, so everything below is synthetic and local.
+1. Set up the synthetic data: follow [Run locally](#run-locally) and the [browser-flows setup](docs/browser-flows.md#setup-once) (payroll
+   fixtures via `APP_SEED_PAYROLL_FIXTURES=true`). A payslip exists only for a **Paid** month, so take a month through the payroll flow first
+   (Flows 4 to 7 in [docs/browser-flows.md](docs/browser-flows.md)); the PDF also needs the document worker (`HRPAYROLL_DOCUMENTS_WORKER_ENABLED=true`).
+2. The path that has been verified in a browser (owner-observed, local, sample mode, 2026-12-05; see
+   [Recorded manual browser runs](docs/browser-flows.md#recorded-manual-browser-runs)): sign in as Synthetic Employee A, open the Paid January 2026
+   payslip, choose **Explain my pay**, check the page shows Paid and "Sample explanation — no AI model called." with gross RM 3,800.00,
+   deductions RM 454.95 and net RM 3,345.05 matching the payslip, use **Back to this payslip** to return to the same payslip, and download the
+   bilingual PDF, whose figures matched.
+
+This is one recorded run, not a full browser test of every flow.
+
+## AWS and AI status
+- **Three guided sample explanations** are built. They are read-only, use fixed wording from saved payroll results, never infer causes, and show
+  "Sample explanation — no AI model called.": **Explain my pay** (one Paid payslip), **Why did my net pay change?** (two of the caller's own
+  Paid months) and **What changed in this month's company payroll?** (Admin and Payroll Officer only).
+- **Optional Amazon Bedrock adapter (off by default)** for "Explain my pay" only. A model may only choose which approved statements and saved
+  figures to show; the server validates the choice and renders every amount and link, and any failure gives the saved breakdown. The **latest
+  recorded live attempt (2026-12-05) returned HTTP 429**, and the account's applied on-demand quotas for Nova Micro in Sydney were zero.
+  **Successful live model output remains unverified and billing is unconfirmed.** Runbook: [docs/bedrock-explanations.md](docs/bedrock-explanations.md).
+- **Temporary AWS demo (separate from the above):** the owner-run demo reached the Admin Employees screen through Cognito over verified HTTPS, and the
+  owner verified teardown afterwards. It was not a standing deployment. **Hosted sign-out and billing remain unconfirmed.** Procedure and run
+  history: [docs/hosted-demo-runbook.md](docs/hosted-demo-runbook.md).
 
 **Repository status (checked 2026-11-17).** Pull request #7 (the payroll workflow, merge commit `4421c78`) and pull request #8
 (Maven wrapper line-ending normalisation, merge commit `d4257d8`) were both merged into `main` on 2026-11-16, and GitHub CI passed on
@@ -39,7 +64,8 @@ merge migrated it, and the owner runs `scripts\migrate.ps1` when ready.
 
 ## Prerequisites
 Java 21, Node 24.15 or later in the 24 line (tested on 24.21; see `frontend/package.json` engines) with npm, and Docker with Compose. Maven is provided by the wrapper (`backend/mvnw`).
-No AWS account or cloud credential is used.
+The default local setup needs no AWS account or cloud credential; AWS is used only if the owner deliberately enables the optional Bedrock adapter
+([docs/bedrock-explanations.md](docs/bedrock-explanations.md)) or runs the hosted demo.
 
 ## Run locally
 Run commands from the repository root. Steps 3 and 4 use the **database owner** credentials and are separate from step 5,
