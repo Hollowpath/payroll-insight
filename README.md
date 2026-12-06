@@ -28,7 +28,8 @@ See [docs/engineering-readiness.md](docs/engineering-readiness.md) for scope, ev
 The default local setup needs **no AWS account or credentials**, and the AI adapter is off, so everything below is synthetic and local.
 1. Set up the synthetic data: follow [Run locally](#run-locally) and the [browser-flows setup](docs/browser-flows.md#setup-once) (payroll
    fixtures via `APP_SEED_PAYROLL_FIXTURES=true`). A payslip exists only for a **Paid** month, so take a month through the payroll flow first
-   (Flows 4 to 7 in [docs/browser-flows.md](docs/browser-flows.md)); the PDF also needs the document worker (`HRPAYROLL_DOCUMENTS_WORKER_ENABLED=true`).
+   (Flows 4 to 7 in [docs/browser-flows.md](docs/browser-flows.md), and [Flow 8](docs/browser-flows.md#flow-8-compare-two-paid-months-separate-demo-database)
+   for taking February to Paid and comparing it with January); the PDF also needs the document worker (`HRPAYROLL_DOCUMENTS_WORKER_ENABLED=true`).
 2. The path that has been verified in a browser (owner-observed, local, sample mode, 2026-12-05; see
    [Recorded manual browser runs](docs/browser-flows.md#recorded-manual-browser-runs)): sign in as Synthetic Employee A, open the Paid January 2026
    payslip, choose **Explain my pay**, check the page shows Paid and "Sample explanation — no AI model called." with gross RM 3,800.00,
