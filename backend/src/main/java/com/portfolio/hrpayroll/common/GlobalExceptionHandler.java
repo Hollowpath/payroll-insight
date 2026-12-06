@@ -3,7 +3,9 @@ package com.portfolio.hrpayroll.common;
 import com.portfolio.hrpayroll.common.ApiExceptions.ConflictException;
 import com.portfolio.hrpayroll.common.ApiExceptions.NotFoundException;
 import com.portfolio.hrpayroll.common.ApiExceptions.ValidationFailedException;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.ConstraintViolationException;
+import java.net.URI;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import org.slf4j.Logger;
@@ -68,9 +70,11 @@ public class GlobalExceptionHandler {
 
     /** An unsupported method is a 405 in the project's problem shape; the framework's Allow header is preserved. */
     @ExceptionHandler(HttpRequestMethodNotSupportedException.class)
-    ResponseEntity<ProblemDetail> methodNotAllowed(HttpRequestMethodNotSupportedException ex) {
+    ResponseEntity<ProblemDetail> methodNotAllowed(HttpRequestMethodNotSupportedException ex, HttpServletRequest request) {
         ProblemDetail p = problem(HttpStatus.METHOD_NOT_ALLOWED, "Method not allowed",
                 "This method is not supported for this resource.", null);
+        // The request path only (getRequestURI excludes the query string).
+        p.setInstance(URI.create(request.getRequestURI()));
         return ResponseEntity.status(HttpStatus.METHOD_NOT_ALLOWED).headers(ex.getHeaders()).body(p);
     }
 
