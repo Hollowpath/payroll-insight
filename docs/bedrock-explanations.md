@@ -1,8 +1,10 @@
 # Bedrock-backed "Explain my pay" (optional, off by default)
 
-Status: implemented and tested offline with a fake Bedrock client. Live attempts were made. The latest recorded attempt returned HTTP 429 (see
-[Latest recorded live attempt](#latest-recorded-live-attempt-2026-12-05)); **successful live model output remains unverified and billing is
-unconfirmed.** Bedrock is **off by default**. Live calls, model activation and spending are the owner's decisions.
+Status: implemented and tested offline with a fake Bedrock client. Live attempts were made in Sydney (2026-12-05) and London (2026-12-06). Neither
+produced model output: Sydney returned HTTP 429 `ThrottlingException` and London returned HTTP 403 `AccessDeniedException` (see
+[Latest recorded live attempts](#latest-recorded-live-attempts)). The cause of the London 403 is unknown and an AWS Support case is pending.
+**Successful live model output remains unverified and billing is unconfirmed.** Bedrock is **off by default**. Live calls, model activation and
+spending are the owner's decisions.
 
 ## What it does
 "Explain my pay" has a provider seam. With no provider (the default) the answer is the saved breakdown, labelled
@@ -35,15 +37,24 @@ prompts, replies, payroll data and credentials are never logged.
 Do not enable Bedrock model invocation logging or SDK debug logging for this application.
 For HTTP 429 `ThrottlingException`, check the account's applied on-demand request and token quotas for the model in the target Region in AWS Service Quotas before retrying. The error alone does not distinguish a zero quota from temporary rate limiting.
 
-## Latest recorded live attempt (2026-12-05)
+## Latest recorded live attempts
 Recorded from the owner's observation; nothing here was re-checked from the repository.
+
+### Sydney (2026-12-05)
 - A single live `Converse` request to Amazon Nova Micro (`amazon.nova-micro-v1:0`) in Sydney (`ap-southeast-2`) returned **HTTP 429
   `ThrottlingException`**.
 - The account's applied on-demand quotas for that model in that Region were both **zero** (requests per minute and tokens per minute). The
   zero quotas are the blocker for that Sydney model, not a code fault.
 - The local API returned the saved breakdown, and its totals matched the payslip.
 - **Not verified:** any successful live model output, the real Converse reply behaviour, and the billing impact (unconfirmed).
-- Account identifiers, request IDs and credentials are deliberately not recorded in this repository.
+
+### London (2026-12-06)
+- The application's live request to Amazon Nova Micro (`amazon.nova-micro-v1:0`) in Europe (London) (`eu-west-2`) returned **HTTP 403 `AccessDeniedException`**, and the app fell back to the saved breakdown.
+- A separate CLI request hit the **daily token limit**, and the applied Nova Micro quota in London was **0 tokens/day**.
+- **Cause of the app's 403: unknown.** AWS Support has been contacted and the case is pending.
+- **Not verified:** any successful live model output, and the billing impact (unconfirmed).
+
+Account identifiers, request IDs, support case IDs and credentials are deliberately not recorded in this repository.
 
 ## Before enabling (owner)
 Verify the region and model access and the data-retention terms of the chosen model/API, estimate spend against the credit ceiling, and enable the
