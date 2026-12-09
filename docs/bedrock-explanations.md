@@ -24,6 +24,12 @@ The model never supplies text, amounts or links. The caller's own paid payslip i
 `enabled` (default `false`), `region` and `model-id` (no defaults: enabling without both stops startup), `timeout` (8s), `max-response-bytes` (4096),
 `max-output-tokens` (300), `max-concurrent` (4). Credentials come from the AWS SDK default provider chain, never from application settings.
 
+`api` (default `converse`) selects the transport. `converse` is the existing Bedrock Runtime Converse call (Nova). `mantle` is opt-in: one
+SigV4-signed (service `bedrock-mantle`) POST of a chat completion to `https://bedrock-mantle.<region>.api.aws/v1/chat/completions`, with the same
+credential chain, no retries, the same timeout, the token cap and a capped response body. It is accepted only for one choice with
+`finish_reason=stop` and a non-blank final `message.content` (any reasoning field is ignored); everything else falls back to the saved breakdown.
+Example: `region=eu-west-2`, `model-id=openai.gpt-oss-20b`, `api=mantle`. Live inference stays off unless `enabled=true`.
+
 CLI profiles authenticated with `aws login` are supported: the `signin` module is on the runtime classpath, so the default chain can use
 those login credentials (set `AWS_PROFILE`, or use the default profile). Nothing in the application stores or logs credentials.
 

@@ -91,6 +91,7 @@ hrpayroll:
       # Enabling it also needs a region and model id (no defaults on purpose) and AWS credentials from the SDK's default chain.
       # Enabling a model, its cost and any live call are the owner's decisions (docs/bedrock-explanations.md).
       enabled: false
+      # api: converse (default, Nova via Converse) or mantle (Bedrock Mantle chat completions, SigV4 service bedrock-mantle)
       timeout: 8s
       max-response-bytes: 4096
       max-output-tokens: 300

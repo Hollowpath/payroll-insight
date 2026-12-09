@@ -13,8 +13,10 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  * @param maxResponseBytes largest model reply accepted, in UTF-8 bytes; a larger one is discarded
  * @param maxOutputTokens  the output-token cap sent with the request (the reply is a short JSON choice, not prose)
  * @param maxConcurrent    most provider calls in flight at once; beyond it the saved breakdown is used immediately
+ * @param api              {@code converse} (default, Bedrock Runtime Converse / Nova) or {@code mantle} (Bedrock Mantle chat completions)
  */
 @ConfigurationProperties(prefix = "hrpayroll.explanation.bedrock")
 public record BedrockExplanationProperties(@DefaultValue("false") boolean enabled, String region, String modelId,
                                            @DefaultValue("8s") Duration timeout, @DefaultValue("4096") int maxResponseBytes,
-                                           @DefaultValue("300") int maxOutputTokens, @DefaultValue("4") int maxConcurrent) {}
+                                           @DefaultValue("300") int maxOutputTokens, @DefaultValue("4") int maxConcurrent,
+                                           @DefaultValue("converse") String api) {}

@@ -104,7 +104,7 @@ class BedrockExplanationProviderTest {
     final Logger root = (Logger) LoggerFactory.getLogger(Logger.ROOT_LOGGER_NAME);
 
     static BedrockExplanationProperties props(long timeoutMillis, int maxBytes, int concurrent) {
-        return new BedrockExplanationProperties(true, "region-x", "model-x", Duration.ofMillis(timeoutMillis), maxBytes, 300, concurrent);
+        return new BedrockExplanationProperties(true, "region-x", "model-x", Duration.ofMillis(timeoutMillis), maxBytes, 300, concurrent, "converse");
     }
 
     PayslipExplanationService service(BedrockExplanationProperties p) {

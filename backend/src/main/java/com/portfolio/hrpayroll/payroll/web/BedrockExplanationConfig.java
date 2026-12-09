@@ -17,6 +17,7 @@ class BedrockExplanationConfig {
     @ConditionalOnMissingBean(BedrockExplanationClient.class)
     BedrockExplanationClient bedrockExplanationClient(BedrockExplanationProperties p) {
         require(p);
+        if ("mantle".equals(p.api())) return new MantleExplanationClient(p.region(), p.modelId(), p.timeout(), p.maxResponseBytes());
         return new AwsSdkBedrockExplanationClient(p.region(), p.modelId(), p.timeout());
     }
 
@@ -29,6 +30,9 @@ class BedrockExplanationConfig {
     private static void require(BedrockExplanationProperties p) {
         if (p.region() == null || p.region().isBlank() || p.modelId() == null || p.modelId().isBlank()) {
             throw new IllegalStateException("hrpayroll.explanation.bedrock.region and .model-id must both be set when the Bedrock explanation provider is enabled.");
+        }
+        if (!"converse".equals(p.api()) && !"mantle".equals(p.api())) {
+            throw new IllegalStateException("hrpayroll.explanation.bedrock.api must be 'converse' or 'mantle'.");
         }
         if (p.timeout().isNegative() || p.timeout().isZero() || p.maxResponseBytes() < 256 || p.maxOutputTokens() < 16) {
             throw new IllegalStateException("hrpayroll.explanation.bedrock bounds are invalid.");
