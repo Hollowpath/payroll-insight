@@ -214,5 +214,5 @@ frontend checks on pull requests and on `main`.
 ## Documentation
 [Architecture](docs/architecture.md) · [Configuration](docs/configuration.md) · [Containers](docs/containers.md) · [Testing](docs/testing.md) · [Browser flows](docs/browser-flows.md) ·
 [Third-party notices](docs/third-party-notices.md) ·
-[Engineering readiness](docs/engineering-readiness.md) · [Dependency advisories](docs/dependency-advisories.md) ·
+[Engineering readiness](docs/engineering-readiness.md) · [Dependency advisories](docs/dependency-advisories.md) · [Collaboration playbook](docs/collaboration-playbook.md) ·
 [Security policy](SECURITY.md)

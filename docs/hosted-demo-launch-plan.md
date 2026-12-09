@@ -1,6 +1,6 @@
 # Hosted demo: launch plan for one synthetic demo (planning only)
 
-**Status: proposal for owner approval. No AWS call was made and nothing was created or run to write this.**
+**Status: proposal for owner approval. No AWS call was made and nothing was created or run to write this** (`docs/collaboration-playbook.md`: the owner handles AWS).
 Synthetic data only. It builds on the merged hosted Compose stack (`docker-compose.hosted.yml`, `docs/hosted-containers.md`), the database setup order and logging rules
 (`docs/hosted-runbook.md`) and the RDS rehearsal (`docs/rds-rehearsal-runbook.md`, whose fourth run passed; its billing is still pending). Where this plan reuses a rehearsal
 script, that script is named; anything new is marked **to write** and is not claimed to exist.

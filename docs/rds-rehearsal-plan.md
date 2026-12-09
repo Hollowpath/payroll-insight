@@ -1,7 +1,7 @@
 # Disposable RDS rehearsal: plan for owner approval (nothing created)
 
 **Status: planning only (revision 2). No AWS resource has been created, no AWS call was made, and none will be until the owner approves the
-spend, the scope and the credentials below.** Synthetic data only, one private
+spend, the scope and the credentials below (`docs/collaboration-playbook.md`: the owner handles AWS).** Synthetic data only, one private
 RDS instance, one runner, torn down the same session. It closes the RDS items of `docs/hosted-runbook.md` ("Still to verify on real RDS")
 and the database-TLS limit of `docs/hosted-containers.md`. Live RDS is the only goal: no real provider, public DNS, public certificate or
 production secret.
