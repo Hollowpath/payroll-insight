@@ -1,6 +1,7 @@
 # Bedrock-backed "Explain my pay" (optional, off by default)
 
-Status: implemented and tested offline with a fake Bedrock client. Live Nova Micro Runtime attempts failed in Sydney (2026-12-05, HTTP 429
+Status: the PostgreSQL-backed asynchronous flow (POST queues, a worker calls the provider, GET and polling read the saved result) is implemented
+and tested offline with a fake provider; **it has had no live call.** The provider seam itself was implemented earlier and tested offline with a fake Bedrock client. Live Nova Micro Runtime attempts failed in Sydney (2026-12-05, HTTP 429
 `ThrottlingException`) and London (2026-12-06, HTTP 403 `AccessDeniedException`). The owner then observed one successful end-to-end smoke test
 on 2026-12-09 using the opt-in Mantle API with `openai.gpt-oss-20b` in `eu-west-2` (see
 [Latest recorded live attempts](#latest-recorded-live-attempts)). The cause of the London Nova Micro 403 is unknown and an AWS Support case is
@@ -12,7 +13,24 @@ activation and spending are the owner's decisions.
 "Sample explanation — no AI model called." With the Bedrock provider enabled, the model is asked only to **choose** which approved statement types
 apply and which evidence ids support each. The server validates every id and type again, requires each statement's headline figure
 (`total.gross`, `total.deductions` or `total.net`), renders the sentences and amounts from the caller's saved payslip, and resolves the links.
-The model never supplies text, amounts or links. The caller's own paid payslip is authorized before the provider is ever reached.
+The model never supplies text, amounts or links. The caller's own paid payslip is authorized before anything is queued or read.
+
+## The asynchronous flow (POST, worker, GET and polling)
+The saved breakdown is always shown immediately. The explanation is a job, stored in PostgreSQL in `payslip_explanation` (migration V19): one
+durable record per run, employee and approved revision. It is independent of `payslip_document` and the PDF queue, so it works while the PDF is
+still pending, but it reuses the PDF queue's lease pattern (`FOR UPDATE SKIP LOCKED`, `lease_until`, a private `lease_token`).
+
+| Step | What happens |
+|---|---|
+| `POST /api/me/payslips/{runId}/explanation` | Authorizes (the same neutral 404 for an unknown, unpaid, other employee's or no-result run; 403 for the Admin) and then inserts the record with `on conflict do nothing`. **202** with `jobState=QUEUED` while queued; **200** with the saved result once finished. A repeat or concurrent POST never queues a second record. No request body and no idempotency header are needed. In hosted mode it needs the configured Origin (or Referer) and the session-bound `X-XSRF-TOKEN` like every POST (`HostedSessionFilter`). |
+| Worker (`PayslipExplanationWorker`) | Claims a due record under a lease and persists `attempt_marked_at` in one short transaction. With **no transaction open** it asks the provider once. In a second short transaction under the same lease it stores the result: the **validated choices only** (approved types and evidence ids) as `SUCCEEDED`, or `FALLBACK` for a provider failure or any rejected answer. Both are terminal. |
+| Recovery | A worker that claims a record whose lease expired and finds the marker but no result finishes it as `FALLBACK` (`last_error_code=ATTEMPT_UNFINISHED`) **without calling the provider again**: one provider call per record, ever. A late worker whose lease was reclaimed is refused (`LEASE_LOST`) and writes nothing. Failures before any provider call (a database error) retry with backoff and fall back after 5 attempts (`RETRIES_EXHAUSTED`). |
+| `GET /api/me/payslips/{runId}/explanation` | Reads only; it **never calls a provider**. It returns the saved breakdown, `jobState` and, for `SUCCEEDED`, statements rendered from the approved payslip each time it is read (the stored choices are validated again). |
+| Page | Shows the breakdown at once, offers **Get an AI-assisted explanation** when `NOT_REQUESTED`, then polls the GET every 2 s, at most 30 times (one minute), and stops with a "check again" control. The result is saved on the server, so an employee who leaves and returns sees it with no further request. |
+
+`jobState` values: `UNAVAILABLE` (the worker or the provider is disabled: nothing is accepted or queued, no button is shown, and the answer is the
+default sample), `NOT_REQUESTED`, `QUEUED`, `SUCCEEDED`, `FALLBACK`. A finished record is shown whatever the settings are now; a queued record that
+nobody can process reports `UNAVAILABLE`. Nothing here uses SQS or RAG.
 
 ## Labels (the `sample` field of the response)
 | Case | Label |
@@ -21,7 +39,13 @@ The model never supplies text, amounts or links. The caller's own paid payslip i
 | Accepted Bedrock output | AI-assisted explanation — an Amazon Bedrock model chose which saved figures to show. The wording, amounts and links come from your saved payslip, not from the model. |
 | Saved breakdown after a Bedrock attempt (timeout, service error, malformed, oversized or rejected output) | Saved breakdown — an Amazon Bedrock explanation was attempted but not used. |
 
-## Settings (`hrpayroll.explanation.bedrock.*`)
+## Settings (`hrpayroll.explanation.worker.*` and `hrpayroll.explanation.bedrock.*`)
+**Both** `hrpayroll.explanation.worker.enabled` (default `false`; environment `HRPAYROLL_EXPLANATION_WORKER_ENABLED`) and
+`hrpayroll.explanation.bedrock.enabled` must be `true` before the application accepts a job. Either one off gives `UNAVAILABLE`. The worker
+also has `interval-ms` (3000) and `initial-delay-ms` (5000). It is separate from the PDF worker (`hrpayroll.documents.worker.enabled`) and runs in
+the same application process, so a second replica would also process jobs safely (the lease keeps one owner per record).
+
+Bedrock settings:
 `enabled` (default `false`), `region` and `model-id` (no defaults: enabling without both stops startup), `timeout` (8s), `max-response-bytes` (4096),
 `max-output-tokens` (300), `max-concurrent` (4). Credentials come from the AWS SDK default provider chain, never from application settings.
 
@@ -45,7 +69,9 @@ Do not enable Bedrock model invocation logging or SDK debug logging for this app
 For HTTP 429 `ThrottlingException`, check the account's applied on-demand request and token quotas for the model in the target Region in AWS Service Quotas before retrying. The error alone does not distinguish a zero quota from temporary rate limiting.
 
 ## Latest recorded live attempts
-Recorded from the owner's observation; nothing here was re-checked from the repository.
+Recorded from the owner's observation; nothing here was re-checked from the repository. **The Mantle result below (2026-12-09) was observed through
+the earlier synchronous request path, where a GET called the provider. It is evidence for the provider, transport and validation, not for the
+asynchronous worker flow above, which has had no live call.**
 
 ### Sydney (2026-12-05)
 - A single live `Converse` request to Amazon Nova Micro (`amazon.nova-micro-v1:0`) in Sydney (`ap-southeast-2`) returned **HTTP 429
@@ -72,4 +98,14 @@ Account identifiers, request IDs, support case IDs and credentials are deliberat
 
 ## Before enabling (owner)
 Verify the region and model access and the data-retention terms of the chosen model/API, estimate spend against the credit ceiling, and enable the
-model in the AWS account. Then set `hrpayroll.explanation.bedrock.enabled=true`, `region` and `model-id`.
+model in the AWS account. Then set `hrpayroll.explanation.bedrock.enabled=true`, `region` and `model-id`, and
+`hrpayroll.explanation.worker.enabled=true`.
+
+## First live check of the asynchronous flow (owner; not yet done)
+1. Start the app with both switches on. As Synthetic Employee A open a Paid payslip's **Explain my pay**: the saved breakdown shows at once with the
+   sample label and a **Get an AI-assisted explanation** button.
+2. Click it once. Expect one `POST` (202) and then `GET` polls roughly every 2 s. Reloading or clicking again must not queue a second job.
+3. Expect the result within the provider timeout plus about 3 s: statements and the accepted label, or the saved breakdown with the fallback label.
+4. Leave and return: the same result appears with no `POST` and no new provider call. Check `select status, attempt_marked_at, last_error_code from
+   payslip_explanation` (one row, terminal). Check the provider's invocation count in the AWS console: one call for this record.
+5. With either switch off and the app restarted, the page shows the sample label and no button, and a POST returns `UNAVAILABLE` with nothing queued.

@@ -1,19 +1,23 @@
 import { act, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setAccessToken } from './api';
+import { explanationPolling } from './pages/PayslipExplanationPage';
 import { payslipPolling } from './pages/PayslipsPage';
 import { admin, count, employee, loginAs, mockApi, officer, only, open, signIn, start } from './test-harness';
 import type { OwnPayslip, OwnPayslipSummary } from './types';
 
 const defaults = { ...payslipPolling };
+const explainDefaults = { ...explanationPolling };
 beforeEach(() => {
   setAccessToken(null);
   Object.assign(payslipPolling, { intervalMs: 20, maxAttempts: 4 });
+  Object.assign(explanationPolling, { intervalMs: 20, maxAttempts: 4 });
 });
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   Object.assign(payslipPolling, defaults);
+  Object.assign(explanationPolling, explainDefaults);
 });
 
 const summary = (over: Partial<OwnPayslipSummary> = {}): OwnPayslipSummary => ({
@@ -557,5 +561,123 @@ describe('Why did my net pay change? (selected month minus a chosen comparison m
     expect(screen.getByRole('link', { name: 'Back to my payslips' })).toHaveAttribute('href', '/payslips');
     expect(screen.queryByText(/RM /)).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: /Back to the (selected|comparison) payslip/ })).not.toBeInTheDocument();
+  });
+});
+
+describe('Explain my pay (asynchronous: POST queues, bounded polling, persisted result)', () => {
+  const RUN = '3f2b8c1e-5d4a-4e7b-9a10-2c6d8e0f1a23';
+  const EXPLAIN = `/api/me/payslips/${RUN}/explanation`;
+  const saved = {
+    runId: RUN, wageMonth: '2026-01', status: 'Paid',
+    explanation: 'For 2026-01, your saved gross pay is RM 4000.00. Your saved net pay is RM 3482.35.',
+    earnings: [{ code: 'basicPayable', label: 'Basic pay payable', amount: '4000.00' }],
+    deductions: [{ code: 'epf', label: 'EPF', amount: '440.00' }],
+    gross: '4000.00', totalDeductions: '517.65', netPay: '3482.35', sample: 'Sample explanation — no AI model called.',
+  };
+  const ACCEPTED = 'AI-assisted explanation — a provider chose which saved figures to show. The wording, amounts and links come from your saved payslip.';
+  const FALLBACK = 'Saved breakdown — a provider was asked but its answer was not used.';
+  const done = {
+    ...saved, sample: ACCEPTED, jobState: 'SUCCEEDED',
+    explanation: 'Net pay for 2026-01: Net pay RM 3482.35.',
+    statements: [{ type: 'NET_PAY_SUMMARY', text: 'Net pay for 2026-01: Net pay RM 3482.35.',
+      evidence: [{ id: 'total.net', label: 'Net pay', amount: '3482.35', link: `/payslips?payslip=${RUN}` }] }],
+  };
+  const routes = (extra: Record<string, () => { status: number; body: unknown }>) => ({
+    ...base,
+    'GET /api/me/payslips': () => list(summary({ runId: RUN })),
+    [`GET /api/me/payslips/${RUN}`]: () => ({ status: 200, body: { ...slip, runId: RUN } }),
+    ...extra,
+  });
+  const explainCalls = (calls: { key: string }[], method: string) => calls.filter((c) => c.key === `${method} ${EXPLAIN}`).length;
+  const noteText = () => screen.getByRole('note').textContent;
+
+  it('shows no button and makes no POST when the feature is unavailable (the default sample experience)', async () => {
+    const calls = mockApi(routes({ [`GET ${EXPLAIN}`]: () => ({ status: 200, body: { ...saved, jobState: 'UNAVAILABLE' } }) }));
+    const user = start(`/payslips/${RUN}/explanation`);
+    await signIn(user);
+    expect(await screen.findByText(/Net pay: RM 3482\.35/)).toBeInTheDocument();
+    expect(noteText()).toBe('Sample explanation — no AI model called.');
+    expect(screen.queryByRole('button', { name: /AI-assisted/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+    expect(explainCalls(calls, 'POST')).toBe(0);
+    expect(explainCalls(calls, 'GET')).toBe(1);
+  });
+
+  it('shows the saved breakdown immediately, queues once on click, polls boundedly and then shows the persisted result', async () => {
+    let state: 'NOT_REQUESTED' | 'QUEUED' | 'DONE' = 'NOT_REQUESTED';
+    let polls = 0;
+    const calls = mockApi(routes({
+      [`GET ${EXPLAIN}`]: () => {
+        if (state !== 'NOT_REQUESTED') polls += 1;
+        if (state === 'QUEUED' && polls >= 3) state = 'DONE';
+        return { status: 200, body: state === 'DONE' ? done : { ...saved, jobState: state } };
+      },
+      [`POST ${EXPLAIN}`]: () => { state = 'QUEUED'; return { status: 202, body: { ...saved, jobState: 'QUEUED' } }; },
+    }));
+    const user = start(`/payslips/${RUN}/explanation`);
+    await signIn(user);
+    expect(await screen.findByText(/Net pay: RM 3482\.35/)).toBeInTheDocument();                // the saved breakdown, before anything is requested
+    expect(screen.getByText(saved.explanation)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Get an AI-assisted explanation' }));
+    expect(await screen.findByRole('status')).toHaveTextContent('Your explanation is being prepared');
+    expect(screen.getByText(/Net pay: RM 3482\.35/)).toBeInTheDocument();                       // still visible while waiting
+    expect(await screen.findByText('Net pay for 2026-01: Net pay RM 3482.35.')).toBeInTheDocument();
+    expect(noteText()).toBe(ACCEPTED);
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Get an AI-assisted explanation' })).not.toBeInTheDocument();
+    const after = calls.length;
+    await new Promise((r) => setTimeout(r, 120));                                                // polling has stopped
+    expect(calls.length).toBe(after);
+    expect(explainCalls(calls, 'POST')).toBe(1);
+  });
+
+  it('stops polling at the attempt limit, says so, and offers a manual check that resumes', async () => {
+    let finished = false;
+    const calls = mockApi(routes({
+      [`GET ${EXPLAIN}`]: () => ({ status: 200, body: finished ? done : { ...saved, jobState: 'QUEUED' } }),
+    }));
+    const user = start(`/payslips/${RUN}/explanation`);
+    await signIn(user);
+    expect(await screen.findByText(/taking longer than usual/)).toBeInTheDocument();
+    expect(explainCalls(calls, 'GET')).toBe(1 + explanationPolling.maxAttempts);                 // the load plus a bounded number of polls
+    await new Promise((r) => setTimeout(r, 120));
+    expect(explainCalls(calls, 'GET')).toBe(1 + explanationPolling.maxAttempts);                 // and no more
+    finished = true;
+    await user.click(screen.getByRole('button', { name: 'check again' }));
+    expect(await screen.findByText('Net pay for 2026-01: Net pay RM 3482.35.')).toBeInTheDocument();
+    expect(explainCalls(calls, 'POST')).toBe(0);                                                 // returning never queues anything by itself
+  });
+
+  it('shows a saved result when the employee returns, with no POST and no polling', async () => {
+    const calls = mockApi(routes({ [`GET ${EXPLAIN}`]: () => ({ status: 200, body: done }) }));
+    const user = start(`/payslips/${RUN}/explanation`);
+    await signIn(user);
+    expect(await screen.findByText('Net pay for 2026-01: Net pay RM 3482.35.')).toBeInTheDocument();
+    expect(screen.getByText(/^Net pay: RM 3482\.35$/, { selector: 'strong' })).toBeInTheDocument();   // the saved breakdown is still there
+    await new Promise((r) => setTimeout(r, 120));
+    expect(explainCalls(calls, 'GET')).toBe(1);
+    expect(explainCalls(calls, 'POST')).toBe(0);
+  });
+
+  it('shows the saved breakdown with the fallback label and no statements for a terminal fallback', async () => {
+    mockApi(routes({ [`GET ${EXPLAIN}`]: () => ({ status: 200, body: { ...saved, sample: FALLBACK, jobState: 'FALLBACK' } }) }));
+    const user = start(`/payslips/${RUN}/explanation`);
+    await signIn(user);
+    expect(await screen.findByText(saved.explanation)).toBeInTheDocument();
+    expect(noteText()).toBe(FALLBACK);
+    expect(screen.queryByRole('button', { name: /AI-assisted/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+  });
+
+  it('shows the neutral message when the POST or a poll is refused with the neutral 404, and stops polling', async () => {
+    const calls = mockApi(routes({
+      [`GET ${EXPLAIN}`]: () => ({ status: 200, body: { ...saved, jobState: 'NOT_REQUESTED' } }),
+      [`POST ${EXPLAIN}`]: () => ({ status: 404, body: { title: 'Not found', detail: 'This payslip is not available.' } }),
+    }));
+    const user = start(`/payslips/${RUN}/explanation`);
+    await signIn(user);
+    await user.click(await screen.findByRole('button', { name: 'Get an AI-assisted explanation' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('This payslip is not available.');
+    expect(explainCalls(calls, 'GET')).toBe(1);
   });
 });

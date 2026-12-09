@@ -42,7 +42,8 @@ This is one recorded run, not a full browser test of every flow.
 - **Three guided sample explanations** are built. They are read-only, use fixed wording from saved payroll results, never infer causes, and show
   "Sample explanation — no AI model called.": **Explain my pay** (one Paid payslip), **Why did my net pay change?** (two of the caller's own
   Paid months) and **What changed in this month's company payroll?** (Admin and Payroll Officer only).
-- **Optional Amazon Bedrock adapter (off by default)** for "Explain my pay" only. A model may only choose which approved statements and saved
+- **Optional Amazon Bedrock adapter (off by default)** for "Explain my pay" only, run as an asynchronous PostgreSQL-backed job: a POST queues it,
+  a worker (separately switched on) calls the provider once, and the page polls a read-only GET (implemented and tested offline; no live call yet). A model may only choose which approved statements and saved
   figures to show; the server validates the choice and renders every amount and link, and any failure gives the saved breakdown. The **latest
   recorded live attempt (2026-12-05) returned HTTP 429**, and the account's applied on-demand quotas for Nova Micro in Sydney were zero.
   **Successful live model output remains unverified and billing is unconfirmed.** Runbook: [docs/bedrock-explanations.md](docs/bedrock-explanations.md).

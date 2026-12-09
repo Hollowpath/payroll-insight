@@ -560,6 +560,8 @@ export interface PayslipExplanation {
   sample: string;
   /** Present only when a provider's choices were accepted: server-rendered sentences and the authorized evidence each cites. */
   statements?: ExplanationStatement[];
+  /** The async job: UNAVAILABLE (worker or provider off: show the sample, no button), NOT_REQUESTED, QUEUED, SUCCEEDED or FALLBACK. Absent means UNAVAILABLE. */
+  jobState?: 'UNAVAILABLE' | 'NOT_REQUESTED' | 'QUEUED' | 'SUCCEEDED' | 'FALLBACK';
 }
 
 /** One accepted statement. `text` and every evidence `amount` and `link` are rendered by the server from the caller's saved payslip. */

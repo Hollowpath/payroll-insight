@@ -19,6 +19,7 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
@@ -98,10 +99,20 @@ class PayrollManagementController {
 
     @GetMapping("/api/me/payslips/{runId}/explanation")
     @PreAuthorize("hasAnyRole('EMPLOYEE','PAYROLL_OFFICER')")
-    @Operation(summary = "A fixed-wording \"Explain my pay\" for the caller's own Paid month (no AI model is called)",
-            description = "Read-only, from the saved approved revision. An unpaid month, another employee's run, a run with no result for the caller and an unknown id all return the same 404.")
+    @Operation(summary = "\"Explain my pay\" for the caller's own Paid month: the saved breakdown, the job state and any saved result (never calls a provider)",
+            description = "Read-only, from the saved approved revision and the durable explanation record. jobState is UNAVAILABLE (the worker or the provider is disabled), NOT_REQUESTED, QUEUED, SUCCEEDED or FALLBACK. An unpaid month, another employee's run, a run with no result for the caller and an unknown id all return the same 404.")
     PayslipExplanationView ownPayslipExplanation(@AuthenticationPrincipal AppPrincipal principal, @PathVariable UUID runId) {
-        return explanations.explain(principal.employeeId(), runId);
+        return explanations.status(principal.employeeId(), runId);
+    }
+
+    @PostMapping("/api/me/payslips/{runId}/explanation")
+    @PreAuthorize("hasAnyRole('EMPLOYEE','PAYROLL_OFFICER')")
+    @Operation(summary = "Queue \"Explain my pay\" for the caller's own Paid month (idempotent; the provider is called later, by the worker)",
+            description = "202 with jobState QUEUED when the explanation is queued or still queued; 200 with the saved result when it already finished, or with jobState UNAVAILABLE when the worker or the provider is disabled (nothing is queued). A repeat or concurrent POST never queues a second record. The same neutral 404 as the GET for an unpaid, unknown or other employee's run. In hosted mode the origin and CSRF checks apply like any POST.")
+    ResponseEntity<PayslipExplanationView> requestOwnPayslipExplanation(@AuthenticationPrincipal AppPrincipal principal, @PathVariable UUID runId) {
+        PayslipExplanationView v = explanations.request(principal.employeeId(), runId);
+        return ResponseEntity.status(PayslipExplanationService.QUEUED.equals(v.jobState()) ? 202 : 200)
+                .header(HttpHeaders.CACHE_CONTROL, "no-store").body(v);
     }
 
     @GetMapping("/api/me/payslips/{runId}/compare/{comparisonRunId}")

@@ -107,20 +107,20 @@ class BedrockExplanationProviderTest {
         return new BedrockExplanationProperties(true, "region-x", "model-x", Duration.ofMillis(timeoutMillis), maxBytes, 300, concurrent, "converse");
     }
 
-    PayslipExplanationService service(BedrockExplanationProperties p) {
+    SyncExplainer service(BedrockExplanationProperties p) {
         provider = new BedrockExplanationProvider(bedrock, p);
         DefaultListableBeanFactory f = new DefaultListableBeanFactory();
         f.registerSingleton("provider", provider);
         when(management.ownPayslip(any(), any())).thenReturn(PayslipExplanationServiceTest.slip());
-        return new PayslipExplanationService(management, f.getBeanProvider(ExplanationProvider.class));
+        return new SyncExplainer(management, f.getBeanProvider(ExplanationProvider.class));
     }
 
-    PayslipExplanationService noProvider() {
+    SyncExplainer noProvider() {
         when(management.ownPayslip(any(), any())).thenReturn(PayslipExplanationServiceTest.slip());
-        return new PayslipExplanationService(management, new DefaultListableBeanFactory().getBeanProvider(ExplanationProvider.class));
+        return new SyncExplainer(management, new DefaultListableBeanFactory().getBeanProvider(ExplanationProvider.class));
     }
 
-    PayslipExplanationView explain(PayslipExplanationService s) {
+    PayslipExplanationView explain(SyncExplainer s) {
         return s.explain(PayslipExplanationServiceTest.EMP, PayslipExplanationServiceTest.RUN);
     }
 
@@ -151,7 +151,7 @@ class BedrockExplanationProviderTest {
 
     @Test
     void aValidChoiceIsRenderedByTheServerAndLabelledAsAiAssisted() {
-        PayslipExplanationService s = service(props(2000, 4096, 4));
+        SyncExplainer s = service(props(2000, 4096, 4));
         PayslipExplanationView v = explain(s);
         assertThat(bedrock.calls).hasValue(1);
         assertThat(v.sample()).isEqualTo(BedrockExplanationProvider.ACCEPTED_LABEL).contains("Amazon Bedrock").doesNotContain("no AI model called");
@@ -191,7 +191,7 @@ class BedrockExplanationProviderTest {
     @Test
     void aSlowModelTimesOutAtTheDeadlineAndTheSavedBreakdownIsUsed() {
         bedrock.delayMillis = 3000;
-        PayslipExplanationService s = service(props(200, 4096, 4));
+        SyncExplainer s = service(props(200, 4096, 4));
         long start = System.nanoTime();
         PayslipExplanationView v = explain(s);
         long millis = (System.nanoTime() - start) / 1_000_000;
@@ -241,7 +241,7 @@ class BedrockExplanationProviderTest {
     @Test
     void whenTheProviderIsBusyTheSavedBreakdownIsUsedImmediately() throws Exception {
         bedrock.hold = new CountDownLatch(1);
-        PayslipExplanationService s = service(props(4000, 4096, 1));
+        SyncExplainer s = service(props(4000, 4096, 1));
         Thread first = new Thread(() -> explain(s));
         first.start();
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
@@ -259,7 +259,7 @@ class BedrockExplanationProviderTest {
     @Test
     void theLabelIsTruthfulInSampleAcceptedAndFallbackMode() {
         assertThat(explain(noProvider()).sample()).isEqualTo(SAMPLE);                                       // no provider: nothing was asked
-        PayslipExplanationService s = service(props(2000, 4096, 4));
+        SyncExplainer s = service(props(2000, 4096, 4));
         assertThat(explain(s).sample()).isEqualTo(BedrockExplanationProvider.ACCEPTED_LABEL);               // accepted Bedrock output
         bedrock.reply = "garbage";
         assertThat(explain(s).sample()).isEqualTo(BedrockExplanationProvider.FALLBACK_LABEL);               // fallback after an attempt
@@ -270,7 +270,7 @@ class BedrockExplanationProviderTest {
 
     @Test
     void anUnauthorizedPayslipNeverReachesBedrock() {
-        PayslipExplanationService s = service(props(2000, 4096, 4));
+        SyncExplainer s = service(props(2000, 4096, 4));
         when(management.ownPayslip(any(), any())).thenThrow(new NotFoundException("This payslip is not available."));
         assertThatThrownBy(() -> explain(s)).isInstanceOf(NotFoundException.class);
         assertThat(bedrock.calls).hasValue(0);
@@ -415,7 +415,7 @@ class BedrockExplanationProviderTest {
         DefaultListableBeanFactory f = new DefaultListableBeanFactory();
         f.registerSingleton("provider", p);
         when(management.ownPayslip(any(), any())).thenReturn(PayslipExplanationServiceTest.slip());
-        assertFallback(explain(new PayslipExplanationService(management, f.getBeanProvider(ExplanationProvider.class))));
+        assertFallback(explain(new SyncExplainer(management, f.getBeanProvider(ExplanationProvider.class))));
     }
 
     @Test
@@ -773,7 +773,7 @@ class BedrockExplanationProviderTest {
             DefaultListableBeanFactory f = new DefaultListableBeanFactory();
             f.registerSingleton("provider", p);
             when(management.ownPayslip(any(), any())).thenReturn(PayslipExplanationServiceTest.slip());
-            PayslipExplanationView v = explain(new PayslipExplanationService(management, f.getBeanProvider(ExplanationProvider.class)));
+            PayslipExplanationView v = explain(new SyncExplainer(management, f.getBeanProvider(ExplanationProvider.class)));
             sdk.close();
             assertThat(v.sample()).isEqualTo(BedrockExplanationProvider.FALLBACK_LABEL);                    // user-facing label unchanged
             assertThat(fallbackLines()).containsExactly(local ? expectedLocal : expectedService);

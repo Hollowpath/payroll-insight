@@ -100,7 +100,7 @@ class MantleExplanationClientTest {
         f.registerSingleton("provider", provider);
         PayrollManagementService management = mock(PayrollManagementService.class);
         when(management.ownPayslip(any(), any())).thenReturn(PayslipExplanationServiceTest.slip());
-        return new PayslipExplanationService(management, f.getBeanProvider(ExplanationProvider.class))
+        return new SyncExplainer(management, f.getBeanProvider(ExplanationProvider.class))
                 .explain(PayslipExplanationServiceTest.EMP, PayslipExplanationServiceTest.RUN);
     }
 

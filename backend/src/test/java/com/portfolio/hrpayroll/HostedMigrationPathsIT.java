@@ -86,7 +86,7 @@ class HostedMigrationPathsIT {
         assertThat(h1.queryForObject("SELECT count(*) FROM pg_roles WHERE rolname = 'hrpayroll_maint'", Long.class)).isZero();
         List<String> runtimeBefore = grants(h1, "hrpayroll_app");
 
-        migrate("h1", PG.getUsername(), PG.getPassword(), null);                       // V18 on an upgrade
+        migrate("h1", PG.getUsername(), PG.getPassword(), "18");                       // V18 on an upgrade (pinned: later migrations add their own grants)
         assertThat(h1.queryForObject("SELECT max(version::int) FROM flyway_schema_history WHERE success", Integer.class)).isGreaterThanOrEqualTo(18);
         assertThat(grants(h1, "hrpayroll_app")).as("the web runtime role is not broadened").isEqualTo(runtimeBefore);
         assertThat(h1.queryForObject("SELECT rolcanlogin FROM pg_roles WHERE rolname = 'hrpayroll_maint'", Boolean.class)).as("no login until provisioned").isFalse();

@@ -1,8 +1,16 @@
+import { useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { ApiError, api } from '../api';
 import { ErrorState, Loading, useLoad } from '../components';
 import type { PayslipExplanation } from '../types';
 import { NOT_AVAILABLE, UUID } from './PayslipsPage';
+
+/**
+ * How long to keep checking while a queued explanation is processed: a check every `intervalMs`, at most `maxAttempts` of them (30 x 2 s =
+ * one minute), then the page stops and offers a manual check. The result is saved on the server, so leaving and returning shows it.
+ * Exported so tests can shorten it.
+ */
+export const explanationPolling = { intervalMs: 2000, maxAttempts: 30 };
 
 /** Amounts are shown exactly as saved (the server sends decimal strings); nothing is parsed, rounded or recomputed here. */
 const rm = (saved: string) => `RM ${saved}`;
@@ -36,23 +44,94 @@ export function PayslipExplanationPage() {
 
 function ExplanationLoader({ runId }: { runId: string }) {
   const { data, error, loading, reload } = useLoad<PayslipExplanation>(() => api.myPayslipExplanation(runId), [runId]);
+  // A newer view from the POST or a poll replaces the loaded one; the saved breakdown is always part of whichever view is current.
+  const [live, setLive] = useState<PayslipExplanation | null>(null);
+  const [asking, setAsking] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [gaveUp, setGaveUp] = useState(false);
+  const [tick, setTick] = useState(0);
+  const attempts = useRef(0);
+  const view = live ?? data;
+  const queued = view?.jobState === 'QUEUED';
   const unavailable = error instanceof ApiError && error.status === 404;
+
+  // Bounded polling: only while queued; stops on unmount, on a refusal, at the attempt limit, and as soon as the job is no longer queued.
+  useEffect(() => {
+    if (!queued || problem || gaveUp) return undefined;
+    if (attempts.current >= explanationPolling.maxAttempts) {
+      setGaveUp(true);
+      return undefined;
+    }
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      attempts.current += 1;
+      try {
+        const next = await api.myPayslipExplanation(runId);
+        if (!cancelled) {
+          setLive(next);
+          setTick((t) => t + 1);
+        }
+      } catch (err) {
+        if (!cancelled) setProblem(err instanceof ApiError && err.status === 404 ? NOT_AVAILABLE : 'The explanation status could not be checked.');
+      }
+    }, explanationPolling.intervalMs);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [queued, problem, gaveUp, tick, runId]);
+
+  const ask = async () => {
+    setAsking(true);
+    setProblem(null);
+    try {
+      const next = await api.requestPayslipExplanation(runId);
+      attempts.current = 0;
+      setGaveUp(false);
+      setLive(next);
+    } catch (err) {
+      setProblem(err instanceof ApiError && err.status === 404 ? NOT_AVAILABLE : 'The explanation could not be requested. Try again.');
+    } finally {
+      setAsking(false);
+    }
+  };
+  const checkAgain = () => {
+    attempts.current = 0;
+    setGaveUp(false);
+    setProblem(null);
+    setTick((t) => t + 1);
+  };
+
   return (
     <>
       {loading && <Loading />}
       {!loading && unavailable && <p role="alert" className="state state-error">{NOT_AVAILABLE}</p>}
       {!loading && error != null && !unavailable && <ErrorState error={error} onRetry={reload} />}
-      {!loading && !error && data && (
+      {!loading && !error && view && (
         <>
-          <p className="muted" role="note">{data.sample}</p>
+          <p className="muted" role="note">{view.sample}</p>
+          {view.jobState === 'NOT_REQUESTED' && (
+            <p>
+              <button type="button" onClick={ask} disabled={asking}>{asking ? 'Requesting…' : 'Get an AI-assisted explanation'}</button>
+              {' '}<span className="muted">The saved breakdown below is already available. This adds a short explanation chosen from your saved figures.</span>
+            </p>
+          )}
+          {queued && !gaveUp && !problem && (
+            <p role="status">Your explanation is being prepared. The saved breakdown below is already available; this page checks for the result.</p>
+          )}
+          {queued && gaveUp && !problem && (
+            <p role="status">This is taking longer than usual. It is saved on the server: come back to this page later, or{' '}
+              <button type="button" onClick={checkAgain}>check again</button>.</p>
+          )}
+          {problem && <p role="alert" className="state state-error">{problem}</p>}
           <dl className="details">
-            <div><dt>Pay month</dt><dd>{data.wageMonth}</dd></div>
-            <div><dt>Status</dt><dd>{data.status}</dd></div>
+            <div><dt>Pay month</dt><dd>{view.wageMonth}</dd></div>
+            <div><dt>Status</dt><dd>{view.status}</dd></div>
           </dl>
-          {data.statements && data.statements.length > 0 ? (
+          {view.statements && view.statements.length > 0 ? (
             // Server-rendered statements replace the paragraph (their text is that explanation), so it is never shown twice.
             <ul className="statements" aria-label="Explanation">
-              {data.statements.map((st, i) => (
+              {view.statements.map((st, i) => (
                 <li key={`${st.type}-${i}`}>
                   <p>{st.text}</p>
                   <ul aria-label="Saved figures cited">
@@ -64,18 +143,18 @@ function ExplanationLoader({ runId }: { runId: string }) {
                 </li>
               ))}
             </ul>
-          ) : <p>{data.explanation}</p>}
+          ) : <p>{view.explanation}</p>}
           <h2>Saved earnings</h2>
           <dl className="details">
-            {data.earnings.map((l) => <div key={l.code}><dt>{l.label}</dt><dd>{rm(l.amount)}</dd></div>)}
-            <div><dt>Gross pay</dt><dd>{rm(data.gross)}</dd></div>
+            {view.earnings.map((l) => <div key={l.code}><dt>{l.label}</dt><dd>{rm(l.amount)}</dd></div>)}
+            <div><dt>Gross pay</dt><dd>{rm(view.gross)}</dd></div>
           </dl>
           <h2>Saved deductions</h2>
           <dl className="details">
-            {data.deductions.map((l) => <div key={l.code}><dt>{l.label}</dt><dd>{rm(l.amount)}</dd></div>)}
-            <div><dt>Total deductions</dt><dd>{rm(data.totalDeductions)}</dd></div>
+            {view.deductions.map((l) => <div key={l.code}><dt>{l.label}</dt><dd>{rm(l.amount)}</dd></div>)}
+            <div><dt>Total deductions</dt><dd>{rm(view.totalDeductions)}</dd></div>
           </dl>
-          <p><strong>Net pay: {rm(data.netPay)}</strong></p>
+          <p><strong>Net pay: {rm(view.netPay)}</strong></p>
         </>
       )}
       <p><Link to={`/payslips?payslip=${encodeURIComponent(runId)}`}>Back to this payslip</Link></p>

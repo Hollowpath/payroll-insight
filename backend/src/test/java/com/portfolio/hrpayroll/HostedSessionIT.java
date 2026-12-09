@@ -195,7 +195,8 @@ class HostedSessionIT extends IntegrationTestBase {
                 new String[] {"GET", "/api/payroll/runs", null}, new String[] {"GET", "/api/me/payslips", null},
                 new String[] {"GET", "/api/substitute-holidays", null}, new String[] {"GET", "/api/approvals", null},
                 new String[] {"POST", "/api/employees", "{}"}, new String[] {"POST", "/api/leave/requests", "{}"},
-                new String[] {"POST", "/api/payroll/runs/2026-11/submit", "{}"}, new String[] {"POST", "/api/substitute-holidays", "{}"});
+                new String[] {"POST", "/api/payroll/runs/2026-11/submit", "{}"}, new String[] {"POST", "/api/substitute-holidays", "{}"},
+                new String[] {"POST", "/api/me/payslips/00000000-0000-4000-8000-000000000001/explanation", "{}"});
         java.util.Set<Integer> distinct = new java.util.TreeSet<>();
         for (var role : hostedSessionsByRole.entrySet()) {
             for (String[] e : endpoints) {
@@ -235,6 +236,26 @@ class HostedSessionIT extends IntegrationTestBase {
     }
 
     // ---- CSRF and origin ----------------------------------------------------------------------------------------------
+
+    @Test
+    void theExplanationPostIsProtectedLikeAnyHostedPostAndStaysEmployeeOrOfficerOnly() throws Exception {
+        String path = "/api/me/payslips/00000000-0000-4000-8000-000000000001/explanation";   // an unknown run: the neutral 404 once the request is let through
+        Signed employee = signIn(employeeId, "sub-expl-emp");
+        Signed officer = signIn(officerId, "sub-expl-off");
+        Signed admin = signIn(adminId, "sub-expl-adm");
+        Signed other = signIn(employeeBId, "sub-expl-b");
+        assertThat(status(unsafe(path, employee, "{}"))).isEqualTo(404);                  // right origin and token: reaches the controller, which authorizes first
+        assertThat(status(unsafe(path, officer, "{}"))).isEqualTo(404);                   // the Officer as an employee
+        assertThat(status(unsafe(path, admin, "{}"))).isEqualTo(403);                     // the Admin has no payslip
+        assertThat(status(withCookie(post(path), employee).header(HttpHeaders.ORIGIN, ORIGIN))).isEqualTo(403);                                          // no token
+        assertThat(status(withCookie(post(path), employee).header(HttpHeaders.ORIGIN, ORIGIN).header(HostedSessionFilter.CSRF_HEADER, other.csrf()))).isEqualTo(403);   // another session's token
+        assertThat(status(withCookie(post(path), employee).header(HttpHeaders.ORIGIN, "https://evil.example.invalid")
+                .header(HostedSessionFilter.CSRF_HEADER, employee.csrf()))).isEqualTo(403);                                                               // foreign origin
+        assertThat(status(withCookie(post(path), employee).header(HostedSessionFilter.CSRF_HEADER, employee.csrf()))).isEqualTo(403);                     // no Origin or Referer
+        assertThat(status(post(path).header(HttpHeaders.ORIGIN, ORIGIN))).isEqualTo(401);                                                                // no session
+        assertThat(status(withCookie(get(path), employee))).isEqualTo(404);                                                                               // the GET is unchanged
+    }
+
 
     @Test
     void unsafeRequestsNeedTheConfiguredOriginAndTheSessionBoundToken() throws Exception {
