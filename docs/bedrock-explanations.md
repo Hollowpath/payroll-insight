@@ -1,11 +1,12 @@
 # Bedrock-backed "Explain my pay" (optional, off by default)
 
 Status: the PostgreSQL-backed asynchronous flow (POST queues, a worker calls the provider, GET and polling read the saved result) is implemented
-and tested offline with a fake provider; **it has had no live call.** The provider seam itself was implemented earlier and tested offline with a fake Bedrock client. Live Nova Micro Runtime attempts failed in Sydney (2026-12-05, HTTP 429
+and tested offline with a fake provider. The owner observed one live API smoke test of it on 2026-12-09 (see
+[London, Mantle, asynchronous flow](#london-mantle-asynchronous-flow-2026-12-09)); **browser verification of the async flow is still outstanding.** The provider seam itself was implemented earlier and tested offline with a fake Bedrock client. Live Nova Micro Runtime attempts failed in Sydney (2026-12-05, HTTP 429
 `ThrottlingException`) and London (2026-12-06, HTTP 403 `AccessDeniedException`). The owner then observed one successful end-to-end smoke test
 on 2026-12-09 using the opt-in Mantle API with `openai.gpt-oss-20b` in `eu-west-2` (see
 [Latest recorded live attempts](#latest-recorded-live-attempts)). The cause of the London Nova Micro 403 is unknown and an AWS Support case is
-pending. **Nova Micro Runtime live output remains unverified, and billing is unconfirmed.** Bedrock is **off by default**. Live calls, model
+pending. **Nova Micro Runtime live output remains unverified, and billing is unconfirmed for every live attempt.** Bedrock is **off by default**. Live calls, model
 activation and spending are the owner's decisions.
 
 ## What it does
@@ -69,9 +70,9 @@ Do not enable Bedrock model invocation logging or SDK debug logging for this app
 For HTTP 429 `ThrottlingException`, check the account's applied on-demand request and token quotas for the model in the target Region in AWS Service Quotas before retrying. The error alone does not distinguish a zero quota from temporary rate limiting.
 
 ## Latest recorded live attempts
-Recorded from the owner's observation; nothing here was re-checked from the repository. **The Mantle result below (2026-12-09) was observed through
-the earlier synchronous request path, where a GET called the provider. It is evidence for the provider, transport and validation, not for the
-asynchronous worker flow above, which has had no live call.**
+Recorded from the owner's observation; nothing here was re-checked from the repository. **The first Mantle result below (2026-12-09) was observed
+through the earlier synchronous request path, where a GET called the provider. It is evidence for the provider, transport and validation, not for
+the asynchronous worker flow. The asynchronous flow has its own separate entry after it.**
 
 ### Sydney (2026-12-05)
 - A single live `Converse` request to Amazon Nova Micro (`amazon.nova-micro-v1:0`) in Sydney (`ap-southeast-2`) returned **HTTP 429
@@ -94,6 +95,16 @@ asynchronous worker flow above, which has had no live call.**
 - This is a single manual observation, not an automated test. The Nova Micro failures above are unchanged and still apply to that model/API.
 - **Not verified:** the billing impact (unconfirmed).
 
+### London, Mantle, asynchronous flow (2026-12-09)
+- Owner-observed live API smoke test of the asynchronous flow against the `hrpayroll_demo` database, with `api=mantle`,
+  `model-id=openai.gpt-oss-20b` and `region=eu-west-2`. This is separate from the synchronous Mantle result above.
+- For Synthetic Employee A's January 2026 paid payslip: the initial `GET` returned `NOT_REQUESTED`, one `POST` returned **HTTP 202**, and polling
+  reached `SUCCEEDED` with the AI-assisted label and **3 statements**.
+- The first `GET` returned **HTTP 500** because the `payslip_explanation` table was missing: the demo database had not yet had migration V19
+  applied. Applying V19 and restarting the app resolved it (see the setup step below).
+- This is a single manual observation of API calls, not an automated test.
+- **Not verified:** the billing impact (unconfirmed), and the browser flow (button, polling, leave-and-return) of the asynchronous path.
+
 Account identifiers, request IDs, support case IDs and credentials are deliberately not recorded in this repository.
 
 ## Before enabling (owner)
@@ -101,7 +112,11 @@ Verify the region and model access and the data-retention terms of the chosen mo
 model in the AWS account. Then set `hrpayroll.explanation.bedrock.enabled=true`, `region` and `model-id`, and
 `hrpayroll.explanation.worker.enabled=true`.
 
-## First live check of the asynchronous flow (owner; not yet done)
+## First live check of the asynchronous flow (owner)
+The API path was observed on 2026-12-09 (see above). The browser steps below, and the billing check, have **not** been done.
+
+0. **Setup:** apply any pending Flyway migrations (V19 creates `payslip_explanation`) to the demo database **before starting the async worker**.
+   Without it, the first `GET` fails with HTTP 500 because the table is missing. Restart the app after applying.
 1. Start the app with both switches on. As Synthetic Employee A open a Paid payslip's **Explain my pay**: the saved breakdown shows at once with the
    sample label and a **Get an AI-assisted explanation** button.
 2. Click it once. Expect one `POST` (202) and then `GET` polls roughly every 2 s. Reloading or clicking again must not queue a second job.
