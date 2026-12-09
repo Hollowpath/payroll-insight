@@ -181,6 +181,9 @@ export const api = {
   myPayslips: () => request<OwnPayslipList>('/me/payslips'),
   myPayslip: (runId: string) => request<OwnPayslip>(`/me/payslips/${runId}`),
   myPayslipExplanation: (runId: string) => request<PayslipExplanation>(`/me/payslips/${runId}/explanation`),
+  /** Queues the explanation (idempotent). 202 while queued; 200 with the saved result or the UNAVAILABLE state. The provider is called later, by the server's worker. */
+  requestPayslipExplanation: (runId: string) =>
+    request<PayslipExplanation>(`/me/payslips/${runId}/explanation`, { method: 'POST' }),
   myPayslipChange: (runId: string, comparisonRunId: string) => request<PayslipChange>(`/me/payslips/${runId}/compare/${comparisonRunId}`),
   /** Never cached by the browser; the token travels only in the Authorization header. */
   myPayslipPdf: (runId: string) => requestBlob(`/me/payslips/${runId}/document`, { cache: 'no-store' }, 'application/pdf'),

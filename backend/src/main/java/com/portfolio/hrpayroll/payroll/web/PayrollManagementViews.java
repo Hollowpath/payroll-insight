@@ -67,11 +67,18 @@ public final class PayrollManagementViews {
     public record PayslipExplanationView(UUID runId, String wageMonth, String status, String explanation, List<AmountLine> earnings,
                                          List<AmountLine> deductions, String gross, String totalDeductions, String netPay, String sample,
                                          @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
-                                         List<ExplanationStatement> statements) {
+                                         List<ExplanationStatement> statements,
+                                         @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+                                         String jobState) {
         /** The saved breakdown: exactly the default answer, with no provider output (the {@code statements} field is absent from the JSON). */
         public PayslipExplanationView(UUID runId, String wageMonth, String status, String explanation, List<AmountLine> earnings,
                                       List<AmountLine> deductions, String gross, String totalDeductions, String netPay, String sample) {
-            this(runId, wageMonth, status, explanation, earnings, deductions, gross, totalDeductions, netPay, sample, null);
+            this(runId, wageMonth, status, explanation, earnings, deductions, gross, totalDeductions, netPay, sample, null, null);
+        }
+
+        public PayslipExplanationView withJobState(String state) {
+            return new PayslipExplanationView(runId, wageMonth, status, explanation, earnings, deductions, gross, totalDeductions, netPay, sample,
+                    statements, state);
         }
     }
 

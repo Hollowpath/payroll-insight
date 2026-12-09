@@ -19,6 +19,7 @@ Values live in the git-ignored `.env` (see `.env.example` for names only) or in 
 | `SERVER_PORT` | Backend | Port (the demo script passes `-Port`; default 8080). |
 | `HRPAYROLL_DOCUMENTS_ROOT` | Backend | Directory of the private local payslip document store (default `./data/documents`, created on first write, never served publicly). |
 | `HRPAYROLL_DOCUMENTS_WORKER_ENABLED` | Backend | `true` starts the scheduled payslip-document worker and janitor (off by default; also see `..._WORKER_INTERVAL_MS`, `..._JANITOR_INTERVAL_MS`, `HRPAYROLL_DOCUMENTS_ORPHAN_MIN_AGE_HOURS`). Generation additionally needs a released, verified glossary (`PSG-2026-01`, released by V14), and a payslip containing a character the bundled fonts lack stays pending. |
+| `HRPAYROLL_EXPLANATION_WORKER_ENABLED` | Backend | `true` starts the scheduled "Explain my pay" worker (off by default; also `..._WORKER_INTERVAL_MS`, `..._WORKER_INITIAL_DELAY_MS`). Jobs are accepted only when this **and** `HRPAYROLL_EXPLANATION_BEDROCK_ENABLED` are on; otherwise the endpoints report `UNAVAILABLE`. Separate from the PDF worker. See [bedrock-explanations.md](bedrock-explanations.md). |
 | `HRPAYROLL_PAYROLL_SWEEP_ENABLED` | Backend | `true` starts the hourly sweep that applies the missed-payment-window rule to months nobody touches (off by default). |
 
 Container stack only ([containers.md](containers.md)): `WEB_PORT` (default `8081`) is the host port of the frontend, published on

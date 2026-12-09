@@ -86,6 +86,12 @@ app:
 
 hrpayroll:
   explanation:
+    worker:
+      # The "Explain my pay" worker. OFF by default. Jobs are accepted only when this AND the Bedrock provider below are enabled;
+      # otherwise the endpoints report UNAVAILABLE and the default sample breakdown is shown. Independent of the payslip PDF worker.
+      enabled: false
+      interval-ms: 3000
+      initial-delay-ms: 5000
     bedrock:
       # Optional Amazon Bedrock provider for "Explain my pay". OFF by default: no AWS client is built and no model is called.
       # Enabling it also needs a region and model id (no defaults on purpose) and AWS credentials from the SDK's default chain.
