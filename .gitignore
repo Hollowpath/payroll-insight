@@ -53,7 +53,7 @@ service-account*.json
 .netrc
 .aws/
 
-# Private agent and tooling configuration
+# Local tooling configuration
 .claude/
 .codex/
 .cursor/
