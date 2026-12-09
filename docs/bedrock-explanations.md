@@ -33,6 +33,43 @@ still pending, but it reuses the PDF queue's lease pattern (`FOR UPDATE SKIP LOC
 default sample), `NOT_REQUESTED`, `QUEUED`, `SUCCEEDED`, `FALLBACK`. A finished record is shown whatever the settings are now; a queued record that
 nobody can process reports `UNAVAILABLE`. Nothing here uses SQS or RAG.
 
+## Optional SQS delivery (off by default; implemented and tested offline, **no live call yet**)
+`hrpayroll.explanation.delivery-mode` is `postgres` (default: the scheduled poller above claims due rows) or `sqs`. PostgreSQL stays authoritative
+in both: the row is the job, its lease and its result; SQS only carries a wake-up message naming the row. `POST` never calls SQS.
+
+| Part | Behaviour |
+|---|---|
+| Message | `{"v":1,"explanationId":"<uuid>"}` and nothing else (no employee, run, amount or text). Anything else is invalid. |
+| Relay (own thread) | Publishes outside any DB transaction: reserve due rows (`next_publish_at` +60 s, `FOR UPDATE SKIP LOCKED`), send, record the outcome. A failed send backs off 5 s doubling to 5 min and is retried forever; a success schedules the next possible send after `republish-after` (default 5 min), which recovers a lost or dead-lettered message. A row is due only while `QUEUED`, due and **not under an unexpired lease** (an expired lease is recovered). Duplicate sends are harmless. |
+| Consumer (own thread) | Claims **by id** with the poller's exact rules (`QUEUED`, due, no unexpired lease), then the same marker, provider call and fallback; records `processed_via=SQS`. A message is deleted only when the row is missing or already terminal, or this consumer reached a terminal result (`SUCCEEDED`, `FALLBACK`, `RECOVERED_FALLBACK`). A leased or not-yet-due row, a lost lease, a database error or an invalid message is left, and the queue redelivers it (dead-letter after `maxReceiveCount`). With no provider bean nothing is received. A crash after the marker is finished as `ATTEMPT_UNFINISHED` on redelivery with **no second provider call**. |
+| No masking | In `sqs` mode the PostgreSQL poller bean is **not created**, so a record is processed only because a message named it. `processed_via` (`POLL` or `SQS`) records which path finished each row. A broken queue shows as rows that stay `QUEUED`. |
+
+Both threads are separate from the shared Spring scheduler (a long poll cannot delay the PDF worker). The worker and Bedrock stay opt-in: `sqs` mode
+needs `worker.enabled=true` and a provider, or nothing is accepted. Settings: `hrpayroll.explanation.delivery-mode`, and under
+`hrpayroll.explanation.sqs.`: `queue-url` and `region` (no defaults; missing either stops startup), `relay-enabled` and `consumer-enabled` (both
+default `true`), `relay-interval-ms` (3000), `batch-size` (5, 1 to 10), `republish-after` (5m, at least 1m), `wait-seconds` (20, 0 to 20). Startup calls
+`GetQueueAttributes` once and fails if the queue is unreachable; it warns if the queue's visibility timeout is shorter than the 2-minute lease.
+Migration V20 adds `next_publish_at`, `publish_attempts`, `enqueued_at`, `sqs_message_id` and `processed_via` with column-level `UPDATE` grants only
+(no table-level `UPDATE`, no `DELETE`); apply it before starting (as with V19).
+
+### Queue setup (owner; nothing here has been run)
+1. Create a **standard** queue and a dead-letter queue in the Bedrock region (`eu-west-2`). Main queue: visibility timeout **150 s** (longer than the 120 s
+   lease), receive wait 20 s, retention 1 day, SSE-SQS encryption. DLQ: retention 4 days. Redrive policy on the main queue: `maxReceiveCount` **10**
+   (above the 5 pre-marker attempts, so the application's own fallback fires first).
+2. Allow the application's role, on the **main queue's ARN only**: `sqs:SendMessage`, `sqs:ReceiveMessage`, `sqs:DeleteMessage`,
+   `sqs:GetQueueAttributes`. Nothing on the DLQ; the owner inspects it in the console. Credentials come from the SDK's default chain.
+3. Set `hrpayroll.explanation.delivery-mode=sqs`, `hrpayroll.explanation.sqs.queue-url` and `.region`, plus the worker and Bedrock settings above.
+   Cost and every live call are the owner's decisions.
+
+### SQS smoke test (owner; not yet done): one test, two phases
+Use a Paid payslip with **no explanation row yet** (Synthetic Employee A's January 2026 already has one), a database with V20 applied, and
+`relay-enabled=true`, `consumer-enabled=false`.
+1. `POST` the explanation: expect 202. In SQL: one row, `status=QUEUED`, `enqueued_at` and `sqs_message_id` set within a few seconds, `processed_via` null.
+2. Wait 30 s: the row is still `QUEUED` with `attempts=0`, and the console shows 1 visible message. Nothing but SQS can process it (no poller exists).
+3. Restart with `consumer-enabled=true`. Polling reaches `SUCCEEDED` (or `FALLBACK`) within the provider timeout plus a few seconds.
+4. Check the row: `processed_via='SQS'`, `attempt_marked_at` set. Check: the main queue and the DLQ are empty and the provider's invocation count is **1**.
+Passing proves SQS delivered the job. Billing and the browser flow are separate and still unverified.
+
 ## Labels (the `sample` field of the response)
 | Case | Label |
 |---|---|

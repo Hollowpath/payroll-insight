@@ -92,6 +92,15 @@ hrpayroll:
       enabled: false
       interval-ms: 3000
       initial-delay-ms: 5000
+    # How an accepted job reaches the worker. postgres (default): the scheduled poller above claims due rows. sqs: the poller is NOT created; a relay
+    # publishes {"v":1,"explanationId":...} per due row and a consumer processes the row a message names. The database stays authoritative either way.
+    # Choosing sqs needs hrpayroll.explanation.sqs.queue-url and .region (no defaults on purpose) and AWS credentials from the SDK's default chain.
+    delivery-mode: postgres
+    # sqs:
+    #   queue-url: ...            # standard queue; visibility timeout >= 150 s; a dead-letter queue is recommended (docs/bedrock-explanations.md)
+    #   region: eu-west-2
+    #   relay-enabled: true       # false holds work (nothing is sent) - used by the live smoke test
+    #   consumer-enabled: true    # false leaves messages in the queue
     bedrock:
       # Optional Amazon Bedrock provider for "Explain my pay". OFF by default: no AWS client is built and no model is called.
       # Enabling it also needs a region and model id (no defaults on purpose) and AWS credentials from the SDK's default chain.

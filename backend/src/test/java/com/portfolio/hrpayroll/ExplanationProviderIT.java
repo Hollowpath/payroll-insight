@@ -340,6 +340,22 @@ class ExplanationProviderIT extends ExplanationTestBase {
         assertThat(fake.calls).hasValue(1);
     }
 
+    @Autowired org.springframework.context.ApplicationContext context;
+
+    @Test
+    void theDefaultDeliveryModeKeepsThePostgresPollerRecordsItsPathAndBuildsNothingForSqs() throws Exception {
+        assertThat(context.containsBean("explanationWorkerJob")).isTrue();
+        assertThat(context.getBeanNamesForType(com.portfolio.hrpayroll.payroll.web.ExplanationRelay.class)).isEmpty();
+        assertThat(context.getBeanNamesForType(com.portfolio.hrpayroll.payroll.web.ExplanationQueue.class)).isEmpty();
+        paidJanuary();
+        UUID runId = onlyRun();
+        post(explanationPath(runId), employee, 202);
+        fake.answer = pick(new ExplanationProvider.Choice("NET_PAY_SUMMARY", List.of("total.net")));
+        assertThat(drain()).containsEntry(Outcome.SUCCEEDED, 1);
+        assertThat(col("processed_via", runId)).isEqualTo("POLL");
+        assertThat(col("next_publish_at is null and enqueued_at is null", runId)).isEqualTo("true");
+    }
+
     // ---- the runtime role's exact privileges on the explanation table (the V18 migration test stops at V18)
 
     @Test
@@ -349,8 +365,8 @@ class ExplanationProviderIT extends ExplanationTestBase {
                 + "and table_name = ? and grantee = 'hrpayroll_app' order by 1", String.class, table)).containsExactly("INSERT", "SELECT");
         assertThat(OWNER_JDBC.queryForList("select column_name from information_schema.role_column_grants where table_schema = 'public' "
                 + "and table_name = ? and grantee = 'hrpayroll_app' and privilege_type = 'UPDATE' order by 1", String.class, table))
-                .containsExactly("attempt_marked_at", "attempts", "completed_at", "last_error_code", "lease_token", "lease_until", "next_attempt_at",
-                        "result_choices", "result_label", "status");
+                .containsExactly("attempt_marked_at", "attempts", "completed_at", "enqueued_at", "last_error_code", "lease_token", "lease_until",
+                        "next_attempt_at", "next_publish_at", "processed_via", "publish_attempts", "result_choices", "result_label", "sqs_message_id", "status");
         for (String priv : List.of("UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER")) {                       // nothing at table level beyond SELECT and INSERT
             assertThat(OWNER_JDBC.queryForObject("select has_table_privilege('hrpayroll_app', ?, ?)", Boolean.class, table, priv)).as(priv).isFalse();
         }
