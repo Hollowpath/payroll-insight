@@ -1,10 +1,11 @@
 # Bedrock-backed "Explain my pay" (optional, off by default)
 
-Status: implemented and tested offline with a fake Bedrock client. Live attempts were made in Sydney (2026-12-05) and London (2026-12-06). Neither
-produced model output: Sydney returned HTTP 429 `ThrottlingException` and London returned HTTP 403 `AccessDeniedException` (see
-[Latest recorded live attempts](#latest-recorded-live-attempts)). The cause of the London 403 is unknown and an AWS Support case is pending.
-**Successful live model output remains unverified and billing is unconfirmed.** Bedrock is **off by default**. Live calls, model activation and
-spending are the owner's decisions.
+Status: implemented and tested offline with a fake Bedrock client. Live Nova Micro Runtime attempts failed in Sydney (2026-12-05, HTTP 429
+`ThrottlingException`) and London (2026-12-06, HTTP 403 `AccessDeniedException`). The owner then observed one successful end-to-end smoke test
+on 2026-12-09 using the opt-in Mantle API with `openai.gpt-oss-20b` in `eu-west-2` (see
+[Latest recorded live attempts](#latest-recorded-live-attempts)). The cause of the London Nova Micro 403 is unknown and an AWS Support case is
+pending. **Nova Micro Runtime live output remains unverified, and billing is unconfirmed.** Bedrock is **off by default**. Live calls, model
+activation and spending are the owner's decisions.
 
 ## What it does
 "Explain my pay" has a provider seam. With no provider (the default) the answer is the saved breakdown, labelled
@@ -23,6 +24,12 @@ The model never supplies text, amounts or links. The caller's own paid payslip i
 ## Settings (`hrpayroll.explanation.bedrock.*`)
 `enabled` (default `false`), `region` and `model-id` (no defaults: enabling without both stops startup), `timeout` (8s), `max-response-bytes` (4096),
 `max-output-tokens` (300), `max-concurrent` (4). Credentials come from the AWS SDK default provider chain, never from application settings.
+
+`api` (default `converse`) selects the transport. `converse` is the existing Bedrock Runtime Converse call (Nova). `mantle` is opt-in: one
+SigV4-signed (service `bedrock-mantle`) POST of a chat completion to `https://bedrock-mantle.<region>.api.aws/v1/chat/completions`, with the same
+credential chain, no retries, the same timeout, the token cap and a capped response body. It is accepted only for one choice with
+`finish_reason=stop` and a non-blank final `message.content` (any reasoning field is ignored); everything else falls back to the saved breakdown.
+Example: `region=eu-west-2`, `model-id=openai.gpt-oss-20b`, `api=mantle`. Live inference stays off unless `enabled=true`.
 
 CLI profiles authenticated with `aws login` are supported: the `signin` module is on the runtime classpath, so the default chain can use
 those login credentials (set `AWS_PROFILE`, or use the default profile). Nothing in the application stores or logs credentials.
@@ -53,6 +60,13 @@ Recorded from the owner's observation; nothing here was re-checked from the repo
 - A separate CLI request hit the **daily token limit**, and the applied Nova Micro quota in London was **0 tokens/day**.
 - **Cause of the app's 403: unknown.** AWS Support has been contacted and the case is pending.
 - **Not verified:** any successful live model output, and the billing impact (unconfirmed).
+
+### London, Mantle (2026-12-09)
+- Owner-observed end-to-end smoke test of the local app with `api=mantle`, `model-id=openai.gpt-oss-20b` and `region=eu-west-2`.
+- One explanation request for Synthetic Employee A's January 2026 paid payslip returned the AI-assisted explanation label and **3 statements**.
+- The model selected which saved figures to show; the app supplied the wording, amounts and links.
+- This is a single manual observation, not an automated test. The Nova Micro failures above are unchanged and still apply to that model/API.
+- **Not verified:** the billing impact (unconfirmed).
 
 Account identifiers, request IDs, support case IDs and credentials are deliberately not recorded in this repository.
 

@@ -61,7 +61,7 @@ public class AwsSdkBedrockExplanationClient implements BedrockExplanationClient,
     }
 
     /** Delegates to the real provider and turns any failure into the fixed, message-free {@link BedrockFailureClassifier.LocalCredentialFailure}. */
-    private record LocalFailureMarking(AwsCredentialsProvider delegate) implements AwsCredentialsProvider {
+    record LocalFailureMarking(AwsCredentialsProvider delegate) implements AwsCredentialsProvider {
         @Override
         public AwsCredentials resolveCredentials() {
             try {
