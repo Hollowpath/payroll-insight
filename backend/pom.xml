@@ -132,6 +132,17 @@
         </exclusion>
       </exclusions>
     </dependency>
+    <!-- Amazon SQS for the optional, default-off explanation delivery mode (hrpayroll.explanation.delivery-mode=sqs). Synchronous client only. -->
+    <dependency>
+      <groupId>software.amazon.awssdk</groupId>
+      <artifactId>sqs</artifactId>
+      <exclusions>
+        <exclusion>
+          <groupId>software.amazon.awssdk</groupId>
+          <artifactId>netty-nio-client</artifactId>
+        </exclusion>
+      </exclusions>
+    </dependency>
     <dependency>
       <groupId>software.amazon.awssdk</groupId>
       <artifactId>signin</artifactId>

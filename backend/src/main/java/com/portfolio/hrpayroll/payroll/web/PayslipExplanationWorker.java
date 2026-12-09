@@ -46,6 +46,15 @@ public class PayslipExplanationWorker {
 
     public enum Outcome { NOTHING_DUE, SUCCEEDED, FALLBACK, RECOVERED_FALLBACK, LEASE_LOST, RETRY_LATER, UNRECORDED }
 
+    /** Which path finished a record (stored as {@code processed_via}). */
+    public static final String VIA_POLL = "POLL";
+    public static final String VIA_SQS = "SQS";
+
+    /** What a claim by id found. Only {@code CLAIMED} carries a claim; the others tell the SQS consumer whether the message may be acknowledged. */
+    public enum Found { CLAIMED, MISSING, FINISHED, NOT_CLAIMABLE }
+
+    public record IdClaim(Found found, Claim claim) {}
+
     private final JdbcClient jdbc;
     private final PayslipExplanationService explanations;
     private final PayrollManagementService management;
@@ -84,26 +93,52 @@ public class PayslipExplanationWorker {
 
     /** Claims the next due record: still QUEUED, due, and not under an unexpired lease; sets a new lease and counts the attempt. */
     public Optional<Claim> claim(Instant now) {
-        return tx.execute(s -> {
-            Optional<Claim> c = jdbc.sql("select id, run_id, employee_id, attempts from payslip_explanation where status = 'QUEUED' "
-                            + "and next_attempt_at <= :now and (lease_until is null or lease_until < :now) "
-                            + "order by next_attempt_at, id for update skip locked limit 1")
-                    .param("now", Timestamp.from(now))
-                    .query((rs, n) -> new Claim(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class), rs.getObject(3, UUID.class),
-                            rs.getInt(4) + 1, UUID.randomUUID())).optional();
-            c.ifPresent(cl -> jdbc.sql("update payslip_explanation set lease_until = :l, lease_token = :t, attempts = attempts + 1 where id = :i")
-                    .param("l", Timestamp.from(now.plus(LEASE))).param("t", cl.leaseToken()).param("i", cl.id()).update());
-            return c;
+        return tx.execute(s -> claimWhere(now, null));
+    }
+
+    /**
+     * Claims one specific record under exactly the rules of {@link #claim}: still QUEUED, due, and not under an unexpired lease (an expired lease
+     * is claimable). When it cannot be claimed it says why, so the SQS consumer knows whether the message may be acknowledged: a missing or
+     * finished record needs no more work; a leased or not-yet-due one still does.
+     */
+    public IdClaim claimById(UUID id, Instant now) {
+        IdClaim r = tx.execute(s -> {
+            Optional<Claim> c = claimWhere(now, id);
+            if (c.isPresent()) return new IdClaim(Found.CLAIMED, c.get());
+            Optional<String> status = jdbc.sql("select status from payslip_explanation where id = :i").param("i", id).query(String.class).optional();
+            if (status.isEmpty()) return new IdClaim(Found.MISSING, null);
+            return new IdClaim("QUEUED".equals(status.get()) ? Found.NOT_CLAIMABLE : Found.FINISHED, null);
         });
+        return r;
+    }
+
+    /** The one claim statement, for the poller ({@code id == null}: the next due record) and for a claim by id. Runs inside the caller's transaction. */
+    private Optional<Claim> claimWhere(Instant now, UUID id) {
+        String sql = "select id, run_id, employee_id, attempts from payslip_explanation where status = 'QUEUED' "
+                + "and next_attempt_at <= :now and (lease_until is null or lease_until < :now) " + (id == null ? "" : "and id = :id ")
+                + "order by next_attempt_at, id for update skip locked limit 1";
+        JdbcClient.StatementSpec spec = jdbc.sql(sql).param("now", Timestamp.from(now));
+        if (id != null) spec = spec.param("id", id);
+        Optional<Claim> c = spec
+                .query((rs, n) -> new Claim(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class), rs.getObject(3, UUID.class),
+                        rs.getInt(4) + 1, UUID.randomUUID())).optional();
+        c.ifPresent(cl -> jdbc.sql("update payslip_explanation set lease_until = :l, lease_token = :t, attempts = attempts + 1 where id = :i")
+                .param("l", Timestamp.from(now.plus(LEASE))).param("t", cl.leaseToken()).param("i", cl.id()).update());
+        return c;
     }
 
     private enum Step { ASK, RECOVERED, EXHAUSTED, LEASE_LOST }
 
     /** One attempt for a claimed record. Never throws: a failure is recorded, or the lease simply expires and the record is recovered. */
     public Outcome attempt(Claim claim, ExplanationProvider configured) {
+        return attempt(claim, configured, VIA_POLL);
+    }
+
+    /** As {@link #attempt(Claim, ExplanationProvider)}; {@code via} is recorded with the result ({@link #VIA_POLL} or {@link #VIA_SQS}). */
+    public Outcome attempt(Claim claim, ExplanationProvider configured, String via) {
         Step step;
         try {
-            step = tx.execute(s -> mark(claim, configured));
+            step = tx.execute(s -> mark(claim, configured, via));
         } catch (RuntimeException e) {
             log.warn("Explanation attempt could not be prepared for record {}: {}", claim.id(), e.getClass().getSimpleName());
             return retryLater(claim, "DB_ERROR");
@@ -146,7 +181,7 @@ public class PayslipExplanationWorker {
             final List<Choice> choices = accepted;
             final String code = errorCode;
             Outcome o = tx.execute(s -> finalizeRecord(claim, choices == null ? null : explanations.toJson(choices),
-                    choices == null ? configured.fallbackLabel() : configured.acceptedLabel(), code));
+                    choices == null ? configured.fallbackLabel() : configured.acceptedLabel(), code, via));
             return o;
         } catch (RuntimeException e) {
             log.error("Could not record the result of explanation {}; its lease will expire and it will finish as the saved breakdown.", claim.id());
@@ -158,7 +193,7 @@ public class PayslipExplanationWorker {
      * Step 1, inside a transaction: locks the record and proves this worker still owns an unexpired lease. A record that already carries a
      * marker was asked about before and has no result: it is finished here as the fallback, so the provider is not called again.
      */
-    private Step mark(Claim claim, ExplanationProvider configured) {
+    private Step mark(Claim claim, ExplanationProvider configured, String via) {
         Instant current = Instant.now(operational.clock());
         Object[] row = jdbc.sql("select attempt_marked_at is not null from payslip_explanation where id = :i and status = 'QUEUED' "
                         + "and lease_token = :t and lease_until > :now for update")
@@ -166,11 +201,11 @@ public class PayslipExplanationWorker {
                 .query((rs, n) -> new Object[] {rs.getBoolean(1)}).optional().orElse(null);
         if (row == null) return Step.LEASE_LOST;
         if ((Boolean) row[0]) {
-            finalizeRecord(claim, null, configured.fallbackLabel(), "ATTEMPT_UNFINISHED");
+            finalizeRecord(claim, null, configured.fallbackLabel(), "ATTEMPT_UNFINISHED", via);
             return Step.RECOVERED;
         }
         if (claim.attempts() > MAX_PRE_MARKER_ATTEMPTS) {
-            finalizeRecord(claim, null, configured.fallbackLabel(), "RETRIES_EXHAUSTED");
+            finalizeRecord(claim, null, configured.fallbackLabel(), "RETRIES_EXHAUSTED", via);
             return Step.EXHAUSTED;
         }
         jdbc.sql("update payslip_explanation set attempt_marked_at = :n where id = :i and lease_token = :t")
@@ -179,16 +214,16 @@ public class PayslipExplanationWorker {
     }
 
     /** Step 3, inside a transaction, only while this worker still owns an unexpired lease. {@code choicesJson} null means the fallback. */
-    private Outcome finalizeRecord(Claim claim, String choicesJson, String label, String errorCode) {
+    private Outcome finalizeRecord(Claim claim, String choicesJson, String label, String errorCode, String via) {
         Instant current = Instant.now(operational.clock());
         boolean owns = jdbc.sql("select 1 from payslip_explanation where id = :i and status = 'QUEUED' and lease_token = :t and lease_until > :now for update")
                 .param("i", claim.id()).param("t", claim.leaseToken()).param("now", Timestamp.from(current)).query(Integer.class).optional().isPresent();
         if (!owns) return Outcome.LEASE_LOST;
         boolean success = choicesJson != null;
         jdbc.sql("update payslip_explanation set status = :s, result_choices = cast(:c as jsonb), result_label = :l, completed_at = :n, "
-                        + "lease_until = null, lease_token = null, last_error_code = :e where id = :i and status = 'QUEUED' and lease_token = :t")
+                        + "lease_until = null, lease_token = null, last_error_code = :e, processed_via = :v where id = :i and status = 'QUEUED' and lease_token = :t")
                 .param("s", success ? PayslipExplanationService.SUCCEEDED : PayslipExplanationService.FALLBACK).param("c", choicesJson)
-                .param("l", label).param("n", Timestamp.from(current)).param("e", errorCode).param("i", claim.id()).param("t", claim.leaseToken()).update();
+                .param("l", label).param("n", Timestamp.from(current)).param("e", errorCode).param("v", via).param("i", claim.id()).param("t", claim.leaseToken()).update();
         return success ? Outcome.SUCCEEDED : Outcome.FALLBACK;
     }
 
