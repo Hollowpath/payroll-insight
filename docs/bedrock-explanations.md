@@ -31,9 +31,9 @@ still pending, but it reuses the PDF queue's lease pattern (`FOR UPDATE SKIP LOC
 
 `jobState` values: `UNAVAILABLE` (the worker or the provider is disabled: nothing is accepted or queued, no button is shown, and the answer is the
 default sample), `NOT_REQUESTED`, `QUEUED`, `SUCCEEDED`, `FALLBACK`. A finished record is shown whatever the settings are now; a queued record that
-nobody can process reports `UNAVAILABLE`. Nothing here uses SQS or RAG.
+nobody can process reports `UNAVAILABLE`. PostgreSQL polling is the default delivery mode.
 
-## Optional SQS delivery (off by default; implemented and tested offline, **no live call yet**)
+## Optional SQS delivery (off by default; implemented and tested offline; live API smoke test passed 2026-12-10)
 `hrpayroll.explanation.delivery-mode` is `postgres` (default: the scheduled poller above claims due rows) or `sqs`. PostgreSQL stays authoritative
 in both: the row is the job, its lease and its result; SQS only carries a wake-up message naming the row. `POST` never calls SQS.
 
@@ -52,7 +52,7 @@ default `true`), `relay-interval-ms` (3000), `batch-size` (5, 1 to 10), `republi
 Migration V20 adds `next_publish_at`, `publish_attempts`, `enqueued_at`, `sqs_message_id` and `processed_via` with column-level `UPDATE` grants only
 (no table-level `UPDATE`, no `DELETE`); apply it before starting (as with V19).
 
-### Queue setup (owner; nothing here has been run)
+### Queue setup (owner)
 1. Create a **standard** queue and a dead-letter queue in the Bedrock region (`eu-west-2`). Main queue: visibility timeout **150 s** (longer than the 120 s
    lease), receive wait 20 s, retention 1 day, SSE-SQS encryption. DLQ: retention 4 days. Redrive policy on the main queue: `maxReceiveCount` **10**
    (above the 5 pre-marker attempts, so the application's own fallback fires first).
@@ -61,14 +61,14 @@ Migration V20 adds `next_publish_at`, `publish_attempts`, `enqueued_at`, `sqs_me
 3. Set `hrpayroll.explanation.delivery-mode=sqs`, `hrpayroll.explanation.sqs.queue-url` and `.region`, plus the worker and Bedrock settings above.
    Cost and every live call are the owner's decisions.
 
-### SQS smoke test (owner; not yet done): one test, two phases
+### SQS smoke test (owner; passed at API level on 2026-12-10, see [the result](#london-sqs-and-mantle-2026-12-10)): one test, two phases
 Use a Paid payslip with **no explanation row yet** (Synthetic Employee A's January 2026 already has one), a database with V20 applied, and
 `relay-enabled=true`, `consumer-enabled=false`.
 1. `POST` the explanation: expect 202. In SQL: one row, `status=QUEUED`, `enqueued_at` and `sqs_message_id` set within a few seconds, `processed_via` null.
 2. Wait 30 s: the row is still `QUEUED` with `attempts=0`, and the console shows 1 visible message. Nothing but SQS can process it (no poller exists).
 3. Restart with `consumer-enabled=true`. Polling reaches `SUCCEEDED` (or `FALLBACK`) within the provider timeout plus a few seconds.
 4. Check the row: `processed_via='SQS'`, `attempt_marked_at` set. Check: the main queue and the DLQ are empty and the provider's invocation count is **1**.
-Passing proves SQS delivered the job. Billing and the browser flow are separate and still unverified.
+Passing proves SQS delivered the job. Billing and the browser flow are separate and still unverified. The 2026-12-10 run passed (see the result below).
 
 ## Labels (the `sample` field of the response)
 | Case | Label |
@@ -141,6 +141,15 @@ the asynchronous worker flow. The asynchronous flow has its own separate entry a
   applied. Applying V19 and restarting the app resolved it (see the setup step below).
 - This is a single manual observation of API calls, not an automated test.
 - **Not verified:** the billing impact (unconfirmed), and the browser flow (button, polling, leave-and-return) of the asynchronous path.
+
+### London, SQS and Mantle (2026-12-10)
+- Owner-observed live API smoke test of SQS delivery against the `hrpayroll_demo` database after migration V20, using London SQS and Bedrock
+  Mantle, for the February 2026 synthetic paid payslip.
+- One `POST` returned **HTTP 202**. After 30 seconds with the consumer off, the job was `QUEUED` with 1 visible message and 0 in flight.
+- After restarting with the consumer on and the relay off, `GET` returned `SUCCEEDED` with **3 AI-assisted statements**.
+- SQL showed `processed_via=SQS`, `attempts=1` and the provider attempt marker set. Both queues showed 0 visible and 0 in flight.
+- **SQS status: passed** for this API-level smoke test. This is a single manual observation, not an automated test.
+- **Not verified:** the billing impact (unconfirmed), and the browser flow.
 
 Account identifiers, request IDs, support case IDs and credentials are deliberately not recorded in this repository.
 
