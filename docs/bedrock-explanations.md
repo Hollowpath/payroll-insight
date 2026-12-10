@@ -2,7 +2,7 @@
 
 Status: the PostgreSQL-backed asynchronous flow (POST queues, a worker calls the provider, GET and polling read the saved result) is implemented
 and tested offline with a fake provider. The owner observed one live API smoke test of it on 2026-12-09 (see
-[London, Mantle, asynchronous flow](#london-mantle-asynchronous-flow-2026-12-09)); **browser verification of the async flow is still outstanding.** The provider seam itself was implemented earlier and tested offline with a fake Bedrock client. Live Nova Micro Runtime attempts failed in Sydney (2026-12-05, HTTP 429
+[London, Mantle, asynchronous flow](#london-mantle-asynchronous-flow-2026-12-09)); **browser submission and polling of the async flow is still outstanding** (viewing a saved result in the browser was observed on 2026-12-10). The provider seam itself was implemented earlier and tested offline with a fake Bedrock client. Live Nova Micro Runtime attempts failed in Sydney (2026-12-05, HTTP 429
 `ThrottlingException`) and London (2026-12-06, HTTP 403 `AccessDeniedException`). The owner then observed one successful end-to-end smoke test
 on 2026-12-09 using the opt-in Mantle API with `openai.gpt-oss-20b` in `eu-west-2` (see
 [Latest recorded live attempts](#latest-recorded-live-attempts)). The cause of the London Nova Micro 403 is unknown and an AWS Support case is
@@ -149,7 +149,14 @@ the asynchronous worker flow. The asynchronous flow has its own separate entry a
 - After restarting with the consumer on and the relay off, `GET` returned `SUCCEEDED` with **3 AI-assisted statements**.
 - SQL showed `processed_via=SQS`, `attempts=1` and the provider attempt marker set. Both queues showed 0 visible and 0 in flight.
 - **SQS status: passed** for this API-level smoke test. This is a single manual observation, not an automated test.
-- **Not verified:** the billing impact (unconfirmed), and the browser flow.
+- **Not verified:** the billing impact (unconfirmed), and browser submission and polling (see the next entry for the saved-result view).
+
+### Local browser, saved SQS/Mantle result (2026-12-10)
+- Owner-observed in the local browser: February's saved SQS/Mantle result was opened, the owner returned to the payslip, and reopened the same
+  **3 AI-assisted statements**.
+- The PDF was pending, and the worker and Bedrock were disabled for this check.
+- This is a single manual observation of viewing a saved result, not an automated test.
+- **Not verified:** browser submission and polling (the button, `POST` and `GET` polling), and the billing impact (unconfirmed).
 
 Account identifiers, request IDs, support case IDs and credentials are deliberately not recorded in this repository.
 
@@ -159,7 +166,7 @@ model in the AWS account. Then set `hrpayroll.explanation.bedrock.enabled=true`,
 `hrpayroll.explanation.worker.enabled=true`.
 
 ## First live check of the asynchronous flow (owner)
-The API path was observed on 2026-12-09 (see above). The browser steps below, and the billing check, have **not** been done.
+The API path was observed on 2026-12-09 (see above). Viewing a saved result in the browser was observed on 2026-12-10 (with the worker and Bedrock disabled). The browser submission and polling steps below, and the billing check, have **not** been done.
 
 0. **Setup:** apply any pending Flyway migrations (V19 creates `payslip_explanation`) to the demo database **before starting the async worker**.
    Without it, the first `GET` fails with HTTP 500 because the table is missing. Restart the app after applying.
