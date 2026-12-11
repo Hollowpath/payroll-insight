@@ -17,6 +17,16 @@ Where a flow cannot be completed with the evidence the owner has supplied, that 
    `APP_DEMO_TIME_OFFSET=-P320D` (an advancing offset, at most 400 days either way, local profile only). Every page then shows
    the **demo business date** banner. Leases, backoff and file ages always use real time.
 
+## Current interface (after the Tailwind redesign, pull request #58)
+The flows below describe behaviour; the screens now look like this. Navigation is a top bar with the same role-based links
+(the table in Flow 1 is unchanged). Under 56rem wide it collapses into a **Menu** button; Notifications (a bell with an unread
+count), the **light/dark toggle** and Sign out stay in the header. The toggle follows the system theme on first visit and then saves
+your choice in the browser. Payslips on a narrow screen expand the chosen month directly under its own row; on a wide screen the
+details open below the table. The company comparison leads with the **company net-pay change**, has **Show changes only** and a
+**Largest net-pay change** sort, and scrolls sideways inside its own labelled region at 390px. Local synthetic screenshots of three of these
+screens are in [docs/screenshots/](screenshots/) and are used in the README; they are agent-driven captures of presentation, not a
+recorded run, and none was taken on AWS.
+
 ## Flow 1: who can see and do what (all three roles)
 | Sign in as | Expected |
 |---|---|
@@ -144,7 +154,7 @@ These are owner-observed, not automated, and cover only what is written here. Ea
 | Date | Run | Observed |
 |---|---|---|
 | 2026-12-05 | Local sample-mode smoke test of "Explain my pay" for **Synthetic Employee A's January 2026 payslip** (Bedrock disabled, as by default) | The explanation page showed **Paid** and "Sample explanation — no AI model called." Gross pay **RM 3,800.00**, total deductions **RM 454.95** and net pay **RM 3,345.05** matched the payslip and the downloaded bilingual PDF. "Back to this payslip" reopened January's details. |
-| 2026-12-11 | Theme check on the **live local app** signed in as the synthetic **Payroll Officer** (sample mode, Bedrock disabled) | Desktop and narrow **Payslips** views and the **sample explanation** ("Sample explanation — no AI model called.") were checked after the visual theme change. Presentation only: no amounts or behaviour were assessed. The **exact 390px check was not live**: it used a static fixture with the real stylesheet and the app's markup. |
+| 2026-12-11 | Theme check (the earlier theme, since replaced by the Tailwind redesign) on the **live local app** signed in as the synthetic **Payroll Officer** (sample mode, Bedrock disabled) | Desktop and narrow **Payslips** views and the **sample explanation** ("Sample explanation — no AI model called.") were checked after the visual theme change. Presentation only: no amounts or behaviour were assessed. The **exact 390px check was not live**: it used a static fixture with the real stylesheet and the app's markup. |
 | 2026-12-06 | Owner-observed **February-minus-January comparisons** on the separate synthetic `hrpayroll_demo` database, Bedrock disabled ([Flow 8](#flow-8-compare-two-paid-months-separate-demo-database)) | See the results below. |
 
 **Observed on 2026-12-06 (February minus January; both months Paid; January revision 1, February revision 2):**
@@ -158,6 +168,14 @@ The February PDF was still **pending** during the check; the comparisons do not 
 history and was not changed.
 
 These runs do not cover other months, other roles, the statement view with accepted provider output, or any other flow in this guide. The separate live SQS API smoke test and the saved SQS/Mantle result viewed in the local browser (both 2026-12-10) are recorded in the README and [bedrock-explanations.md](bedrock-explanations.md). **Browser submission and polling of the asynchronous flow remain unverified, and so does billing.**
+
+## AWS status of these flows
+Every flow here was run locally. **Running them against the current app on AWS is pending**: the plan is a temporary deployment with synthetic
+data, each module tested by role, browser submission and polling of the asynchronous Bedrock explanation checked, teardown verified and billing
+reviewed, then recorded in a dated file. Earlier, limited AWS evidence is kept as it was: a hosted Cognito Admin sign-in over
+verified HTTPS with teardown verified by the owner ([runbook section 17](hosted-demo-runbook.md#17-fifth-live-run-admin-sign-in-and-https-reached-two-host-fixes-made-permanent-no-identifiers); date unspecified; sign-out and billing unconfirmed), and the separate London SQS/Bedrock Mantle API smoke test (2026-12-10) with a saved result
+viewed in the local browser. See [engineering-readiness.md](engineering-readiness.md#aws-and-ai-evidence). The 2026-12-10 smoke test and the saved-result
+view are not repeated in this file's table of browser runs; they are recorded in the README and [bedrock-explanations.md](bedrock-explanations.md).
 
 ## Evidence status
 | Item | Status |
