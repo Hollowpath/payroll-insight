@@ -53,7 +53,7 @@ export function EmployeeListPage() {
       )}
       {!loading && !error && data && data.items.length > 0 && (
         <>
-          <table className="table">
+          <table className="table table--stacked">
             <thead>
               <tr>
                 <th>Employee no.</th>

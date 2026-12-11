@@ -115,7 +115,7 @@ function ClassificationSection({ employeeId, canEdit }: { employeeId: string; ca
             <p className="muted">Overtime cannot be submitted until a classification is declared. Only standard non-manual employees are supported.</p>
           )}
           {data.history.length > 0 && (
-            <table className="table">
+            <table className="table table--stacked">
               <caption className="visually-hidden">Classification history</caption>
               <thead>
                 <tr><th>Effective from</th><th>Classification</th><th>Reason</th></tr>
@@ -179,7 +179,7 @@ function SalaryHistory({ rows }: { rows: SalaryVersion[] }) {
       {rows.length === 0 ? (
         <Empty>No salary recorded.</Empty>
       ) : (
-        <table className="table">
+        <table className="table table--stacked">
           <thead>
             <tr>
               <th>Effective from</th>
