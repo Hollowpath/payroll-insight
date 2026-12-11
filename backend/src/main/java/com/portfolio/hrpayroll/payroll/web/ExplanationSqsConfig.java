@@ -29,9 +29,10 @@ class ExplanationSqsConfig {
     }
 
     @Bean
-    ExplanationRelay explanationRelay(JdbcClient jdbc, ExplanationQueue queue, PlatformTransactionManager tx, ExplanationSqsProperties p) {
+    ExplanationRelay explanationRelay(JdbcClient jdbc, ExplanationQueue queue, PlatformTransactionManager tx, ExplanationSqsProperties p,
+                              ExplanationMetrics metrics) {
         require(p);
-        return new ExplanationRelay(jdbc, queue, tx, p.batchSize(), p.republishAfter());
+        return new ExplanationRelay(jdbc, queue, tx, p.batchSize(), p.republishAfter(), metrics);
     }
 
     @Bean

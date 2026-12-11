@@ -7,6 +7,7 @@ import com.portfolio.hrpayroll.payroll.web.ExplanationProvider.Suggestion;
 import com.portfolio.hrpayroll.payroll.web.PayrollManagementViews.OwnPayslipView;
 import com.portfolio.hrpayroll.payroll.web.PayslipExplanationService.Fact;
 import java.sql.Timestamp;
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.EnumMap;
@@ -61,14 +62,20 @@ public class PayslipExplanationWorker {
     private final ObjectProvider<ExplanationProvider> provider;
     private final OperationalClock operational;
     private final TransactionTemplate tx;
+    private final ExplanationMetrics metrics;
+    /** {@code created_at} is stamped by the business clock, so elapsed time is measured on that same clock (never mixed with the operational one). */
+    private final Clock businessClock;
 
     public PayslipExplanationWorker(JdbcClient jdbc, PayslipExplanationService explanations, PayrollManagementService management,
-                                    ObjectProvider<ExplanationProvider> provider, OperationalClock operational, PlatformTransactionManager txManager) {
+                                    ObjectProvider<ExplanationProvider> provider, OperationalClock operational, PlatformTransactionManager txManager,
+                                    ExplanationMetrics metrics, Clock businessClock) {
         this.jdbc = jdbc;
         this.explanations = explanations;
         this.management = management;
         this.provider = provider;
         this.operational = operational;
+        this.metrics = metrics;
+        this.businessClock = businessClock;
         TransactionTemplate t = new TransactionTemplate(txManager);
         t.setPropagationBehavior(TransactionTemplate.PROPAGATION_REQUIRES_NEW);
         this.tx = t;
@@ -129,6 +136,11 @@ public class PayslipExplanationWorker {
 
     private enum Step { ASK, RECOVERED, EXHAUSTED, LEASE_LOST }
 
+    /** Filled inside the result transaction with the time since queueing; read only after that transaction committed. */
+    private static final class Elapsed {
+        Duration sinceQueued;
+    }
+
     /** One attempt for a claimed record. Never throws: a failure is recorded, or the lease simply expires and the record is recovered. */
     public Outcome attempt(Claim claim, ExplanationProvider configured) {
         return attempt(claim, configured, VIA_POLL);
@@ -137,8 +149,9 @@ public class PayslipExplanationWorker {
     /** As {@link #attempt(Claim, ExplanationProvider)}; {@code via} is recorded with the result ({@link #VIA_POLL} or {@link #VIA_SQS}). */
     public Outcome attempt(Claim claim, ExplanationProvider configured, String via) {
         Step step;
+        Elapsed elapsed = new Elapsed();
         try {
-            step = tx.execute(s -> mark(claim, configured, via));
+            step = tx.execute(s -> mark(claim, configured, via, elapsed));
         } catch (RuntimeException e) {
             log.warn("Explanation attempt could not be prepared for record {}: {}", claim.id(), e.getClass().getSimpleName());
             return retryLater(claim, "DB_ERROR");
@@ -147,8 +160,10 @@ public class PayslipExplanationWorker {
             case LEASE_LOST:
                 return Outcome.LEASE_LOST;
             case RECOVERED:
+                timed(via, false, elapsed);
                 return Outcome.RECOVERED_FALLBACK;
             case EXHAUSTED:
+                timed(via, false, elapsed);
                 return Outcome.FALLBACK;
             default:
                 break;
@@ -181,7 +196,8 @@ public class PayslipExplanationWorker {
             final List<Choice> choices = accepted;
             final String code = errorCode;
             Outcome o = tx.execute(s -> finalizeRecord(claim, choices == null ? null : explanations.toJson(choices),
-                    choices == null ? configured.fallbackLabel() : configured.acceptedLabel(), code, via));
+                    choices == null ? configured.fallbackLabel() : configured.acceptedLabel(), code, via, elapsed));
+            if (o == Outcome.SUCCEEDED || o == Outcome.FALLBACK) timed(via, o == Outcome.SUCCEEDED, elapsed);
             return o;
         } catch (RuntimeException e) {
             log.error("Could not record the result of explanation {}; its lease will expire and it will finish as the saved breakdown.", claim.id());
@@ -193,7 +209,7 @@ public class PayslipExplanationWorker {
      * Step 1, inside a transaction: locks the record and proves this worker still owns an unexpired lease. A record that already carries a
      * marker was asked about before and has no result: it is finished here as the fallback, so the provider is not called again.
      */
-    private Step mark(Claim claim, ExplanationProvider configured, String via) {
+    private Step mark(Claim claim, ExplanationProvider configured, String via, Elapsed elapsed) {
         Instant current = Instant.now(operational.clock());
         Object[] row = jdbc.sql("select attempt_marked_at is not null from payslip_explanation where id = :i and status = 'QUEUED' "
                         + "and lease_token = :t and lease_until > :now for update")
@@ -201,11 +217,11 @@ public class PayslipExplanationWorker {
                 .query((rs, n) -> new Object[] {rs.getBoolean(1)}).optional().orElse(null);
         if (row == null) return Step.LEASE_LOST;
         if ((Boolean) row[0]) {
-            finalizeRecord(claim, null, configured.fallbackLabel(), "ATTEMPT_UNFINISHED", via);
+            finalizeRecord(claim, null, configured.fallbackLabel(), "ATTEMPT_UNFINISHED", via, elapsed);
             return Step.RECOVERED;
         }
         if (claim.attempts() > MAX_PRE_MARKER_ATTEMPTS) {
-            finalizeRecord(claim, null, configured.fallbackLabel(), "RETRIES_EXHAUSTED", via);
+            finalizeRecord(claim, null, configured.fallbackLabel(), "RETRIES_EXHAUSTED", via, elapsed);
             return Step.EXHAUSTED;
         }
         jdbc.sql("update payslip_explanation set attempt_marked_at = :n where id = :i and lease_token = :t")
@@ -214,17 +230,23 @@ public class PayslipExplanationWorker {
     }
 
     /** Step 3, inside a transaction, only while this worker still owns an unexpired lease. {@code choicesJson} null means the fallback. */
-    private Outcome finalizeRecord(Claim claim, String choicesJson, String label, String errorCode, String via) {
+    private Outcome finalizeRecord(Claim claim, String choicesJson, String label, String errorCode, String via, Elapsed elapsed) {
         Instant current = Instant.now(operational.clock());
-        boolean owns = jdbc.sql("select 1 from payslip_explanation where id = :i and status = 'QUEUED' and lease_token = :t and lease_until > :now for update")
-                .param("i", claim.id()).param("t", claim.leaseToken()).param("now", Timestamp.from(current)).query(Integer.class).optional().isPresent();
-        if (!owns) return Outcome.LEASE_LOST;
+        Timestamp created = jdbc.sql("select created_at from payslip_explanation where id = :i and status = 'QUEUED' and lease_token = :t and lease_until > :now for update")
+                .param("i", claim.id()).param("t", claim.leaseToken()).param("now", Timestamp.from(current)).query(Timestamp.class).optional().orElse(null);
+        if (created == null) return Outcome.LEASE_LOST;
+        elapsed.sinceQueued = Duration.between(created.toInstant(), Instant.now(businessClock));
         boolean success = choicesJson != null;
         jdbc.sql("update payslip_explanation set status = :s, result_choices = cast(:c as jsonb), result_label = :l, completed_at = :n, "
                         + "lease_until = null, lease_token = null, last_error_code = :e, processed_via = :v where id = :i and status = 'QUEUED' and lease_token = :t")
                 .param("s", success ? PayslipExplanationService.SUCCEEDED : PayslipExplanationService.FALLBACK).param("c", choicesJson)
                 .param("l", label).param("n", Timestamp.from(current)).param("e", errorCode).param("v", via).param("i", claim.id()).param("t", claim.leaseToken()).update();
         return success ? Outcome.SUCCEEDED : Outcome.FALLBACK;
+    }
+
+    /** Records the queueing-to-result time; called only after the result transaction committed. */
+    private void timed(String via, boolean succeeded, Elapsed elapsed) {
+        if (elapsed.sinceQueued != null) metrics.completed(via, succeeded, elapsed.sinceQueued);
     }
 
     /** Releases the lease with a bounded backoff, only while this worker still owns it (nothing was asked of a provider yet). */
