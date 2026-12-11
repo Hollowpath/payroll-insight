@@ -106,7 +106,6 @@ jobs:
     name: ShellCheck (report only)
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    continue-on-error: true
     steps:
       - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -116,9 +115,18 @@ jobs:
       - name: ShellCheck hosted-demo and RDS rehearsal scripts
         run: |
           set -eu
+          files=$(git ls-files 'ops/hosted-demo/*.sh' 'ops/rds-rehearsal/*.sh')
+          status=0
+          # shellcheck disable=SC2086
           docker run --rm -v "$PWD:/mnt:ro" -w /mnt \
             koalaman/shellcheck@sha256:c9a9cafadb136460fb5a362f6d111427486be1762adb3493d80a56a53c1cc00f \
-            -x --severity=warning $(git ls-files 'ops/hosted-demo/*.sh' 'ops/rds-rehearsal/*.sh')
+            -x --severity=warning $files || status=$?
+          # Exit 1 means ShellCheck reported findings: warn but pass. Any other code is a Docker or scanner error and fails the step.
+          if [ "$status" -eq 1 ]; then
+            echo "::warning title=ShellCheck::ShellCheck reported findings (full output above); not blocking yet."
+          elif [ "$status" -ne 0 ]; then
+            exit "$status"
+          fi
 
   semgrep:
     name: Semgrep CE (Java and TypeScript)
