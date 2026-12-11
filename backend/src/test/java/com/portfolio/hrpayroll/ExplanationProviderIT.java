@@ -48,6 +48,40 @@ class ExplanationProviderIT extends ExplanationTestBase {
 
     @Autowired Fake fake;
     @Autowired PayslipExplanationWorker worker;
+    @Autowired io.micrometer.core.instrument.MeterRegistry meters;
+
+    io.micrometer.core.instrument.Timer completion(String delivery, String outcome) {
+        return meters.get(com.portfolio.hrpayroll.payroll.web.ExplanationMetrics.COMPLETION).tag("delivery", delivery).tag("outcome", outcome).timer();
+    }
+
+    private void assertTimedOnce(String outcome, boolean provokeFailure) throws Exception {
+        paidJanuary();
+        UUID runId = onlyRun();
+        post(explanationPath(runId), employee, 202);
+        fake.answer = pick(new ExplanationProvider.Choice("NET_PAY_SUMMARY", List.of("total.net")));
+        fake.fail = provokeFailure;
+        long before = completion("poll", outcome).count();
+        double secondsBefore = completion("poll", outcome).totalTime(java.util.concurrent.TimeUnit.SECONDS);
+        long sqsBefore = completion("sqs", outcome).count();
+        clock.set(clock.instant().plusSeconds(45));                                                  // created_at is read and subtracted on the business clock
+        drain();
+        assertThat(col("status", runId)).isEqualTo(provokeFailure ? "FALLBACK" : "SUCCEEDED");
+        assertThat(completion("poll", outcome).count() - before).isEqualTo(1);
+        assertThat(completion("poll", outcome).totalTime(java.util.concurrent.TimeUnit.SECONDS) - secondsBefore).isEqualTo(45);
+        assertThat(completion("sqs", outcome).count()).isEqualTo(sqsBefore);
+        drain();                                                                                     // a finished record is never timed again
+        assertThat(completion("poll", outcome).count() - before).isEqualTo(1);
+    }
+
+    @Test
+    void aCommittedPollSuccessIsTimedFromQueueingOnce() throws Exception {
+        assertTimedOnce("succeeded", false);
+    }
+
+    @Test
+    void aCommittedPollFallbackIsTimedFromQueueingOnce() throws Exception {
+        assertTimedOnce("fallback", true);
+    }
 
     @BeforeEach
     void freshFake() {

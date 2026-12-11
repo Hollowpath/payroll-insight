@@ -38,8 +38,10 @@ public class ExplanationRelay {
     private final TransactionTemplate tx;
     private final int batch;
     private final Duration republishAfter;
+    private final ExplanationMetrics metrics;
 
-    public ExplanationRelay(JdbcClient jdbc, ExplanationQueue queue, PlatformTransactionManager txManager, int batch, Duration republishAfter) {
+    public ExplanationRelay(JdbcClient jdbc, ExplanationQueue queue, PlatformTransactionManager txManager, int batch, Duration republishAfter,
+                            ExplanationMetrics metrics) {
         this.jdbc = jdbc;
         this.queue = queue;
         TransactionTemplate t = new TransactionTemplate(txManager);
@@ -47,6 +49,7 @@ public class ExplanationRelay {
         this.tx = t;
         this.batch = batch;
         this.republishAfter = republishAfter;
+        this.metrics = metrics;
     }
 
     /** One pass: publishes up to {@code batch} due records. Never throws for a send or a bookkeeping failure. */
@@ -64,8 +67,10 @@ public class ExplanationRelay {
             try {
                 sentId = queue.send(ExplanationQueue.encode(r.id()));
             } catch (RuntimeException e) {
+                metrics.publishFailed();
                 log.warn("Explanation message could not be sent ({}); it will be retried with backoff.", e.getClass().getSimpleName());
             }
+            if (sentId != null) metrics.publishSucceeded();
             final String messageId = sentId;
             try {
                 if (messageId != null) {

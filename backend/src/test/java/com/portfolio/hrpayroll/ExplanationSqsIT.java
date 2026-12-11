@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.portfolio.hrpayroll.payroll.web.ExplanationConsumer;
 import com.portfolio.hrpayroll.payroll.web.ExplanationConsumer.Decision;
 import com.portfolio.hrpayroll.payroll.web.ExplanationProvider;
+import com.portfolio.hrpayroll.payroll.web.ExplanationMetrics;
 import com.portfolio.hrpayroll.payroll.web.ExplanationQueue;
 import com.portfolio.hrpayroll.payroll.web.ExplanationQueue.Message;
 import com.portfolio.hrpayroll.payroll.web.ExplanationRelay;
@@ -91,6 +92,20 @@ class ExplanationSqsIT extends ExplanationTestBase {
     @Autowired ExplanationConsumer consumer;
     @Autowired PayslipExplanationWorker worker;
     @Autowired ApplicationContext context;
+    @Autowired io.micrometer.core.instrument.MeterRegistry meters;
+
+    double published(String outcome) {
+        return meters.get(ExplanationMetrics.PUBLISH).tag("outcome", outcome).counter().count();
+    }
+
+    io.micrometer.core.instrument.Timer completion(String delivery, String outcome) {
+        return meters.get(ExplanationMetrics.COMPLETION).tag("delivery", delivery).tag("outcome", outcome).timer();
+    }
+
+    /** Moves the business clock (which stamps {@code created_at}) forward, so the elapsed time the worker reads is exact. */
+    void advance(long seconds) {
+        clock.set(clock.instant().plusSeconds(seconds));
+    }
 
     @BeforeEach
     void freshFakes() {
@@ -124,12 +139,15 @@ class ExplanationSqsIT extends ExplanationTestBase {
     void aCommittedRequestIsPublishedLaterWhenSqsWasDownAndPostNeverTouchedTheQueue() throws Exception {
         queue.failSends = true;
         UUID runId = queuedJanuary();
+        double okBefore = published("success"), failBefore = published("failure");
         assertThat(queue.sends).hasValue(0);                                          // POST is independent of SQS
         assertThat(col("status", runId)).isEqualTo("QUEUED");
         assertThat(col("next_publish_at is null", runId)).isEqualTo("true");
 
         Instant t0 = Instant.now();
         assertThat(relay.publishDue(t0)).isEqualTo(new Result(0, 1));
+        assertThat(published("failure") - failBefore).isEqualTo(1);
+        assertThat(published("success") - okBefore).isZero();
         assertThat(col("publish_attempts", runId)).isEqualTo("1");
         assertThat(col("status", runId)).isEqualTo("QUEUED");                         // nothing lost: the record is still queued
         assertThat(Duration.between(t0, ts("next_publish_at", runId))).isBetween(Duration.ofSeconds(4), Duration.ofSeconds(6));   // bounded backoff
@@ -138,6 +156,8 @@ class ExplanationSqsIT extends ExplanationTestBase {
         assertThat(relay.publishDue(t0.plusSeconds(1))).isEqualTo(new Result(0, 0));  // still backing off
         assertThat(queue.sends).hasValue(1);
         assertThat(relay.publishDue(t0.plusSeconds(7))).isEqualTo(new Result(1, 0));  // recovered
+        assertThat(published("success") - okBefore).isEqualTo(1);
+        assertThat(published("failure") - failBefore).isEqualTo(1);
         assertThat(queue.messages).hasSize(1);
         assertThat(queue.messages.get(0).body()).isEqualTo("{\"v\":1,\"explanationId\":\"" + recordId(runId) + "\"}");   // version and id only
         assertThat(col("enqueued_at is not null", runId)).isEqualTo("true");
@@ -177,7 +197,14 @@ class ExplanationSqsIT extends ExplanationTestBase {
         relay.publishDue(Instant.now());
         Message first = queue.messages.get(0);
         queue.messages.add(new Message("dup", "rh-dup", first.body()));                // the queue delivers it twice
+        long doneBefore = completion("sqs", "succeeded").count();
+        double secondsBefore = completion("sqs", "succeeded").totalTime(java.util.concurrent.TimeUnit.SECONDS);
+        long pollBefore = completion("poll", "succeeded").count();
+        advance(90);                                                                    // created_at is read and subtracted on the business clock
         assertThat(consumer.pollOnce()).isEqualTo(2);
+        assertThat(completion("sqs", "succeeded").count() - doneBefore).isEqualTo(1);   // the duplicate finds a finished record and records nothing
+        assertThat(completion("sqs", "succeeded").totalTime(java.util.concurrent.TimeUnit.SECONDS) - secondsBefore).isEqualTo(90);
+        assertThat(completion("poll", "succeeded").count()).isEqualTo(pollBefore);
         assertThat(queue.messages).isEmpty();                                           // both acknowledged
         assertThat(fake.calls).hasValue(1);
         assertThat(col("status", runId)).isEqualTo("SUCCEEDED");
@@ -217,7 +244,12 @@ class ExplanationSqsIT extends ExplanationTestBase {
         OWNER_JDBC.update("update payslip_explanation set attempt_marked_at = now() - interval '10 minutes', attempts = 1, lease_token = gen_random_uuid(), "
                 + "lease_until = now() - interval '5 minutes' where run_id = ?", runId);       // a crashed worker: marker, no result
         assertThat(relay.publishDue(Instant.now())).isEqualTo(new Result(1, 0));              // the expired lease is recovered by the relay
+        long fallbackBefore = completion("sqs", "fallback").count();
+        double secondsBefore = completion("sqs", "fallback").totalTime(java.util.concurrent.TimeUnit.SECONDS);
+        advance(30);
         assertThat(consumer.pollOnce()).isEqualTo(1);
+        assertThat(completion("sqs", "fallback").count() - fallbackBefore).isEqualTo(1);
+        assertThat(completion("sqs", "fallback").totalTime(java.util.concurrent.TimeUnit.SECONDS) - secondsBefore).isEqualTo(30);
         assertThat(queue.messages).isEmpty();
         assertThat(fake.calls).hasValue(0);
         assertThat(col("status", runId)).isEqualTo("FALLBACK");

@@ -18,7 +18,7 @@ assurance. It must not hold real data.** The limits that matter most:
 - The bundled payslip fonts (Noto Sans) cover **Latin, Greek and Cyrillic only**; a name in another script stays pending, never
   substituted.
 - Local authentication is development-only. A hosted (Cognito, cookie-session) mode now starts through the normal path (`docs/hosted-runbook.md`) but is **not deployed as a standing service**; **no MFA or login throttling**.
-- **No standing AWS deployment exists, and no AI model output has been verified live.** See [AWS and AI status](#aws-and-ai-status). A local-only container stack exists ([docs/containers.md](docs/containers.md)); it is not a deployment.
+- **No standing AWS deployment exists.** Live AI output has been observed only through owner-run API smoke tests (Bedrock Mantle, plus London SQS delivery), not in a standing deployment. See [AWS and AI status](#aws-and-ai-status). A local-only container stack exists ([docs/containers.md](docs/containers.md)); it is not a deployment.
 - **No accessibility, load or backup/restore verification** has been done.
 
 See [docs/engineering-readiness.md](docs/engineering-readiness.md) for scope, evidence, gaps and deferred controls, and
@@ -43,10 +43,13 @@ This is one recorded run, not a full browser test of every flow.
   "Sample explanation — no AI model called.": **Explain my pay** (one Paid payslip), **Why did my net pay change?** (two of the caller's own
   Paid months) and **What changed in this month's company payroll?** (Admin and Payroll Officer only).
 - **Optional Amazon Bedrock adapter (off by default)** for "Explain my pay" only, run as an asynchronous PostgreSQL-backed job: a POST queues it,
-  a worker (separately switched on) calls the provider once, and the page polls a read-only GET (implemented and tested offline; no live call yet). A model may only choose which approved statements and saved
-  figures to show; the server validates the choice and renders every amount and link, and any failure gives the saved breakdown. The **latest
-  recorded live attempt (2026-12-05) returned HTTP 429**, and the account's applied on-demand quotas for Nova Micro in Sydney were zero.
-  **Successful live model output remains unverified and billing is unconfirmed.** Runbook: [docs/bedrock-explanations.md](docs/bedrock-explanations.md).
+  a worker (separately switched on) calls the provider once, and the page polls a read-only GET. A model may only choose which approved statements and saved
+  figures to show; the server validates the choice and renders every amount and link, and any failure gives the saved breakdown. Delivery is
+  PostgreSQL polling by default, or optionally SQS (off by default). Owner-observed live results: Nova Micro failed in Sydney (2026-12-05, HTTP 429) and
+  London (2026-12-06, HTTP 403); **Bedrock Mantle (`openai.gpt-oss-20b`, London) succeeded** in API smoke tests of the synchronous path and the
+  asynchronous flow (2026-12-09), and **London SQS delivery with Mantle passed** an API-level smoke test (2026-12-10). A saved SQS/Mantle result was
+  also viewed in the local browser (2026-12-10). These are single manual observations, not automated tests. **Still unverified: Nova Micro output,
+  browser submission and polling of the asynchronous flow, and billing (unconfirmed for every live attempt).** Runbook: [docs/bedrock-explanations.md](docs/bedrock-explanations.md).
 - **Temporary AWS demo (separate from the above):** the owner-run demo reached the Admin Employees screen through Cognito over verified HTTPS, and the
   owner verified teardown afterwards. It was not a standing deployment. **Hosted sign-out and billing remain unconfirmed.** Procedure and run
   history: [docs/hosted-demo-runbook.md](docs/hosted-demo-runbook.md).
