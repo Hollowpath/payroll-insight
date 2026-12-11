@@ -10,6 +10,8 @@ import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneOffset;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
@@ -18,9 +20,11 @@ import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionStatus;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
@@ -41,6 +45,9 @@ public class PayslipExplanationWorker {
     static final Duration MAX_BACKOFF = Duration.ofMinutes(10);
     /** Attempts that fail before any provider was asked (a database error) are retried this often, then the record falls back. */
     static final int MAX_PRE_MARKER_ATTEMPTS = 5;
+    /** Shown with the saved breakdown when the shared daily provider cap was already used up: no provider was asked and nothing is retried. */
+    public static final String DAILY_LIMIT_LABEL = "Saved breakdown — the daily limit for provider-assisted explanations was reached, so no provider was asked.";
+    public static final String DAILY_LIMIT_CODE = "DAILY_LIMIT";
 
     /** {@code leaseToken} is the claim's private proof of ownership. */
     public record Claim(UUID id, UUID runId, UUID employeeId, int attempts, UUID leaseToken) {}
@@ -65,10 +72,14 @@ public class PayslipExplanationWorker {
     private final ExplanationMetrics metrics;
     /** {@code created_at} is stamped by the business clock, so elapsed time is measured on that same clock (never mixed with the operational one). */
     private final Clock businessClock;
+    /** Provider attempts allowed per UTC day, shared by every worker and both delivery paths (the budget lives in PostgreSQL). Below 1 means none. */
+    private final int dailyAttemptCap;
 
     public PayslipExplanationWorker(JdbcClient jdbc, PayslipExplanationService explanations, PayrollManagementService management,
                                     ObjectProvider<ExplanationProvider> provider, OperationalClock operational, PlatformTransactionManager txManager,
-                                    ExplanationMetrics metrics, Clock businessClock) {
+                                    ExplanationMetrics metrics, Clock businessClock,
+                                    @Value("${hrpayroll.explanation.bedrock.daily-attempt-cap:10}") int dailyAttemptCap) {
+        this.dailyAttemptCap = Math.max(0, dailyAttemptCap);
         this.jdbc = jdbc;
         this.explanations = explanations;
         this.management = management;
@@ -79,6 +90,11 @@ public class PayslipExplanationWorker {
         TransactionTemplate t = new TransactionTemplate(txManager);
         t.setPropagationBehavior(TransactionTemplate.PROPAGATION_REQUIRES_NEW);
         this.tx = t;
+    }
+
+    /** The configured shared cap of provider attempts per UTC day. */
+    public int dailyAttemptCap() {
+        return dailyAttemptCap;
     }
 
     /** Processes due records until none is due (at most {@code max}). Without a provider nothing is claimed. */
@@ -134,7 +150,7 @@ public class PayslipExplanationWorker {
         return c;
     }
 
-    private enum Step { ASK, RECOVERED, EXHAUSTED, LEASE_LOST }
+    private enum Step { ASK, RECOVERED, EXHAUSTED, BUDGET_EXHAUSTED, LEASE_LOST }
 
     /** Filled inside the result transaction with the time since queueing; read only after that transaction committed. */
     private static final class Elapsed {
@@ -151,7 +167,7 @@ public class PayslipExplanationWorker {
         Step step;
         Elapsed elapsed = new Elapsed();
         try {
-            step = tx.execute(s -> mark(claim, configured, via, elapsed));
+            step = tx.execute(s -> mark(s, claim, configured, via, elapsed));
         } catch (RuntimeException e) {
             log.warn("Explanation attempt could not be prepared for record {}: {}", claim.id(), e.getClass().getSimpleName());
             return retryLater(claim, "DB_ERROR");
@@ -163,6 +179,7 @@ public class PayslipExplanationWorker {
                 timed(via, false, elapsed);
                 return Outcome.RECOVERED_FALLBACK;
             case EXHAUSTED:
+            case BUDGET_EXHAUSTED:
                 timed(via, false, elapsed);
                 return Outcome.FALLBACK;
             default:
@@ -209,7 +226,7 @@ public class PayslipExplanationWorker {
      * Step 1, inside a transaction: locks the record and proves this worker still owns an unexpired lease. A record that already carries a
      * marker was asked about before and has no result: it is finished here as the fallback, so the provider is not called again.
      */
-    private Step mark(Claim claim, ExplanationProvider configured, String via, Elapsed elapsed) {
+    private Step mark(TransactionStatus status, Claim claim, ExplanationProvider configured, String via, Elapsed elapsed) {
         Instant current = Instant.now(operational.clock());
         Object[] row = jdbc.sql("select attempt_marked_at is not null from payslip_explanation where id = :i and status = 'QUEUED' "
                         + "and lease_token = :t and lease_until > :now for update")
@@ -217,16 +234,44 @@ public class PayslipExplanationWorker {
                 .query((rs, n) -> new Object[] {rs.getBoolean(1)}).optional().orElse(null);
         if (row == null) return Step.LEASE_LOST;
         if ((Boolean) row[0]) {
-            finalizeRecord(claim, null, configured.fallbackLabel(), "ATTEMPT_UNFINISHED", via, elapsed);
-            return Step.RECOVERED;
+            return finalizeRecord(claim, null, configured.fallbackLabel(), "ATTEMPT_UNFINISHED", via, elapsed) == Outcome.LEASE_LOST
+                    ? Step.LEASE_LOST : Step.RECOVERED;
         }
         if (claim.attempts() > MAX_PRE_MARKER_ATTEMPTS) {
-            finalizeRecord(claim, null, configured.fallbackLabel(), "RETRIES_EXHAUSTED", via, elapsed);
-            return Step.EXHAUSTED;
+            return finalizeRecord(claim, null, configured.fallbackLabel(), "RETRIES_EXHAUSTED", via, elapsed) == Outcome.LEASE_LOST
+                    ? Step.LEASE_LOST : Step.EXHAUSTED;
+        }
+        // Reserve one unit of today's (UTC, operational time) shared budget in this same transaction as the marker. No unit left: no marker, no
+        // provider call and no retry; the record is finished now as the saved breakdown with a label that says why.
+        boolean reserved = reserveBudget(current);
+        if (!reserved) {
+            return finalizeRecord(claim, null, DAILY_LIMIT_LABEL, DAILY_LIMIT_CODE, via, elapsed) == Outcome.LEASE_LOST
+                    ? Step.LEASE_LOST : Step.BUDGET_EXHAUSTED;
+        }
+        // The reservation may have waited on the day's row behind other workers, so the lease is checked again at the real current time. An
+        // expired lease means another worker may own the record: undo the reservation, write no marker and let the caller ask nothing.
+        Instant afterWait = Instant.now(operational.clock());
+        Boolean stillOwned = jdbc.sql("select count(*) = 1 from payslip_explanation where id = :i and status = 'QUEUED' and lease_token = :t and lease_until > :now")
+                .param("i", claim.id()).param("t", claim.leaseToken()).param("now", Timestamp.from(afterWait)).query(Boolean.class).single();
+        if (!stillOwned) {
+            status.setRollbackOnly();
+            return Step.LEASE_LOST;
         }
         jdbc.sql("update payslip_explanation set attempt_marked_at = :n where id = :i and lease_token = :t")
-                .param("n", Timestamp.from(current)).param("i", claim.id()).param("t", claim.leaseToken()).update();
+                .param("n", Timestamp.from(afterWait)).param("i", claim.id()).param("t", claim.leaseToken()).update();
         return Step.ASK;
+    }
+
+    /**
+     * Takes one unit from the UTC day's budget, atomically: the upsert's WHERE runs under the row lock, so concurrent workers cannot pass the cap.
+     * Runs inside the marker transaction; the caller's rollback releases the unit together with the marker.
+     */
+    private boolean reserveBudget(Instant current) {
+        if (dailyAttemptCap < 1) return false;
+        LocalDate day = LocalDate.ofInstant(current, ZoneOffset.UTC);
+        return jdbc.sql("insert into explanation_provider_budget as b (usage_day, attempts) values (:d, 1) "
+                        + "on conflict (usage_day) do update set attempts = b.attempts + 1 where b.attempts < :cap returning attempts")
+                .param("d", day).param("cap", dailyAttemptCap).query(Integer.class).optional().isPresent();
     }
 
     /** Step 3, inside a transaction, only while this worker still owns an unexpired lease. {@code choicesJson} null means the fallback. */
