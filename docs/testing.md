@@ -90,6 +90,14 @@ as run in a browser.
 | Reported browser observations | Chrome observations were reported from a local run with synthetic accounts; no script or recording is in the repository, so it is **not repeatable evidence** | Phase 2 leave flows, the employment-date and entitlement fixes, and the Spring Boot 4 migration smoke test (2026-11-09); the overtime, classification and calendar-status flows (2026-11-15) |
 | GitHub CI | `.github/workflows/ci.yml` | **Verified**: runs on pull requests and `main`; passed for pull requests #7 and #8 and the `main` pushes (see the table above). Repository settings (branch protection, secret scanning) remain unverified |
 
+## Explanation evaluation
+`ExplanationEvaluationIT` checks what an employee sees from "Explain my pay" on the synthetic January fixtures: a regular payslip, one with approved
+overtime and one with approved unpaid leave. A fake provider picks every approved statement with every saved figure; the real worker and endpoints
+store and render it. Each statement is compared with the saved payslip (amounts, wording, and that every evidence link is `/payslips?payslip=<run>`),
+and the overtime and unpaid-leave cases check the figures that change (overtime pay; reduced basic pay and gross). Unsafe or invalid selections are
+covered once, in `ExplanationProviderIT`, not repeated. Needs Docker (Testcontainers); no AWS call. Run from `backend`:
+`./mvnw test -Dtest=ExplanationEvaluationIT`.
+
 ## Not covered
 No automated browser (end-to-end) tests, no load or accessibility tests, and no mutation checks of the concurrency tests. The
 browser flows in [browser-flows.md](browser-flows.md) are manual. Nothing here tests AI or AWS features because none exist. The
