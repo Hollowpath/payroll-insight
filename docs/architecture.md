@@ -32,7 +32,7 @@ and worker, local document store, PDF renderer, fonts).
 - The role is re-read from the database on every request; the token carries no authority.
 - Roles are enforced on the server twice: URL rules in `SecurityConfig` and `@PreAuthorize` on controllers. Responses are
   role-specific projections: the Payroll Officer receives a masked identity number and no contact details or date of birth.
-- **Hosted authentication is implemented and verified in isolated tests; deployment is pending.** A second mode (profile `hosted`) uses a
+- **Hosted authentication is implemented and verified in isolated tests; a standing deployment is pending** (one temporary smoke test reached Admin sign-in over HTTPS: see `docs/hosted-demo-runbook.md`, section 17). A second mode (profile `hosted`) uses a
   confidential OIDC client (Amazon Cognito), an opaque server-side session cookie (15-minute absolute expiry), a CSRF token, and
   explicit `(issuer, subject)` identity links. Exactly one mode starts; hosted has no local password, bearer, seeding or demo path.
   The first Admin and Officer link come from a one-shot operator command, and a one-shot cleanup command (dedicated `hrpayroll_maint`

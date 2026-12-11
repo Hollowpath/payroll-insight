@@ -5,7 +5,10 @@ stated trigger occurs. Nothing here claims more than the repository shows.
 
 ## Scope
 - Built by a single owner. No production
-  traffic, real users or service levels. Runs locally only.
+  traffic, real users or service levels. Runs locally; there is no standing AWS deployment. AWS evidence is limited to the
+  owner-run checks listed under [AWS and AI evidence](#aws-and-ai-evidence).
+- The interface was redesigned with Tailwind v4 (light and dark themes, a theme toggle, a mobile Menu) and merged by pull request #58. The
+  frontend tests and CI cover it; the browser evidence for it is in [browser-flows.md](browser-flows.md).
 - Implemented (payroll baseline: migrations V1 to V14, merged into `main` on 2026-11-16 by pull requests #7 and #8): sign-in with role-based access,
   employee records with audit and salary history, company holidays with typed holidays, substitute days and a Draft/Complete
   calendar-year status, yearly annual-leave allocations, annual/unpaid leave requests, occupational classification, normal-day
@@ -17,8 +20,13 @@ stated trigger occurs. Nothing here claims more than the repository shows.
 - **Overtime scope:** normal working days only; supported only for a declared standard non-manual employee with a monthly basic
   salary of at most RM4,000.00; unsupported categories and higher salaries are refused. Details: [architecture.md](architecture.md).
   This is implementation evidence, **not legal, employment-law, statutory or payroll-compliance assurance**.
-- **Not implemented / out of scope:** payment execution and bank files, AWS infrastructure or deployment, infrastructure as code, an
-  application container image, AI features, a deployed hosted identity provider (hosted authentication is implemented and verified in isolated tests; deployment is pending), MFA, login throttling, payroll
+- **Built but not verified as a deployed whole:** hosted authentication (Cognito, cookie sessions), a local container stack
+  ([containers.md](containers.md)), a hosted container shape and owner-run AWS scripts under `ops/` ([hosted-demo-runbook.md](hosted-demo-runbook.md);
+  offline-tested, not a standing deployment), and an optional Amazon Bedrock adapter for "Explain my pay" with PostgreSQL or SQS delivery and a shared
+  10-attempt UTC daily cap ([bedrock-explanations.md](bedrock-explanations.md)). Full verification of the current app on AWS is **pending**
+  (see [AWS and AI evidence](#aws-and-ai-evidence)).
+- **Not implemented / out of scope:** payment execution and bank files, a standing AWS deployment, declarative infrastructure as code
+  (AWS provisioning is by owner-run Bash scripts), MFA, login throttling, payroll
   beyond the supported 2026 profile, independent translation or legal review of the glossary (the release is an owner
   self-review), fonts for scripts beyond Latin, Greek and Cyrillic, and accessibility, load and backup/restore verification. The
   payslip document worker is off by default.
@@ -56,14 +64,16 @@ private repository does not have). Statements about earlier dates below are hist
 | Demo isolation | The demo plan and calendar reconciler refuse any database not named exactly `hrpayroll_demo`; the ordinary database is never touched by the demo script | `PayrollDemoPlanIT`, `PayrollDemoPlanGuardIT`, `CalendarYearGuardIT` |
 
 ## Known gaps
-- No AI features, payment execution, AWS or deployment (see Scope). The overtime endpoints expose hours and status only; pay amounts
+- No payment execution and no standing AWS deployment (see Scope). *(Historical: until December 2026 this line also listed AI features and AWS tooling as
+  not built; the Bedrock adapter, SQS delivery and the owner-run AWS scripts now exist, with the limited evidence under
+  [AWS and AI evidence](#aws-and-ai-evidence).)* The overtime endpoints expose hours and status only; pay amounts
   appear only in the payroll views and payslips. *(Historical, 2026-11-15: payroll and month-lock enforcement were also listed here;
   both are now implemented.)*
 - The seeded Payroll Officer and one seeded Employee have a monthly basic salary above RM4,000, so they cannot submit overtime
   in the local demonstration data (observed in the browser on 2026-11-15, as the rule intends). The Admin-decides-Officer
   overtime path was therefore not exercised in a browser; it is covered by `OvertimeDecisionIT` only.
 - Overtime refusals of date-affecting edits are not audited (as for leave); decisions and refused decision attempts are.
-- Local authentication is development-only. Hosted authentication (Cognito, cookie sessions) is implemented and verified in isolated tests (PostgreSQL, a provider stub, and two disposable real-Cognito spikes), but **not deployed**; its Cognito billing is unverified. No login throttling or MFA.
+- Local authentication is development-only. Hosted authentication (Cognito, cookie sessions) is implemented and verified in isolated tests (PostgreSQL, a provider stub, and two disposable real-Cognito spikes), exercised once in the historical hosted smoke test (Admin sign-in over verified HTTPS, teardown verified; [runbook section 17](hosted-demo-runbook.md#17-fifth-live-run-admin-sign-in-and-https-reached-two-host-fixes-made-permanent-no-identifiers)), but **not deployed as a standing service**; sign-out and Cognito billing are unverified. No login throttling or MFA.
 - Payroll is a demonstration for a supported 2026 profile with owner-approved synthetic calendar data; the statutory tables have not
   been reviewed by an authority, the Selangor State holiday list is not retrievable, and nothing here is statutory assurance.
 - The glossary `PSG-2026-01` is an owner self-review of AI-assisted wording (no independent translation or legal review). The
@@ -73,7 +83,7 @@ private repository does not have). Statements about earlier dates below are hist
   test of "Explain my pay" for Synthetic Employee A's January 2026 payslip (amounts matched the payslip and its PDF), and the 2026-12-06
   February-minus-January comparisons on the separate synthetic `hrpayroll_demo` database (Flow 8; the February PDF was still pending during
   that check), plus the 2026-12-11 theme check (below). A saved SQS/Mantle result and a London SQS API smoke test (2026-12-10) are recorded separately in the README and [bedrock-explanations.md](bedrock-explanations.md). **Still unverified in a browser: submission and polling of the asynchronous flow; billing is unconfirmed for every live attempt.** No other flow is recorded as run in a browser, and the November API evidence stays as history.
-- **Theme check (2026-12-11).** Desktop and narrow Payslips views and the sample explanation were checked on the live local app signed in as the synthetic Payroll Officer. The exact 390px check was **not** on the live app: it used a static fixture built from the real stylesheet and the app's markup. Presentation only; no behaviour or payroll figure was assessed.
+- **Theme check (2026-12-11).** Desktop and narrow Payslips views and the sample explanation were checked on the live local app signed in as the synthetic Payroll Officer. The exact 390px check was **not** on the live app: it used a static fixture built from the real stylesheet and the app's markup. Presentation only; no behaviour or payroll figure was assessed. That theme has since been replaced by the Tailwind redesign (pull request #58), so this entry describes the earlier interface.
 - Confirmed leave policies: every rejection requires a nonblank reason (the approval note is optional); holiday changes that
   would affect pending or approved leave are refused; cancellation of approved leave is not supported until its consent
   workflow is defined.
@@ -126,24 +136,46 @@ Local result (2026-11-09): the five new tests passed together with the existing 
 
 **Renewed CSRF review is required before merging any change that** (1) sets an authentication cookie or starts a server-side session, including "remember me" and a backend-for-frontend design; (2) adds HTTP Basic or Digest, form login, client certificates or another browser-managed credential; (3) adds an alternative token source, such as reading the token from a cookie, the query string or a form body, a custom token resolver, or enabling `allowUriQueryParameter` or `allowFormEncodedBodyParameter`; (4) changes the session creation policy; (5) adds an OAuth or single-sign-on redirect login flow or CORS access with credentials; or (6) requires `AuthenticationChannelsIT` assertions to change. If any is accepted, re-enable CSRF protection with tokens.
 
+## AWS and AI evidence
+The limited, dated evidence that exists. All of it is owner-observed and manual; none is an automated test, and none was run against the
+current (post-redesign) interface on AWS.
+
+| Date | What | Observed | Not shown |
+|---|---|---|---|
+| 2026-12-05 / 2026-12-06 | Bedrock Nova Micro, local backend, live attempts | Failed: HTTP 429 (Sydney), HTTP 403 (London) | Any Nova Micro output |
+| 2026-12-09 | Bedrock Mantle (`openai.gpt-oss-20b`, London), API smoke tests of the synchronous path and the asynchronous flow | Succeeded | Browser submission and polling |
+| 2026-12-10 | London SQS delivery with Mantle, API-level smoke test; a saved SQS/Mantle result viewed in the local browser | Passed; the saved result displayed | Browser submission and polling; billing |
+| Historical hosted smoke test (date unspecified; [runbook section 17](hosted-demo-runbook.md#17-fifth-live-run-admin-sign-in-and-https-reached-two-host-fixes-made-permanent-no-identifiers)) | Temporary AWS deployment with synthetic data, owner-run | Cognito Admin sign-in worked; verified HTTPS; teardown verified by the owner (as reported by the owner) | Sign-out, billing, any other screen or role, module-by-module verification |
+
+**Pending: full verification of the current app on AWS.** The plan is a temporary deployment with synthetic data; testing each module by role;
+checking browser submission and polling of the asynchronous explanation; verifying teardown; and reviewing billing. Nothing in this table
+covers those. When the run happens, record it in a dated file (for example `docs/deployment-verification-<date>.md`) with: the commit and
+region; the method and conditions; what was observed after deployment, role by role; the browser steps and their outcomes; findings;
+teardown and the sweep that confirmed it; and a "what this does not show" list. Do not edit this table to claim more before that record exists.
+
+Local interface evidence (not AWS): the redesigned interface was captured on 2026-12-12 from the local demo database with scripted headless
+Chrome at 1280px and 390px, in light and dark; these are agent-driven captures of presentation, used for the README gallery, not an
+owner-observed run and not evidence of payroll correctness.
+
 ## Deferred controls
 Reconciled 2026-11-17 against the merged payroll implementation. Controls the payroll work closed are listed after the table.
 
 | Control | Trigger | Today |
 |---|---|---|
-| Docker packaging of the app, image scanning | When an application image is built or deployed | Not built |
+| Image scanning for the application images | When an image is published or deployed | The local container stack builds images ([containers.md](containers.md)); no image scan has been run |
 | Automated browser (end-to-end) tests | When a UI regression escapes the component tests, or before a release candidate | Browser flows are manual ([browser-flows.md](browser-flows.md)); earlier browser observations were agent-reported only |
 | Branch protection / required CI checks | Now that the repository exists and CI has run | Owner action; **unverified**: the API reports branch protection needs a plan this private repository does not have (checked 2026-11-17) |
 | Secret scanning and push protection, Dependabot alerts, private vulnerability reporting | After the repository exists | Owner action; unverified (Dependabot version-update pull requests do run) |
 | Re-run the secret scan on repository history | Now that Git history exists | **Done locally on 2026-12-11** (Gitleaks 8.30.1, all refs, redacted, 56 commits with diffs): 1 finding, a likely false positive in a test fixture, not allowlisted and not confirmed against any credential. CI scans new commits only (see the CI rows above); the 2026-11-09 scratch-copy scan is historical |
 | Login throttling, MFA | Before any use beyond local synthetic data | Not built |
-| Deploy hosted authentication: real pool, domain and callback, production secrets, TLS and proxy; scheduled cleanup run; confirm Cognito billing for both spikes; Admin/Officer replacement (OQ-H-9) | Before any use beyond local synthetic data | Implemented and verified in isolated tests only; deployment pending (`docs/hosted-runbook.md`) |
+| Deploy hosted authentication: real pool, domain and callback, production secrets, TLS and proxy; scheduled cleanup run; confirm Cognito billing for both spikes; Admin/Officer replacement (OQ-H-9) | Before any use beyond local synthetic data | Implemented and verified in isolated tests; one temporary smoke test reached Admin sign-in over HTTPS ([runbook section 17](hosted-demo-runbook.md#17-fifth-live-run-admin-sign-in-and-https-reached-two-host-fixes-made-permanent-no-identifiers)); standing deployment pending (`docs/hosted-runbook.md`) |
 | Independent bilingual review and legal review of the payslip glossary; fonts for other scripts | Before any use beyond the owner's demonstration | The release `PSG-2026-01` is an owner self-review; fonts cover Latin, Greek and Cyrillic only |
 | Run the document worker by default / production document storage | When payslips must be generated without manual enabling, or before any deployment | Worker off by default; the store is a private local directory |
 | Payment execution, bank files, statutory returns | Only if the owner authorises it and a compliance review exists | Out of scope; payment is recorded as external |
 | Payroll beyond the supported 2026 profile (other years, rest-day and public-holiday work, other wage items) | When the owner authorises the work with sources | Not built; unsupported cases block payroll |
 | Review of the statutory tables by an authority or qualified practitioner | Before any use beyond the owner's demonstration | Not done |
-| AWS runbooks, infrastructure as code, deployment CI, cost controls, AI feature | When AWS infrastructure or an AI feature is planned | Not built |
+| Declarative infrastructure as code, deployment CI, enforced cost controls | Before a standing AWS deployment | Not built. Runbooks and owner-run Bash scripts exist (`docs/hosted-demo-runbook.md`, `ops/`); the AI adapter exists with a shared daily attempt cap that bounds attempts, not spend |
+| Full verification of the current app on AWS | Before any claim that the current app runs on AWS | **Pending**: temporary deployment with synthetic data, each module tested by role, browser submission and polling of the asynchronous explanation, verified teardown, billing review; to be recorded in a dated record |
 | Accessibility audit, load tests, backup/restore tests | Before any user beyond the owner | Not performed |
 | Backend dependency vulnerability scan in CI | When a scanner is chosen or Dependabot alerts prove insufficient | Not built |
 
@@ -153,7 +185,7 @@ payslips). Earlier versions of this table listed them as "seam only" and "not bu
 history.
 
 ## Repository metadata (owner to set)
-Proposed GitHub description for the private repository `payroll-insight`: "HR, leave and 2026 payroll workflow (calculations, approval lifecycle, bilingual payslip PDFs) built with Spring Boot, React and PostgreSQL. Local, synthetic-data portfolio demonstration for a supported profile, not certified payroll software; AWS deployment and AI explanations planned, not built." The application and root folder keep their current names.
+Proposed GitHub description for the private repository `payroll-insight`: "HR, leave and 2026 payroll workflow (calculations, approval lifecycle, bilingual payslip PDFs) built with Spring Boot, React and PostgreSQL. Local, synthetic-data portfolio demonstration for a supported profile, not certified payroll software; optional Bedrock explanations and owner-run AWS scripts exist, full AWS verification pending." The application and root folder keep their current names.
 
 ## Review cadence
 Revisit this file whenever a trigger is met or a gap is closed. Update the tables; do not delete the history of what was claimed.

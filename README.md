@@ -1,5 +1,66 @@
-# HR & Payroll: leave, overtime and an auditable 2026 payroll workflow (local, synthetic)
+# Payroll Insight
 
+[![CI](https://github.com/Hollowpath/payroll-insight/actions/workflows/ci.yml/badge.svg)](https://github.com/Hollowpath/payroll-insight/actions/workflows/ci.yml)
+[![XERJ Corpus Hub contributor](https://hub.xerj.org/contributors/Hollowpath/badge.svg)](https://hub.xerj.org/contributors/Hollowpath)
+
+Payroll Insight is a local, synthetic-data HR and payroll demonstration for a supported 2026 Malaysian profile. A Payroll Officer prepares and calculates a monthly run, the Admin approves it and records the external payment, and each employee then sees their own payslip and can ask **Explain my pay**: a read-only explanation whose wording, amounts and links come from the saved payslip, never from a model. The Officer and Admin can also compare two paid months and see what changed, company-wide and per employee. Calculations come from versioned statutory rules and are kept as immutable, checksummed revisions.
+
+**This is a demonstration, not certified payroll software, and it must not hold real data** (see [Scope and limits](#scope-and-limits)).
+
+## Try the central flow
+
+An employee opens February's payslip and asks **Explain my pay**; the Payroll Officer then compares February with January. Allow about five minutes once the demo is running and both months are Paid (see the note below the steps). No AWS account is needed: the default setup calls no AWS service.
+
+**Before you start: a fresh database has no Paid months.** Steps 2 to 5 below assume January and February are Paid, which is the state of the owner's local `hrpayroll_demo`. Reaching it from a fresh clone means taking January through the payroll flow and then February through [Flow 8, Path B](docs/browser-flows.md#flow-8-compare-two-paid-months-separate-demo-database), which takes much longer than five minutes. The screenshots below show the end state; seeding paid months into a fresh database is not yet built.
+
+**Start the local demo** (Windows PowerShell, from the repository root; needs Java 21, Node 24 and Docker; the [Run locally](#run-locally) section has the same steps for bash):
+```powershell
+scripts\setup-local.ps1                  # creates the git-ignored .env with generated secrets; prints none
+docker compose up -d                     # PostgreSQL 16 on 127.0.0.1
+scripts\demo-db.ps1 -Action Create       # creates the separate hrpayroll_demo database and migrates it
+scripts\demo-db.ps1 -Action Run          # backend on port 8080 against hrpayroll_demo, seeds the demo accounts and plan
+cd frontend; npm ci; npm run dev         # second terminal: http://localhost:5173 (proxies /api to 8080)
+```
+Accounts are written to `.local\demo-credentials.txt` (git-ignored, never printed). The document worker is off by default, so a payslip PDF shows "being prepared".
+
+1. Sign in as **Synthetic Employee A** and open **Payslips**.
+2. On the **2026-02** row choose **View details**. Net pay is RM 3,430.35 (gross RM 3,900.00, deductions RM 469.65) with the PDF status beside it.
+3. Choose **Explain my pay**. In sample mode (the default, AI adapter off) the page reads "Sample explanation — no AI model called." and shows the month, that it is Paid, and the saved breakdown: earnings, deductions and net pay matching the payslip. Use **Back to this payslip** to return. The **View in payslip** evidence links appear only on an AI-assisted saved result, like the one in the Explain my pay screenshot below; the default demo does not produce one.
+4. Sign out and sign in as the **Payroll Officer**. Open **Payroll**, open the **2026-02** run, and under **What changed in this month's company payroll?** choose **2026-01** in **Compare with**, then **Show what changed**.
+5. Expect a company net-pay change of **+RM 48.50** (gross +62.50, deductions +14.00): Employee A +85.30 and one overtime-case employee −36.80. Try **Show changes only** and the **Largest net-pay change** sort, and follow a record link back to a breakdown.
+
+**What is checked how.**
+- *Not asserted by any test:* the exact figures in steps 2 to 5 are what the local demo database showed on the dates recorded in [docs/browser-flows.md](docs/browser-flows.md#recorded-manual-browser-runs); they are observations, not test results.
+- *Asserted by tests:* the comparison arithmetic and wording (`RunChangeComparisonTest`, `PayslipChangeComparisonTest`), the comparison screen's controls and totals (`frontend/src/PayrollChange.test.tsx`), and the payslip screen (`frontend/src/Payslips.test.tsx`).
+- *Recorded browser run:* on 2026-12-05 the owner opened the Paid January payslip as Synthetic Employee A, chose **Explain my pay**, and found gross RM 3,800.00, deductions RM 454.95 and net RM 3,345.05 matching the payslip and the downloaded bilingual PDF. This is one recorded run, not a full browser test of every flow ([details](docs/browser-flows.md#recorded-manual-browser-runs)).
+
+## Screenshots
+
+Local synthetic demo screenshots, captured on 12 December 2026 from the running local application on the separate `hrpayroll_demo` database after the Tailwind redesign and light/dark toggle. They are not from AWS.
+
+![February's payslip on a 390px-wide screen in dark mode: net pay RM 3,430.35 and an Explain my pay button come first, then a "being prepared" PDF badge, then earnings, days, deductions and employer contributions.](docs/screenshots/payslip-february-mobile-dark.png)
+
+The employee's February payslip on a phone-width screen, dark mode, with details expanded under its own row. Net pay and **Explain my pay** lead; the PDF is still pending, and the page says so.
+
+![Explain my pay for February 2026 at desktop width in light mode: three statements about gross pay, deductions and net pay, each with a View in payslip link, then saved earnings and deductions and a large net pay of RM 3430.35.](docs/screenshots/explain-my-pay-desktop-light.png)
+
+**Explain my pay** at desktop width. This page displays a result already saved in the local demo database, and its banner labels it AI-assisted. The screenshot did not make or verify any AWS request; the model may only choose which saved statements to show, and the server renders every amount and link.
+
+![The company payroll comparison for February against January at desktop width in light mode: a large +RM 48.50 company net-pay change, the two runs, company totals, and a per-employee table with record links.](docs/screenshots/company-comparison-desktop-light.png)
+
+The Payroll Officer's February-versus-January comparison: the company net-pay change leads, then the two runs, the totals and the employees matched by employee ID. No desktop capture of a fully loaded payslip is included.
+
+## Engineering decisions a reviewer can inspect
+
+- **Payroll revisions are immutable.** Each calculation creates a checksummed revision; approval binds the exact revision the Admin reviewed; a recalculation clears both declarations; Submitted, Approved and Paid months lock leave, overtime and calendar changes. Tests: `PayrollRunIT`, `PayrollLifecycleIT`, `PayrollConcurrencyIT`.
+- **Explanations point to saved figures.** In an AI-assisted saved result, each statement carries evidence ids that resolve to saved payslip figures and render as **View in payslip** links. When the optional Bedrock adapter is on, a model may only choose from approved statement types and evidence ids; the server validates the choice and renders every amount, and any failure falls back to the saved breakdown. Tests: `ExplanationProviderIT`, `ExplanationEvaluationIT`; design in [docs/bedrock-explanations.md](docs/bedrock-explanations.md).
+- **One shared Bedrock attempt cap.** At most 10 provider attempts per UTC day (configurable), reserved in PostgreSQL in the same transaction that marks the attempt, so the polling and SQS workers draw from one budget; when it is used up the record is saved as the breakdown with a "daily limit reached" label and nothing is retried. Tests: `ExplanationBudgetIT` (concurrent workers at the cap, UTC rollover, zero provider calls on fallback). No live use of the cap has been observed.
+- **Least privilege in the database.** The app runs as a restricted role that cannot migrate, alter schema, or change audit rows. Tests: `RuntimeRoleIT`, `LeaveIT`.
+- **Checks in CI.** Backend verify against real PostgreSQL, frontend lint, tests, typecheck and build, plus Gitleaks and Semgrep (blocking) and ShellCheck (advisory); see [Tests and checks](#tests-and-checks).
+
+Reachable detail: [setup](#run-locally), [roles and permissions](#roles-and-permissions), [supported-profile limits](#payroll-demonstration-local-synthetic), [engineering readiness](docs/engineering-readiness.md), [browser flows](docs/browser-flows.md).
+
+## Scope and limits
 A local, synthetic-data-only HR and payroll application: sign-in with role-based access, employee records with audit, a company
 holiday calendar, annual and unpaid leave, normal-day overtime, and an end-to-end **monthly payroll workflow for the year 2026 for
 a supported employee profile**: statutory calculations from versioned rules, immutable calculation revisions, readiness checks,
@@ -17,26 +78,12 @@ assurance. It must not hold real data.** The limits that matter most:
   "being prepared".
 - The bundled payslip fonts (Noto Sans) cover **Latin, Greek and Cyrillic only**; a name in another script stays pending, never
   substituted.
-- Local authentication is development-only. A hosted (Cognito, cookie-session) mode now starts through the normal path (`docs/hosted-runbook.md`) but is **not deployed as a standing service**; **no MFA or login throttling**.
+- Local authentication is development-only. A hosted (Cognito, cookie-session) mode now starts through the normal path (`docs/hosted-runbook.md`) and has been exercised once in that temporary AWS smoke test (Admin sign-in only), but is **not deployed as a standing service**; **no MFA or login throttling**.
 - **No standing AWS deployment exists.** Live AI output has been observed only through owner-run API smoke tests (Bedrock Mantle, plus London SQS delivery), not in a standing deployment. See [AWS and AI status](#aws-and-ai-status). A local-only container stack exists ([docs/containers.md](docs/containers.md)); it is not a deployment.
 - **No accessibility, load or backup/restore verification** has been done.
 
 See [docs/engineering-readiness.md](docs/engineering-readiness.md) for scope, evidence, gaps and deferred controls, and
 [docs/architecture.md](docs/architecture.md) for what is built.
-
-## Try the demo
-The default local setup needs **no AWS account or credentials**, and the AI adapter is off, so everything below is synthetic and local.
-1. Set up the synthetic data: follow [Run locally](#run-locally) and the [browser-flows setup](docs/browser-flows.md#setup-once) (payroll
-   fixtures via `APP_SEED_PAYROLL_FIXTURES=true`). A payslip exists only for a **Paid** month, so take a month through the payroll flow first
-   (Flows 4 to 7 in [docs/browser-flows.md](docs/browser-flows.md), and [Flow 8](docs/browser-flows.md#flow-8-compare-two-paid-months-separate-demo-database)
-   for taking February to Paid and comparing it with January); the PDF also needs the document worker (`HRPAYROLL_DOCUMENTS_WORKER_ENABLED=true`).
-2. The path that has been verified in a browser (owner-observed, local, sample mode, 2026-12-05; see
-   [Recorded manual browser runs](docs/browser-flows.md#recorded-manual-browser-runs)): sign in as Synthetic Employee A, open the Paid January 2026
-   payslip, choose **Explain my pay**, check the page shows Paid and "Sample explanation — no AI model called." with gross RM 3,800.00,
-   deductions RM 454.95 and net RM 3,345.05 matching the payslip, use **Back to this payslip** to return to the same payslip, and download the
-   bilingual PDF, whose figures matched.
-
-This is one recorded run, not a full browser test of every flow.
 
 ## AWS and AI status
 - **Three guided sample explanations** are built. They are read-only, use fixed wording from saved payroll results, never infer causes, and show
@@ -53,9 +100,13 @@ This is one recorded run, not a full browser test of every flow.
   Provider attempts are capped by a **shared limit of 10 per UTC day** (configurable), counted in PostgreSQL and reserved in the same transaction as the
   attempt marker, so the polling and SQS workers draw from one budget. When it is used up, the record is saved as the breakdown with a "daily limit reached" label,
   no provider is called and nothing is retried. This is verified by automated tests only; no live use of the cap has been observed, and it bounds attempts, not billing.
-- **Temporary AWS demo (separate from the above):** the owner-run demo reached the Admin Employees screen through Cognito over verified HTTPS, and the
-  owner verified teardown afterwards. It was not a standing deployment. **Hosted sign-out and billing remain unconfirmed.** Procedure and run
-  history: [docs/hosted-demo-runbook.md](docs/hosted-demo-runbook.md).
+- **Historical hosted smoke test (separate from the above):** an owner-run temporary AWS demo with synthetic data reached Cognito Admin sign-in over verified
+  HTTPS, and the owner verified teardown afterwards (reported by the owner; [section 17 of the hosted demo runbook](docs/hosted-demo-runbook.md#17-fifth-live-run-admin-sign-in-and-https-reached-two-host-fixes-made-permanent-no-identifiers)). Its date is unspecified, and it was not a
+  standing deployment. **Sign-out and billing remain unconfirmed.** Nothing else was verified on AWS.
+- **Full verification of the current app on AWS: pending.** The hosted smoke test above (Admin sign-in, HTTPS, teardown) predates the current interface, and the
+  Bedrock and SQS results above are API smoke tests. Still to do: a temporary deployment with synthetic data, each module tested by role, browser
+  submission and polling of the asynchronous explanation, verified teardown and a billing review. Results will be recorded in a dated verification record under `docs/`
+  (modelled on the Counterline project's deployment-verification record); until then none of this is claimed.
 
 **Repository status (historical, checked 2026-11-17; superseded for CI results: see [Current checks](#tests-and-checks)).** Pull request #7 (the payroll workflow, merge commit `4421c78`) and pull request #8
 (Maven wrapper line-ending normalisation, merge commit `d4257d8`) were both merged into `main` on 2026-11-16, and GitHub CI passed on
@@ -63,6 +114,8 @@ the final commit of each pull request (an earlier run on #7 failed on a platform
 (0 failures, 0 errors, 3 skipped: opt-in demo tools) and 167 frontend tests in 12 files. The owner's ordinary local database is a
 separate matter: as last observed (2026-11-16) it had only migrations V1 to V4 applied; nothing in this documentation or in the
 merge migrated it, and the owner runs `scripts\migrate.ps1` when ready.
+
+## Roles and permissions
 
 | Role | Can do |
 |---|---|
@@ -197,7 +250,7 @@ recreates or seeds the ordinary database.
 ```powershell
 docker compose up -d
 scripts\demo-db.ps1 -Action Create     # creates hrpayroll_demo if absent, applies pending migrations to it alone
-scripts\demo-db.ps1 -Action Run -Port 8099 [-OffsetDays 300]   # backend against the demo database, seeds the demo plan
+scripts\demo-db.ps1 -Action Run [-Port 8080] [-OffsetDays 300]   # backend against the demo database (default port 8080, which the frontend proxy uses), seeds the demo plan
 scripts\demo-db.ps1 -Action Status     # exists? migrations applied? accounts? (no secrets)
 ```
 Its credentials live in `.local\demo-credentials.txt` (base accounts) and `.local\demo-plan-credentials.txt` (the six plan
