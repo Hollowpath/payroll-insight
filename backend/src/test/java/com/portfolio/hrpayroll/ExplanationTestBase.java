@@ -38,6 +38,7 @@ abstract class ExplanationTestBase extends PayrollLifecycleTestBase {
 
     @BeforeEach
     void freshExplanationTable() {
+        OWNER_JDBC.execute("TRUNCATE explanation_provider_budget");   // the daily budget is shared state: every test starts with a full day
         OWNER_JDBC.execute("TRUNCATE payslip_explanation");      // row-level guards do not fire on TRUNCATE; the table is never truncated by the application
     }
 

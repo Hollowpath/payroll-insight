@@ -111,3 +111,6 @@ hrpayroll:
       max-response-bytes: 4096
       max-output-tokens: 300
       max-concurrent: 4
+      # Shared cap on provider attempts per UTC day (operational time), counted in PostgreSQL and applied identically by the poller and the SQS
+      # consumer. When it is used up, a record is saved as the breakdown with a "daily limit reached" label: no provider call, no retry.
+      daily-attempt-cap: 10

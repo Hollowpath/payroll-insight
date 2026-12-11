@@ -76,6 +76,7 @@ Passing proves SQS delivered the job. Billing and the browser flow are separate 
 | No provider, or the provider could not even be obtained | Sample explanation — no AI model called. |
 | Accepted Bedrock output | AI-assisted explanation — an Amazon Bedrock model chose which saved figures to show. The wording, amounts and links come from your saved payslip, not from the model. |
 | Saved breakdown after a Bedrock attempt (timeout, service error, malformed, oversized or rejected output) | Saved breakdown — an Amazon Bedrock explanation was attempted but not used. |
+| Saved breakdown because the daily provider cap was already used up (no model was asked) | Saved breakdown — the daily limit for provider-assisted explanations was reached, so no provider was asked. |
 
 ## Settings (`hrpayroll.explanation.worker.*` and `hrpayroll.explanation.bedrock.*`)
 **Both** `hrpayroll.explanation.worker.enabled` (default `false`; environment `HRPAYROLL_EXPLANATION_WORKER_ENABLED`) and
@@ -95,6 +96,25 @@ Example: `region=eu-west-2`, `model-id=openai.gpt-oss-20b`, `api=mantle`. Live i
 
 CLI profiles authenticated with `aws login` are supported: the `signin` module is on the runtime classpath, so the default chain can use
 those login credentials (set `AWS_PROFILE`, or use the default profile). Nothing in the application stores or logs credentials.
+
+## Daily attempt cap (shared, default 10 per UTC day)
+`hrpayroll.explanation.bedrock.daily-attempt-cap` (default `10`; environment `HRPAYROLL_EXPLANATION_BEDROCK_DAILY_ATTEMPT_CAP`) limits provider
+attempts per **UTC day**, counted by the **operational** clock (real time, never the demo-offset business clock). The count lives in PostgreSQL
+(table `explanation_provider_budget`, one row per day, added by migration V21), so every worker, every replica and both delivery paths (the poller
+and the SQS consumer run the same worker code) draw from the same cap. A value below 1 means no provider attempt is made at all.
+
+- **Reservation.** One unit is taken in the same transaction that sets `attempt_marked_at`, with a single atomic upsert that only succeeds while the
+  count is below the cap; concurrent workers cannot pass it. If that transaction rolls back, the unit and the marker are both undone.
+- **When the cap is used up.** The record is finished at once as the saved breakdown (`status` `FALLBACK`, `last_error_code` `DAILY_LIMIT`, the label
+  above, no `attempt_marked_at`). No provider is called and **no automatic retry is scheduled**: the record is terminal. A person who still wants an
+  AI-assisted answer after the day rolls over needs a new request path; there is deliberately no re-queue.
+- **What does not count.** Records that already carry a marker (recovered after a crashed worker), records that fail before the marker, and every
+  already-saved result. Existing results stay readable unchanged; the cap only affects new attempts. A retried SQS message for a finished record
+  does nothing.
+- **Checking it.** `select usage_day, attempts from explanation_provider_budget order by usage_day desc limit 7;` and
+  `select count(*) from payslip_explanation where last_error_code = 'DAILY_LIMIT';`. A day that reached the cap shows `attempts` equal to the setting.
+  The cap bounds attempts, not spend: the model price, token limits and the AWS-side budget stay the owner's decisions.
+- **Raising it.** Change the setting and restart; already-saved `DAILY_LIMIT` fallbacks are not revisited.
 
 ## Bounds and failure handling
 A hard in-process deadline applies even if the client hangs (the SDK call timeout is set too); the reply is capped in bytes and must be exactly
