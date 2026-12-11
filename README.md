@@ -50,11 +50,14 @@ This is one recorded run, not a full browser test of every flow.
   asynchronous flow (2026-12-09), and **London SQS delivery with Mantle passed** an API-level smoke test (2026-12-10). A saved SQS/Mantle result was
   also viewed in the local browser (2026-12-10). These are single manual observations, not automated tests. **Still unverified: Nova Micro output,
   browser submission and polling of the asynchronous flow, and billing (unconfirmed for every live attempt).** Runbook: [docs/bedrock-explanations.md](docs/bedrock-explanations.md).
+  Provider attempts are capped by a **shared limit of 10 per UTC day** (configurable), counted in PostgreSQL and reserved in the same transaction as the
+  attempt marker, so the polling and SQS workers draw from one budget. When it is used up, the record is saved as the breakdown with a "daily limit reached" label,
+  no provider is called and nothing is retried. This is verified by automated tests only; no live use of the cap has been observed, and it bounds attempts, not billing.
 - **Temporary AWS demo (separate from the above):** the owner-run demo reached the Admin Employees screen through Cognito over verified HTTPS, and the
   owner verified teardown afterwards. It was not a standing deployment. **Hosted sign-out and billing remain unconfirmed.** Procedure and run
   history: [docs/hosted-demo-runbook.md](docs/hosted-demo-runbook.md).
 
-**Repository status (checked 2026-11-17).** Pull request #7 (the payroll workflow, merge commit `4421c78`) and pull request #8
+**Repository status (historical, checked 2026-11-17; superseded for CI results: see [Current checks](#tests-and-checks)).** Pull request #7 (the payroll workflow, merge commit `4421c78`) and pull request #8
 (Maven wrapper line-ending normalisation, merge commit `d4257d8`) were both merged into `main` on 2026-11-16, and GitHub CI passed on
 the final commit of each pull request (an earlier run on #7 failed on a platform-dependent test and was fixed) and on the resulting `main` pushes. The latest `main` CI run (commit `d4257d8`) reported 645 backend tests
 (0 failures, 0 errors, 3 skipped: opt-in demo tools) and 167 frontend tests in 12 files. The owner's ordinary local database is a
@@ -211,8 +214,16 @@ evidence of compliance. Which flows can and cannot be demonstrated, and why, is 
 (cd backend && sh ./mvnw -B verify)    # Testcontainers starts real PostgreSQL; Docker must be running
 (cd frontend && npm ci && npm run lint && npm test && npm run typecheck && npm run build)
 ```
-Details, scope and limits: [docs/testing.md](docs/testing.md). GitHub CI (`.github/workflows/ci.yml`) runs the same backend and
-frontend checks on pull requests and on `main`.
+Coverage notes and dated test history: [docs/testing.md](docs/testing.md). GitHub CI (`.github/workflows/ci.yml`) runs the same backend and
+frontend checks on pull requests and on `main`. **Current CI results are on the repository's GitHub Actions page (the latest runs); the
+November figures above are history and are not repeated here.** CI also runs, and these are merged:
+
+- **Gitleaks** (blocking): scans only the commits a push or pull request adds, including merge-commit patches, with values redacted.
+- **Semgrep Community Edition** (blocking): Java and TypeScript, metrics off. The local baseline had 0 findings.
+- **ShellCheck** (advisory, report-only): the hosted-demo and RDS rehearsal scripts. Findings produce a warning and do not fail the job (any other error still does); the baseline still has warnings to clean up before it can block.
+
+**Two different secret scans.** A *local* Gitleaks scan of the whole Git history (all refs, redacted, 2026-12-11) reported 1 finding, a likely false positive:
+a test-fixture string, not a real credential. The *CI* scan does not repeat that: it covers new commits only. Neither proves the absence of secrets.
 
 ## Documentation
 [Architecture](docs/architecture.md) · [Configuration](docs/configuration.md) · [Containers](docs/containers.md) · [Testing](docs/testing.md) · [Browser flows](docs/browser-flows.md) ·

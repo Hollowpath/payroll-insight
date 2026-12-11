@@ -144,6 +144,7 @@ These are owner-observed, not automated, and cover only what is written here. Ea
 | Date | Run | Observed |
 |---|---|---|
 | 2026-12-05 | Local sample-mode smoke test of "Explain my pay" for **Synthetic Employee A's January 2026 payslip** (Bedrock disabled, as by default) | The explanation page showed **Paid** and "Sample explanation — no AI model called." Gross pay **RM 3,800.00**, total deductions **RM 454.95** and net pay **RM 3,345.05** matched the payslip and the downloaded bilingual PDF. "Back to this payslip" reopened January's details. |
+| 2026-12-11 | Theme check on the **live local app** signed in as the synthetic **Payroll Officer** (sample mode, Bedrock disabled) | Desktop and narrow **Payslips** views and the **sample explanation** ("Sample explanation — no AI model called.") were checked after the visual theme change. Presentation only: no amounts or behaviour were assessed. The **exact 390px check was not live**: it used a static fixture with the real stylesheet and the app's markup. |
 | 2026-12-06 | Owner-observed **February-minus-January comparisons** on the separate synthetic `hrpayroll_demo` database, Bedrock disabled ([Flow 8](#flow-8-compare-two-paid-months-separate-demo-database)) | See the results below. |
 
 **Observed on 2026-12-06 (February minus January; both months Paid; January revision 1, February revision 2):**
@@ -156,7 +157,7 @@ These are owner-observed, not automated, and cover only what is written here. Ea
 The February PDF was still **pending** during the check; the comparisons do not need it. The January API evidence from 2026-11-16 (in the demo database table above) is kept as
 history and was not changed.
 
-These runs do not cover other months, other roles, the statement view with accepted provider output, or any other flow in this guide.
+These runs do not cover other months, other roles, the statement view with accepted provider output, or any other flow in this guide. The separate live SQS API smoke test and the saved SQS/Mantle result viewed in the local browser (both 2026-12-10) are recorded in the README and [bedrock-explanations.md](bedrock-explanations.md). **Browser submission and polling of the asynchronous flow remain unverified, and so does billing.**
 
 ## Evidence status
 | Item | Status |
