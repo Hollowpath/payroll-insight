@@ -74,3 +74,66 @@ jobs:
 
       - name: Build
         run: npm run build
+
+  # Secret scan of the commits this push or pull request adds (not the whole history; the baseline was reviewed locally).
+  # Findings are redacted in the log. Tool images are pinned by digest.
+  gitleaks:
+    name: Gitleaks (new commits)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out the repository with history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Scan new commits
+        env:
+          BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -eu
+          range="$HEAD_SHA"
+          # A new branch or manual run has no usable base; scan only the head commit then.
+          case "$BASE_SHA" in ''|0000000000000000000000000000000000000000) range="-1 $HEAD_SHA" ;; *) range="$BASE_SHA..$HEAD_SHA" ;; esac
+          docker run --rm -v "$PWD:/repo:ro" -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0='*' \
+            zricethezav/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f \
+            git /repo --log-opts="--diff-merges=first-parent $range" --redact=100 --no-banner --exit-code 1
+
+  # Report-only for now: the reviewed baseline still has warnings (see the pull request notes). Make it blocking once cleaned up.
+  shellcheck:
+    name: ShellCheck (report only)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    continue-on-error: true
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: ShellCheck hosted-demo and RDS rehearsal scripts
+        run: |
+          set -eu
+          docker run --rm -v "$PWD:/mnt:ro" -w /mnt \
+            koalaman/shellcheck@sha256:c9a9cafadb136460fb5a362f6d111427486be1762adb3493d80a56a53c1cc00f \
+            -x --severity=warning $(git ls-files 'ops/hosted-demo/*.sh' 'ops/rds-rehearsal/*.sh')
+
+  semgrep:
+    name: Semgrep CE (Java and TypeScript)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Scan
+        run: |
+          set -eu
+          docker run --rm -v "$PWD:/src:ro" -w /src -e SEMGREP_SEND_METRICS=off \
+            semgrep/semgrep@sha256:6b9720fe4840fd9469f9189ce61a8cfa5ff6200c786e7ef5a822c3ec58f880c8 \
+            semgrep scan --metrics=off --error --config p/java --config p/typescript --config p/security-audit \
+            --include '*.java' --include '*.ts' --include '*.tsx' --exclude node_modules --exclude target
