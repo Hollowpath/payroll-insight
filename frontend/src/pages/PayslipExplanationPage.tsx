@@ -28,7 +28,7 @@ export function PayslipExplanationPage() {
   // validated id, so a different payslip always starts with fresh state and can never show the previous payslip's statements, amounts or links.
   const valid = UUID.test(runId);
   return (
-    <section aria-labelledby="explain-h">
+    <section aria-labelledby="explain-h" className="explain-page">
       <h1 id="explain-h">Explain my pay</h1>
       {valid ? (
         <ExplanationLoader key={runId.toLowerCase()} runId={runId} />
@@ -109,19 +109,19 @@ function ExplanationLoader({ runId }: { runId: string }) {
       {!loading && error != null && !unavailable && <ErrorState error={error} onRetry={reload} />}
       {!loading && !error && view && (
         <>
-          <p className="muted" role="note">{view.sample}</p>
+          <p className="muted explain-note" role="note">{view.sample}</p>
           {view.jobState === 'NOT_REQUESTED' && (
-            <p>
-              <button type="button" onClick={ask} disabled={asking}>{asking ? 'Requesting…' : 'Get an AI-assisted explanation'}</button>
+            <p className="explain-ask">
+              <button type="button" className="button primary" onClick={ask} disabled={asking}>{asking ? 'Requesting…' : 'Get an AI-assisted explanation'}</button>
               {' '}<span className="muted">The saved breakdown below is already available. This adds a short explanation chosen from your saved figures.</span>
             </p>
           )}
           {queued && !gaveUp && !problem && (
-            <p role="status">Your explanation is being prepared. The saved breakdown below is already available; this page checks for the result.</p>
+            <p role="status" className="explain-status">Your explanation is being prepared. The saved breakdown below is already available; this page checks for the result.</p>
           )}
           {queued && gaveUp && !problem && (
-            <p role="status">This is taking longer than usual. It is saved on the server: come back to this page later, or{' '}
-              <button type="button" onClick={checkAgain}>check again</button>.</p>
+            <p role="status" className="explain-status">This is taking longer than usual. It is saved on the server: come back to this page later, or{' '}
+              <button type="button" className="button" onClick={checkAgain}>check again</button>.</p>
           )}
           {problem && <p role="alert" className="state state-error">{problem}</p>}
           <dl className="details">
@@ -154,7 +154,7 @@ function ExplanationLoader({ runId }: { runId: string }) {
             {view.deductions.map((l) => <div key={l.code}><dt>{l.label}</dt><dd>{rm(l.amount)}</dd></div>)}
             <div><dt>Total deductions</dt><dd>{rm(view.totalDeductions)}</dd></div>
           </dl>
-          <p><strong>Net pay: {rm(view.netPay)}</strong></p>
+          <p className="net-pay"><strong>Net pay: {rm(view.netPay)}</strong></p>
         </>
       )}
       <p><Link to={`/payslips?payslip=${encodeURIComponent(runId)}`}>Back to this payslip</Link></p>

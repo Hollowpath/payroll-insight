@@ -109,7 +109,7 @@ function Detail({ runId, months, onClose }: { runId: string; months: OwnPayslipS
             <Rows values={data.deductions} labels={DEDUCTION_LABEL} />
             <div><dt>Total deductions</dt><dd>{amount(data.totalDeductions)}</dd></div>
           </dl>
-          <p><strong>Net pay: {amount(data.netPay)}</strong></p>
+          <p className="net-pay"><strong>Net pay: {amount(data.netPay)}</strong></p>
           <h4>Employer contributions (information only, not deducted from you)</h4>
           <dl className="details"><Rows values={data.employerContributionsInformational} labels={EMPLOYER_LABEL} /></dl>
         </>
@@ -218,7 +218,7 @@ export function PayslipsPage() {
   }, []);
 
   return (
-    <section>
+    <section className="payslips-page">
       <h1>My payslips</h1>
       <Limitations />
       {first.loading && <Loading />}
@@ -227,7 +227,7 @@ export function PayslipsPage() {
         list.payslips.length === 0 ? (
           <Empty>You have no payslips yet. A month appears here after its payment has been recorded.</Empty>
         ) : (
-          <table className="table">
+          <table className="table table--stacked">
             <thead>
               <tr>
                 <th scope="col">Month</th><th scope="col">Payment recorded</th><th scope="col">Net pay</th><th scope="col">Document</th><th scope="col" />
@@ -236,10 +236,10 @@ export function PayslipsPage() {
             <tbody>
               {list.payslips.map((p) => (
                 <tr key={p.runId}>
-                  <td>{p.wageMonth}</td>
-                  <td>{p.actualPaymentDate}</td>
-                  <td>{money(p.netPay)}</td>
-                  <td>
+                  <td data-label="Month">{p.wageMonth}</td>
+                  <td data-label="Payment recorded">{p.actualPaymentDate}</td>
+                  <td data-label="Net pay">{money(p.netPay)}</td>
+                  <td data-label="Document">
                     {p.documentStatus === 'READY' && <PdfButton item={p} />}
                     {p.documentStatus === 'PENDING' && <span className="badge badge-incomplete">Your payslip is being prepared</span>}
                     {p.documentStatus === null && <span className="muted">No document</span>}
