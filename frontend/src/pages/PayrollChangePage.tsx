@@ -9,6 +9,8 @@ const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
 
 /** Saved amounts and signed changes are shown exactly as the server sent them; nothing is parsed, rounded or recomputed here. */
 const rm = (saved: string | null) => (saved === null ? 'Unavailable' : `RM ${saved}`);
+/** The saved signed change with its currency, e.g. "+48.50" reads "+RM 48.50"; the digits are the server's own string. */
+const headline = (change: string) => (/^[+-]/.test(change) ? `${change[0]}RM ${change.slice(1)}` : `RM ${change}`);
 const delta = (a: PayrollAmountChange) => (a.change === null ? 'Unavailable' : a.change);
 
 const OUTCOME: Record<PayrollEmployeeChange['outcome'], string> = {
@@ -21,25 +23,25 @@ const OUTCOME: Record<PayrollEmployeeChange['outcome'], string> = {
 function Totals({ data }: { data: PayrollCompanyChange }) {
   const rows: [string, PayrollAmountChange][] = [['Gross pay', data.gross!], ['Total deductions', data.totalDeductions!], ['Net pay', data.netPay!]];
   return (
-    <table className="table">
+    <table className="table table--totals">
       <caption>Company totals (included employees)</caption>
       <thead>
         <tr><th scope="col">Figure</th><th scope="col">Comparison ({data.comparison.wageMonth})</th><th scope="col">Selected ({data.selected.wageMonth})</th><th scope="col">Change (selected minus comparison)</th></tr>
       </thead>
       <tbody>
-        {rows.map(([label, a]) => <tr key={label}><th scope="row">{label}</th><td>{rm(a.previous)}</td><td>{rm(a.selected)}</td><td>{delta(a)}</td></tr>)}
+        {rows.map(([label, a]) => <tr key={label} className={label === 'Net pay' ? 'row-net' : undefined}><th scope="row">{label}</th><td>{rm(a.previous)}</td><td>{rm(a.selected)}</td><td>{delta(a)}</td></tr>)}
       </tbody>
     </table>
   );
 }
 
 /** Gross pay, total deductions and net pay on three labelled lines, using the API's strings; a missing or blocked value reads Unavailable. */
-function Figures({ e, pick }: { e: PayrollEmployeeChange; pick: (a: PayrollAmountChange) => string }) {
+function Figures({ e, pick, omitNet = false }: { e: PayrollEmployeeChange; pick: (a: PayrollAmountChange) => string; omitNet?: boolean }) {
   return (
     <>
       <div>Gross: {pick(e.gross)}</div>
       <div>Deductions: {pick(e.totalDeductions)}</div>
-      <div>Net pay: {pick(e.netPay)}</div>
+      {!omitNet && <div className="figure-net">Net pay: {pick(e.netPay)}</div>}
     </>
   );
 }
@@ -50,6 +52,7 @@ function EmployeeRow({ e, data }: { e: PayrollEmployeeChange; data: PayrollCompa
   return (
     <tr>
       <th scope="row">{e.employeeNo} {e.fullName}</th>
+      <td className="num figure-net">{delta(e.netPay)}</td>
       <td>
         {OUTCOME[e.outcome]}{e.outcome === 'COMPARED' && !e.changed ? ' — no change' : ''}
         {blockedNote(e.comparisonStatus, e.comparisonBlockedReason, data.comparison.wageMonth)}
@@ -57,11 +60,11 @@ function EmployeeRow({ e, data }: { e: PayrollEmployeeChange; data: PayrollCompa
       </td>
       <td><Figures e={e} pick={(a) => rm(a.previous)} /></td>
       <td><Figures e={e} pick={(a) => rm(a.selected)} /></td>
-      <td><Figures e={e} pick={delta} /></td>
+      <td><Figures e={e} pick={delta} omitNet /></td>
       <td>
-        {e.selectedStatus !== null && <Link to={`/payroll/${data.selected.wageMonth}/employees/${e.employeeId}`}>{`Breakdown for ${e.fullName} in ${data.selected.wageMonth}`}</Link>}
+        {e.selectedStatus !== null && <Link to={`/payroll/${data.selected.wageMonth}/employees/${e.employeeId}`} aria-label={`Breakdown for ${e.fullName} in ${data.selected.wageMonth}`}>{data.selected.wageMonth}</Link>}
         {e.selectedStatus !== null && e.comparisonStatus !== null && ' · '}
-        {e.comparisonStatus !== null && <Link to={`/payroll/${data.comparison.wageMonth}/employees/${e.employeeId}`}>{`Breakdown for ${e.fullName} in ${data.comparison.wageMonth}`}</Link>}
+        {e.comparisonStatus !== null && <Link to={`/payroll/${data.comparison.wageMonth}/employees/${e.employeeId}`} aria-label={`Breakdown for ${e.fullName} in ${data.comparison.wageMonth}`}>{data.comparison.wageMonth}</Link>}
       </td>
     </tr>
   );
@@ -96,23 +99,25 @@ function EmployeeChanges({ data }: { data: PayrollCompanyChange }) {
   const rows = arrange(data.employees, changesOnly, sort);
   return (
     <>
-      <div className="table-controls">
-        <label><input type="checkbox" checked={changesOnly} onChange={(e) => setChangesOnly(e.target.checked)} /> Show changes only</label>
-        <label>Sort by{' '}
-          <select value={sort} onChange={(e) => setSort(e.target.value as EmployeeSort)}>
+      <div className="my-3 flex flex-wrap items-center gap-x-6 gap-y-2 border-y border-rule py-3">
+        <label className="inline-flex items-center gap-2 font-semibold"><input type="checkbox" checked={changesOnly} onChange={(e) => setChangesOnly(e.target.checked)} /> Show changes only</label>
+        <label className="inline-flex items-center gap-2 font-semibold">Sort by{' '}
+          <select className="w-auto" value={sort} onChange={(e) => setSort(e.target.value as EmployeeSort)}>
             <option value="EMPLOYEE_NO">Employee number</option>
             <option value="NET_CHANGE">Largest net-pay change</option>
           </select>
         </label>
       </div>
       {changesOnly && rows.length === 0 && <p role="status">No employees are marked as changed.</p>}
-      <table className="table">
-        <caption>Employees matched by employee ID</caption>
+      <h2 id="pchange-emp-h">Employees matched by employee ID</h2>
+      <div className="table-scroll" role="region" aria-label="Employee changes" tabIndex={0}>
+      <table className="table table--figures" aria-labelledby="pchange-emp-h">
         <thead>
-          <tr><th scope="col">Employee</th><th scope="col">Result</th><th scope="col">Comparison ({data.comparison.wageMonth})</th><th scope="col">Selected ({data.selected.wageMonth})</th><th scope="col">Change (selected minus comparison)</th><th scope="col">Records</th></tr>
+          <tr><th scope="col">Employee</th><th scope="col" className="num">Net-pay change</th><th scope="col">Result</th><th scope="col">Comparison ({data.comparison.wageMonth})</th><th scope="col">Selected ({data.selected.wageMonth})</th><th scope="col">Change (selected minus comparison)</th><th scope="col">Records</th></tr>
         </thead>
         <tbody>{rows.map((e) => <EmployeeRow key={e.employeeId} e={e} data={data} />)}</tbody>
       </table>
+      </div>
     </>
   );
 }
@@ -153,7 +158,13 @@ function ChangeLoader({ month, comparisonMonth }: { month: string; comparisonMon
       {!loading && !error && data && (
         <>
           <p className="muted" role="note">{data.sample}</p>
-          <table className="table">
+          {data.comparable && data.netPay?.change != null && (
+            <p className="my-4">
+              <span className="block text-xs font-bold tracking-[0.09em] text-ink2 uppercase">Company net-pay change</span>
+              <span className="mt-1 block text-[clamp(2.75rem,9vw,5.25rem)] leading-none font-bold tracking-[-0.045em] text-accent tabular-nums">{headline(data.netPay.change)}</span>
+            </p>
+          )}
+          <table className="table table--runs">
             <caption>The two runs</caption>
             <thead><tr><th scope="col">Role</th><th scope="col">Month</th><th scope="col">Run status</th><th scope="col">Revision</th></tr></thead>
             <tbody>

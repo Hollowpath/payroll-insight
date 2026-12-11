@@ -1,5 +1,5 @@
-import { useEffect, useState, type ReactNode } from 'react';
-import { Link, NavLink, Navigate, Outlet, Route, Routes } from 'react-router-dom';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { Link, NavLink, Navigate, Outlet, Route, Routes, useLocation } from 'react-router-dom';
 import { api } from './api';
 import { useAuth } from './auth';
 import { roleLabel } from './components';
@@ -15,6 +15,7 @@ import { CompanyCalendarPage } from './pages/CompanyCalendarPage';
 import { LeavePage } from './pages/LeavePage';
 import { OvertimePage } from './pages/OvertimePage';
 import { NotificationBell } from './NotificationBell';
+import { ThemeToggle } from './ThemeToggle';
 import { CompanyPayrollPage } from './pages/CompanyPayrollPage';
 import { PayrollEmployeePage } from './pages/PayrollEmployeePage';
 import { PayrollPage } from './pages/PayrollPage';
@@ -68,10 +69,10 @@ function NavItems({ role }: { role: Role }) {
   return (
     <>
       {navFor(role).map((item) => (
-        <NavLink key={item.to} to={item.to} end>
+        <NavLink key={item.to} to={item.to} end className="inline-flex items-center gap-2 border-b-[3px] border-transparent pt-3 pb-2 text-[0.95rem] text-ink no-underline hover:border-rule hover:text-ink aria-[current=page]:border-accent aria-[current=page]:text-accent max-[56rem]:border-b max-[56rem]:border-rule-soft max-[56rem]:py-2.5 max-[56rem]:aria-[current=page]:border-accent">
           {item.label}
           {item.to === '/approvals' && count != null && count > 0 && (
-            <span className="badge" aria-label={`${count} pending`}> {count}</span>
+            <span className="badge ml-2 border-accent bg-accent font-bold text-on-accent" aria-label={`${count} pending`}> {count}</span>
           )}
         </NavLink>
       ))}
@@ -111,6 +112,11 @@ function home(role: Role): string {
 
 function Shell() {
   const { status, user, logout, logoutError, loggingOut } = useAuth();
+  // Narrow screens show the navigation behind a Menu disclosure; it closes after any navigation and on Escape.
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuButton = useRef<HTMLButtonElement>(null);
+  const { pathname } = useLocation();
+  useEffect(() => setMenuOpen(false), [pathname]);
   // Wait for the backend's answer before deciding anything: a protected URL opened directly must not flash a redirect, and a failed
   // discovery shows a retry rather than a sign-in form.
   if (status === 'loading') return <AuthLoading />;
@@ -121,19 +127,35 @@ function Shell() {
   return (
     <ApprovalsCountProvider>
       <DemoTimeBanner />
-      <header className="topbar">
-        <Link to="/" className="brand">
-          HR &amp; Payroll <span className="muted">(local demo)</span>
+      <header className="relative z-20 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 border-b-2 border-ink bg-paper px-[max(var(--gutter),calc((100%-var(--page-max))/2))] max-[56rem]:pt-1" onKeyDown={(e) => {
+        if (e.key === 'Escape' && menuOpen) {
+          setMenuOpen(false);
+          menuButton.current?.focus();
+        }
+      }}>
+        <Link to="/" className="col-start-1 row-start-1 mt-3.5 mb-2.5 text-lg font-bold tracking-tight text-ink no-underline hover:text-ink">
+          HR &amp; Payroll <span className="ml-2 text-xs font-medium tracking-wider text-ink2 uppercase">(local demo)</span>
         </Link>
-        <nav aria-label="Main">
+        <button type="button" ref={menuButton} className="col-start-2 row-start-1 hidden min-h-10 cursor-pointer items-center rounded-xs border-2 border-ink bg-transparent px-4 font-semibold text-ink aria-expanded:bg-wash max-[56rem]:inline-flex" aria-expanded={menuOpen} aria-controls="main-nav" onClick={() => setMenuOpen((o) => !o)}>
+          Menu
+        </button>
+        <nav id="main-nav" aria-label="Main" className={`col-span-2 row-start-2 flex flex-wrap gap-x-7 border-t border-rule-soft max-[56rem]:row-start-3 max-[56rem]:flex-col max-[56rem]:gap-0 ${menuOpen ? '' : 'max-[56rem]:hidden'}`} onClick={(e) => {
+          // Activating any link closes the narrow-screen menu, including the link for the page already open (no route change then).
+          // The links disappear with the menu, so focus moves to the Menu button, which stays visible.
+          if (menuOpen && (e.target as Element).closest('a')) {
+            setMenuOpen(false);
+            menuButton.current?.focus();
+          }
+        }}>
           <NavItems role={user.role} />
         </nav>
-        <div className="who">
+        <div className="col-start-2 row-start-1 flex flex-wrap items-center justify-end gap-x-3 gap-y-2 py-1.5 text-sm text-ink2 max-[56rem]:col-span-2 max-[56rem]:col-start-1 max-[56rem]:row-start-2 max-[56rem]:justify-start max-[56rem]:pt-0 max-[56rem]:pb-2.5">
+          <ThemeToggle />
           <NotificationBell />
-          <span>
+          <span className="order-first max-[56rem]:basis-full">
             {user.displayName} · {roleLabel[user.role]}
           </span>
-          <button type="button" className="button" onClick={logout} disabled={loggingOut}>
+          <button type="button" className="button min-h-9 px-3.5 py-0.5 text-[0.9rem]" onClick={logout} disabled={loggingOut}>
             Sign out
           </button>
         </div>
@@ -143,10 +165,10 @@ function Shell() {
           {logoutError}
         </p>
       )}
-      <main className="content">
+      <main className="mx-auto w-full max-w-[calc(var(--page-max)+2*var(--gutter))] px-(--gutter) pt-10 pb-6 max-[56rem]:pt-6 max-[56rem]:pb-4">
         <Outlet />
       </main>
-      <footer className="content muted" role="contentinfo" aria-label="Limitations">
+      <footer className="mx-auto mt-10 w-full max-w-[calc(var(--page-max)+2*var(--gutter))] border-t border-rule px-(--gutter) pt-4 pb-6 text-xs text-ink2" role="contentinfo" aria-label="Limitations">
         <small>
           Local demonstration with synthetic data. A payslip is released only after the external payment is recorded (this does not meet
           Regulation 9 timing, D-73). This application does not make payments or produce bank files and is not a statutory-compliance guarantee.
