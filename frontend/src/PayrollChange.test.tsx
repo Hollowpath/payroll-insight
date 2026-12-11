@@ -255,3 +255,78 @@ describe('the comparison page', () => {
     expect(screen.getByRole('link', { name: 'All payroll runs' })).toHaveAttribute('href', '/payroll');
   });
 });
+
+describe('comparison controls: show changes only and largest net-pay change', () => {
+  const E = (n: number) => `3f2c1a9e-90${n}0-4222-8333-444455556666`;
+  const mixed = () => change({
+    employees: [
+      emp({ employeeId: E(1), employeeNo: 'EMP-0001', fullName: 'Synthetic Alpha', netPay: amt('3500.00', '3600.00', '+100.00'), changed: true }),
+      emp({ employeeId: E(2), employeeNo: 'EMP-0002', fullName: 'Synthetic Bravo', netPay: amt('3500.00', '3200.00', '-300.00'), changed: true }),
+      emp({ employeeId: E(3), employeeNo: 'EMP-0003', fullName: 'Synthetic Charlie', presence: 'ADDED', outcome: 'ADDED', comparisonStatus: null, netPay: amt(null, '3500.00', null), changed: true }),
+      emp({ employeeId: E(4), employeeNo: 'EMP-0004', fullName: 'Synthetic Delta', outcome: 'BLOCKED', selectedStatus: 'BLOCKED', selectedBlockedReason: 'NO_JURISDICTION', netPay: amt('3500.00', null, null), changed: true }),
+      emp({ employeeId: E(5), employeeNo: 'EMP-0005', fullName: 'Synthetic Echo' }),
+      emp({ employeeId: E(6), employeeNo: 'EMP-0006', fullName: 'Synthetic Foxtrot', netPay: amt('3500.00', '3400.00', '-100.00'), changed: true }),
+    ],
+  });
+  const order = () => screen.getAllByRole('row').slice(1).filter((r) => r.querySelector('th[scope="row"]')?.textContent?.startsWith('EMP-')).map((r) => r.querySelector('th')!.textContent!.split(' ')[0]);
+  const open2 = async (body = mixed()) => {
+    mockApi(routes(admin, body));
+    const user = start('/payroll');
+    await signIn(user);
+    await open('/payroll/2026-02/changes/2026-01');
+    await screen.findByRole('table', { name: /Employees matched by employee ID/ });
+    return user;
+  };
+
+  it('defaults to every employee in employee-number order', async () => {
+    await open2();
+    expect(screen.getByLabelText('Show changes only')).not.toBeChecked();
+    expect(screen.getByLabelText('Sort by')).toHaveValue('EMPLOYEE_NO');
+    expect(order()).toEqual(['EMP-0001', 'EMP-0002', 'EMP-0003', 'EMP-0004', 'EMP-0005', 'EMP-0006']);
+  });
+
+  it('shows changes only by the server flag: added, removed and blocked rows marked changed stay, unchanged rows go', async () => {
+    const user = await open2();
+    await user.click(screen.getByLabelText('Show changes only'));
+    expect(order()).toEqual(['EMP-0001', 'EMP-0002', 'EMP-0003', 'EMP-0004', 'EMP-0006']);
+    expect(screen.getByRole('row', { name: /Synthetic Charlie/ })).toHaveTextContent('Added (only in the selected month)');
+    expect(screen.getByRole('row', { name: /Synthetic Delta/ })).toHaveTextContent('Blocked result');
+    expect(screen.queryByRole('row', { name: /Synthetic Echo/ })).not.toBeInTheDocument();
+    await user.click(screen.getByLabelText('Show changes only'));
+    expect(order()).toHaveLength(6);
+  });
+
+  it('sorts by the largest absolute net-pay change, unavailable last, ties by employee number', async () => {
+    const user = await open2();
+    await user.selectOptions(screen.getByLabelText('Sort by'), 'NET_CHANGE');
+    // 300 (EMP-0002), then 100 twice (EMP-0001 before EMP-0006), then 0.00 (EMP-0005), then unavailable (EMP-0003, EMP-0004).
+    expect(order()).toEqual(['EMP-0002', 'EMP-0001', 'EMP-0006', 'EMP-0005', 'EMP-0003', 'EMP-0004']);
+    await user.click(screen.getByLabelText('Show changes only'));
+    expect(order()).toEqual(['EMP-0002', 'EMP-0001', 'EMP-0006', 'EMP-0003', 'EMP-0004']);
+    await user.selectOptions(screen.getByLabelText('Sort by'), 'EMPLOYEE_NO');
+    expect(order()).toEqual(['EMP-0001', 'EMP-0002', 'EMP-0003', 'EMP-0004', 'EMP-0006']);
+  });
+
+  it('leaves the company totals and every record link as they are', async () => {
+    const user = await open2();
+    const totals = () => screen.getByRole('table', { name: /Company totals/ }).textContent;
+    const links = () => screen.getAllByRole('link').map((l) => l.getAttribute('href')).sort();
+    const beforeTotals = totals();
+    const beforeLinks = links();
+    await user.selectOptions(screen.getByLabelText('Sort by'), 'NET_CHANGE');
+    expect(totals()).toBe(beforeTotals);
+    expect(links()).toEqual(beforeLinks);
+    await user.click(screen.getByLabelText('Show changes only'));
+    expect(totals()).toBe(beforeTotals);
+    const bravo = within(screen.getByRole('row', { name: /Synthetic Bravo/ }));
+    expect(bravo.getByRole('link', { name: 'Breakdown for Synthetic Bravo in 2026-02' })).toHaveAttribute('href', `/payroll/2026-02/employees/${E(2)}`);
+  });
+
+  it('says so when changes only leaves nothing', async () => {
+    const quiet = change({ employees: change().employees.map((e) => ({ ...e, changed: false })) });
+    const user = await open2(quiet);
+    await user.click(screen.getByLabelText('Show changes only'));
+    expect(screen.getByRole('status')).toHaveTextContent('No employees are marked as changed.');
+    expect(order()).toEqual([]);
+  });
+});
