@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { ApiError, api } from '../api';
 import { ErrorState, Loading, useLoad } from '../components';
@@ -66,6 +67,56 @@ function EmployeeRow({ e, data }: { e: PayrollEmployeeChange; data: PayrollCompa
   );
 }
 
+type EmployeeSort = 'EMPLOYEE_NO' | 'NET_CHANGE';
+
+/** Absolute value of a signed decimal string as a scaled integer, for ordering only (never displayed); null when it is not a plain decimal. */
+function absScaled(change: string | null): bigint | null {
+  if (change === null) return null;
+  const m = /^[+-]?(\d+)(?:\.(\d+))?$/.exec(change);
+  if (!m || (m[2] ?? '').length > 12) return null;
+  return BigInt(m[1] + (m[2] ?? '').padEnd(12, '0'));
+}
+
+/** Server order is employee-number order and stays the default. "Largest net-pay change" orders by the absolute net-pay change, unavailable last, ties by employee number. */
+export function arrange(employees: PayrollEmployeeChange[], changesOnly: boolean, sort: EmployeeSort): PayrollEmployeeChange[] {
+  const rows = changesOnly ? employees.filter((e) => e.changed) : [...employees];
+  const byNo = (a: PayrollEmployeeChange, b: PayrollEmployeeChange) => (a.employeeNo < b.employeeNo ? -1 : a.employeeNo > b.employeeNo ? 1 : 0);
+  if (sort === 'EMPLOYEE_NO') return rows;
+  return rows.sort((a, b) => {
+    const x = absScaled(a.netPay.change);
+    const y = absScaled(b.netPay.change);
+    if (x === null || y === null) return x === y ? byNo(a, b) : x === null ? 1 : -1;
+    return x === y ? byNo(a, b) : x > y ? -1 : 1;
+  });
+}
+
+function EmployeeChanges({ data }: { data: PayrollCompanyChange }) {
+  const [changesOnly, setChangesOnly] = useState(false);
+  const [sort, setSort] = useState<EmployeeSort>('EMPLOYEE_NO');
+  const rows = arrange(data.employees, changesOnly, sort);
+  return (
+    <>
+      <div className="table-controls">
+        <label><input type="checkbox" checked={changesOnly} onChange={(e) => setChangesOnly(e.target.checked)} /> Show changes only</label>
+        <label>Sort by{' '}
+          <select value={sort} onChange={(e) => setSort(e.target.value as EmployeeSort)}>
+            <option value="EMPLOYEE_NO">Employee number</option>
+            <option value="NET_CHANGE">Largest net-pay change</option>
+          </select>
+        </label>
+      </div>
+      {changesOnly && rows.length === 0 && <p role="status">No employees are marked as changed.</p>}
+      <table className="table">
+        <caption>Employees matched by employee ID</caption>
+        <thead>
+          <tr><th scope="col">Employee</th><th scope="col">Result</th><th scope="col">Comparison ({data.comparison.wageMonth})</th><th scope="col">Selected ({data.selected.wageMonth})</th><th scope="col">Change (selected minus comparison)</th><th scope="col">Records</th></tr>
+        </thead>
+        <tbody>{rows.map((e) => <EmployeeRow key={e.employeeId} e={e} data={data} />)}</tbody>
+      </table>
+    </>
+  );
+}
+
 const BACK = <p><Link to="/payroll">← All payroll runs</Link></p>;
 
 /**
@@ -127,13 +178,7 @@ function ChangeLoader({ month, comparisonMonth }: { month: string; comparisonMon
             <>
               <p>{data.explanation}</p>
               <Totals data={data} />
-              <table className="table">
-                <caption>Employees matched by employee ID</caption>
-                <thead>
-                  <tr><th scope="col">Employee</th><th scope="col">Result</th><th scope="col">Comparison ({data.comparison.wageMonth})</th><th scope="col">Selected ({data.selected.wageMonth})</th><th scope="col">Change (selected minus comparison)</th><th scope="col">Records</th></tr>
-                </thead>
-                <tbody>{data.employees.map((e) => <EmployeeRow key={e.employeeId} e={e} data={data} />)}</tbody>
-              </table>
+              <EmployeeChanges data={data} />
             </>
           )}
           <p className="muted">{data.source}</p>
