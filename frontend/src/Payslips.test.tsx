@@ -81,6 +81,24 @@ describe('payslip history and details', () => {
     expect(screen.getByLabelText('About payslips')).toBeInTheDocument();
   });
 
+  it('puts net pay and Explain my pay directly under the details heading, before the full breakdown', async () => {
+    mockApi({ ...base, 'GET /api/me/payslips': () => list(summary()), 'GET /api/me/payslips/run-1': () => ({ status: 200, body: slip }) });
+    const user = start('/payslips');
+    await signIn(user);
+    await user.click(await screen.findByRole('button', { name: 'View details for 2026-01' }));
+    const heading = await screen.findByRole('heading', { name: 'Payslip details' });
+    const detail = heading.closest('section')!;
+    const net = within(detail).getByText(/Net pay: .*3,482\.35/);
+    const explain = within(detail).getByRole('link', { name: 'Explain my pay' });
+    const employer = within(detail).getByText('Employer');
+    const follows = (a: Node, b: Node) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(follows(heading, net)).toBe(true);
+    expect(follows(net, explain)).toBe(true);
+    expect(follows(explain, employer)).toBe(true);                                      // both come before the breakdown
+    expect(within(detail).getAllByText(/Net pay: /)).toHaveLength(1);                   // moved, not duplicated
+    expect(within(detail).getByRole('button', { name: 'Close details' })).toBeInTheDocument();
+  });
+
   it('shows the details and component totals without the full identity number or any management-only field', async () => {
     mockApi({ ...base, 'GET /api/me/payslips': () => list(summary()), 'GET /api/me/payslips/run-1': () => ({ status: 200, body: slip }) });
     const user = start('/payslips');

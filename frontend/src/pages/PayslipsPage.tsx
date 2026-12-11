@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { ApiError, api } from '../api';
 import { Empty, ErrorState, Loading, money, useLoad } from '../components';
@@ -50,6 +50,21 @@ function Rows({ values, labels, formatMoney = true }: { values: Record<string, n
   );
 }
 
+/** True at the width where the payslip table stacks (matches the 40rem rule in styles.css); false where matchMedia is missing. */
+function useStackedLayout() {
+  const query = '(max-width: 40rem)';
+  const [stacked, setStacked] = useState(() => typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia(query).matches);
+  useEffect(() => {
+    if (typeof window.matchMedia !== 'function') return undefined;
+    const mq = window.matchMedia(query);
+    const on = () => setStacked(mq.matches);
+    on();
+    mq.addEventListener('change', on);
+    return () => mq.removeEventListener('change', on);
+  }, []);
+  return stacked;
+}
+
 /** The product limits that apply to every payslip view. */
 function Limitations() {
   return (
@@ -82,44 +97,78 @@ function CompareChooser({ runId, months }: { runId: string; months: OwnPayslipSu
   );
 }
 
-function Detail({ runId, months, onClose }: { runId: string; months: OwnPayslipSummary[]; onClose: () => void }) {
+function Detail({ runId, months, onClose, focusOnOpen }: { runId: string; months: OwnPayslipSummary[]; onClose: () => void; focusOnOpen: boolean }) {
   const { data, error, loading, reload } = useLoad<OwnPayslip>(() => api.myPayslip(runId), [runId]);
+  const summary = months.find((m) => m.runId === runId);
+  const month = summary?.wageMonth ?? data?.wageMonth;
+  const monthLabel = month ? `Selected month: ${month}` : '';
+  const heading = useRef<HTMLHeadingElement>(null);
+  // Opening by the person's own action moves focus to the heading, so the next Tab reaches "Explain my pay".
+  useEffect(() => {
+    if (focusOnOpen) heading.current?.focus();
+  }, [focusOnOpen]);
   return (
-    <section className="card" aria-labelledby="slip-h">
-      <h3 id="slip-h">Payslip details</h3>
-      {loading && <Loading />}
-      {/* The same neutral message for a payslip that is not the caller's, not Paid or unknown: nothing more is revealed. */}
-      {!loading && error instanceof ApiError && error.status === 404 && <p role="alert" className="state state-error">{NOT_AVAILABLE}</p>}
-      {!loading && error != null && !(error instanceof ApiError && error.status === 404) && <ErrorState error={error} onRetry={reload} />}
-      {!loading && !error && data && (
-        <>
-          <dl className="details">
-            <div><dt>Employer</dt><dd>{data.employerName}</dd></div>
-            <div><dt>Employee</dt><dd>{data.fullName} ({data.employeeNo})</dd></div>
-            <div><dt>Identity number</dt><dd>********{data.identitySuffix}</dd></div>
-            <div><dt>Wage month</dt><dd>{data.wageMonth}</dd></div>
-            <div><dt>Payment recorded on</dt><dd>{data.actualPaymentDate}</dd></div>
-          </dl>
-          <h4>Days</h4>
-          <dl className="details"><Rows values={data.dayCounts} labels={DAY_LABEL} formatMoney={false} /></dl>
-          <h4>Earnings</h4>
-          <dl className="details"><Rows values={data.earnings} labels={EARNING_LABEL} /></dl>
-          <h4>Deductions</h4>
-          <dl className="details">
-            <Rows values={data.deductions} labels={DEDUCTION_LABEL} />
-            <div><dt>Total deductions</dt><dd>{amount(data.totalDeductions)}</dd></div>
-          </dl>
-          <p className="net-pay"><strong>Net pay: {amount(data.netPay)}</strong></p>
-          <h4>Employer contributions (information only, not deducted from you)</h4>
-          <dl className="details"><Rows values={data.employerContributionsInformational} labels={EMPLOYER_LABEL} /></dl>
-        </>
-      )}
-      {!loading && !error && data && <CompareChooser runId={runId} months={months} />}
-      <div className="actions">
-        {!loading && !error && data && <Link className="button" to={`/payslips/${encodeURIComponent(runId)}/explanation`}>Explain my pay</Link>}
-        <button type="button" className="button" onClick={onClose}>Close details</button>
+    <section className="mt-6 border-t-2 border-ink pt-4 pb-6 in-[.slot]:mt-0" aria-labelledby="slip-h">
+      <div className="mb-3">
+        <h2 id="slip-h" ref={heading} tabIndex={-1} className="m-0 border-0 p-0 text-xs font-bold tracking-[0.09em] text-ink2 uppercase">Payslip details</h2>
+        <span className="mt-1.5 block text-sm font-semibold text-ink">{monthLabel}</span>
+      </div>
+      <div>
+        {loading && <Loading />}
+        {/* The same neutral message for a payslip that is not the caller's, not Paid or unknown: nothing more is revealed. */}
+        {!loading && error instanceof ApiError && error.status === 404 && <p role="alert" className="state state-error">{NOT_AVAILABLE}</p>}
+        {!loading && error != null && !(error instanceof ApiError && error.status === 404) && <ErrorState error={error} onRetry={reload} />}
+        {!loading && !error && data && (
+          <>
+            <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-4">
+              <p className="m-0"><strong className="block text-[clamp(2.25rem,6.5vw,3.4rem)] leading-[1.05] font-bold tracking-[-0.04em] tabular-nums">Net pay: {amount(data.netPay)}</strong></p>
+              <Link className="button primary min-h-13 px-7 text-[1.05rem] max-[40rem]:w-full" to={`/payslips/${encodeURIComponent(runId)}/explanation`}>Explain my pay</Link>
+              {summary?.documentStatus === 'PENDING' && (
+                <p className="m-0 flex basis-full flex-wrap items-center gap-3"><span className="badge badge-incomplete">Your payslip is being prepared</span><span className="text-ink2">PDF status for this month</span></p>
+              )}
+            </div>
+            <dl className="mt-5 grid grid-cols-5 gap-x-6 gap-y-3 border-t border-rule pt-3 max-[56rem]:grid-cols-2">
+              <Meta label="Employer">{data.employerName}</Meta>
+              <Meta label="Employee">{data.fullName} ({data.employeeNo})</Meta>
+              <Meta label="Identity number">********{data.identitySuffix}</Meta>
+              <Meta label="Wage month">{data.wageMonth}</Meta>
+              <Meta label="Payment recorded on">{data.actualPaymentDate}</Meta>
+            </dl>
+            <div className="mt-2 grid grid-cols-2 gap-x-12 max-[56rem]:grid-cols-1">
+              <div>
+                <h3 className="ledger-label">Earnings</h3>
+                <dl className="details"><Rows values={data.earnings} labels={EARNING_LABEL} /></dl>
+                <h3 className="ledger-label">Days</h3>
+                <dl className="details"><Rows values={data.dayCounts} labels={DAY_LABEL} formatMoney={false} /></dl>
+              </div>
+              <div>
+                <h3 className="ledger-label">Deductions</h3>
+                <dl className="details">
+                  <Rows values={data.deductions} labels={DEDUCTION_LABEL} />
+                  <div className="tot"><dt>Total deductions</dt><dd>{amount(data.totalDeductions)}</dd></div>
+                </dl>
+                <h3 className="ledger-label">Employer contributions (information only, not deducted from you)</h3>
+                <dl className="details"><Rows values={data.employerContributionsInformational} labels={EMPLOYER_LABEL} /></dl>
+              </div>
+            </div>
+          </>
+        )}
+        {!loading && !error && data && <CompareChooser runId={runId} months={months} />}
+        <div className="actions">
+          <button type="button" className="button" onClick={onClose}>Close details</button>
+        </div>
       </div>
     </section>
+  );
+}
+
+/** One labelled fact in the payslip header strip. */
+function Meta({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div>
+      <dt className="text-xs font-bold tracking-[0.09em] text-ink2 uppercase">{label}</dt>
+      <dd className="m-0 font-semibold wrap-anywhere">{children}</dd>
+    </div>
   );
 }
 
@@ -163,6 +212,9 @@ export function PayslipsPage() {
   // "Back to this payslip" from the explanation page returns here with the same payslip's details open.
   const [params] = useSearchParams();
   const [selected, setSelected] = useState<string | null>(null);
+  const stacked = useStackedLayout();
+  const [userOpened, setUserOpened] = useState(false);
+  const toggles = useRef(new Map<string, HTMLButtonElement>());
   const requested = useRef<string | null>(params.get('payslip'));
   const [pollFailure, setPollFailure] = useState<string | null>(null);
   const [gaveUp, setGaveUp] = useState(false);
@@ -217,6 +269,14 @@ export function PayslipsPage() {
     setTick((t) => t + 1);
   }, []);
 
+  // Closing returns focus to the same month's button (it keeps its place in both layouts).
+  const closeDetail = (runId: string) => {
+    setSelected(null);
+    setUserOpened(false);
+    requestAnimationFrame(() => toggles.current.get(runId)?.focus());
+  };
+  const detail = (runId: string) => <Detail key={runId} runId={runId} months={list?.payslips ?? []} focusOnOpen={userOpened} onClose={() => closeDetail(runId)} />;
+
   return (
     <section className="payslips-page">
       <h1>My payslips</h1>
@@ -230,26 +290,34 @@ export function PayslipsPage() {
           <table className="table table--stacked">
             <thead>
               <tr>
-                <th scope="col">Month</th><th scope="col">Payment recorded</th><th scope="col">Net pay</th><th scope="col">Document</th><th scope="col" />
+                <th scope="col">Month</th><th scope="col">Payment recorded</th><th scope="col" className="num">Net pay</th><th scope="col">Document</th><th scope="col" />
               </tr>
             </thead>
             <tbody>
               {list.payslips.map((p) => (
-                <tr key={p.runId}>
+                <Fragment key={p.runId}>
+                <tr className={selected === p.runId ? 'selected' : undefined}>
                   <td data-label="Month">{p.wageMonth}</td>
                   <td data-label="Payment recorded">{p.actualPaymentDate}</td>
-                  <td data-label="Net pay">{money(p.netPay)}</td>
+                  <td data-label="Net pay" className="num">{money(p.netPay)}</td>
                   <td data-label="Document">
                     {p.documentStatus === 'READY' && <PdfButton item={p} />}
                     {p.documentStatus === 'PENDING' && <span className="badge badge-incomplete">Your payslip is being prepared</span>}
                     {p.documentStatus === null && <span className="muted">No document</span>}
                   </td>
                   <td>
-                    <button type="button" className="button" aria-label={`View details for ${p.wageMonth}`} onClick={() => setSelected(selected === p.runId ? null : p.runId)}>
+                    <button type="button" className="button" aria-label={`View details for ${p.wageMonth}`} aria-expanded={selected === p.runId}
+                      ref={(el) => { if (el) toggles.current.set(p.runId, el); else toggles.current.delete(p.runId); }}
+                      onClick={() => { setUserOpened(selected !== p.runId); setSelected(selected === p.runId ? null : p.runId); }}>
                       {selected === p.runId ? 'Hide details' : 'View details'}
                     </button>
                   </td>
                 </tr>
+                {/* Stacked (narrow) layout: the details open directly beneath their own row; wider screens keep them below the table. */}
+                {stacked && selected === p.runId && (
+                  <tr className="slot"><td colSpan={5}>{detail(p.runId)}</td></tr>
+                )}
+                </Fragment>
               ))}
             </tbody>
           </table>
@@ -263,7 +331,7 @@ export function PayslipsPage() {
           <button type="button" className="button" onClick={checkAgain}>Check again</button>
         </p>
       )}
-      {selected && <Detail key={selected} runId={selected} months={list?.payslips ?? []} onClose={() => setSelected(null)} />}
+      {selected && !stacked && detail(selected)}
     </section>
   );
 }

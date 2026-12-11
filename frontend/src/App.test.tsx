@@ -83,6 +83,59 @@ async function visit(path: string) {
 beforeEach(() => setAccessToken(null));
 afterEach(() => vi.unstubAllGlobals());
 
+// The shell re-renders while the post-sign-in redirect lands and the first page loads; take the nav and Menu button only after that has settled.
+async function settledNav() {
+  await waitFor(() => expect(['/', '/login']).not.toContain(currentPath));
+  await screen.findByRole('heading', { level: 1 });
+  return screen.findByRole('navigation', { name: 'Main' });
+}
+
+describe('the Menu disclosure for narrow screens', () => {
+  it('is a labelled button that controls the Main navigation, toggles aria-expanded, and closes on Escape with focus returned', async () => {
+    mockApi({ 'POST /api/auth/login': loginAs(employee) });
+    const user = await signIn();
+    const nav = await settledNav();
+    const menu = screen.getByRole('button', { name: 'Menu' });
+    expect(menu).toHaveAttribute('aria-controls', nav.id);
+    expect(menu).toHaveAttribute('aria-expanded', 'false');
+    await user.click(menu);
+    expect(menu).toHaveAttribute('aria-expanded', 'true');
+    expect(within(nav).getByRole('link', { name: 'My leave' })).toBeInTheDocument();       // the same role-based links, nothing added or removed
+    await user.keyboard('{Escape}');
+    expect(menu).toHaveAttribute('aria-expanded', 'false');
+    expect(menu).toHaveFocus();
+    expect(screen.getByRole('button', { name: 'Sign out' })).toBeInTheDocument();          // account actions stay reachable
+  });
+
+  it('closes when the link for the page already open is activated, by mouse or keyboard, and focus stays on the visible Menu button', async () => {
+    mockApi({ 'POST /api/auth/login': loginAs(employee) });
+    const user = await signIn();
+    const nav = await settledNav();
+    const menu = screen.getByRole('button', { name: 'Menu' });
+    const here = currentPath;
+    await user.click(menu);
+    await user.click(within(nav).getByRole('link', { name: 'My profile' }));          // the employee's home page, already open
+    expect(currentPath).toBe(here);
+    expect(menu).toHaveAttribute('aria-expanded', 'false');
+    expect(menu).toHaveFocus();
+    await user.click(menu);
+    within(nav).getByRole('link', { name: 'My profile' }).focus();
+    await user.keyboard('{Enter}');
+    expect(menu).toHaveAttribute('aria-expanded', 'false');
+    expect(menu).toHaveFocus();
+  });
+
+  it('closes after a navigation link is followed', async () => {
+    mockApi({ 'POST /api/auth/login': loginAs(employee) });
+    const user = await signIn();
+    const nav = await settledNav();
+    const menu = screen.getByRole('button', { name: 'Menu' });
+    await user.click(menu);
+    await user.click(within(nav).getByRole('link', { name: 'Overtime' }));
+    await waitFor(() => expect(menu).toHaveAttribute('aria-expanded', 'false'));
+  });
+});
+
 describe('role-appropriate navigation', () => {
   it('shows the Admin the employee list with contacts and an Add employee action', async () => {
     mockApi({

@@ -47,17 +47,17 @@ export function CsvButton({ month }: { month: string }) {
 function RunRow({ run }: { run: PayrollRunSummary }) {
   return (
     <tr>
-      <td><Link to={`/payroll/${run.wageMonth}`}>{run.wageMonth}</Link></td>
-      <td>
+      <td data-label="Month"><Link to={`/payroll/${run.wageMonth}`}>{run.wageMonth}</Link></td>
+      <td data-label="Status">
         <span className="badge">{statusText(run.status)}</span>
         {run.status === 'BLOCKED_UNSUPPORTED' && <> <span className="badge badge-unsupported">D-81 remediation is external</span></>}
         {run.registerOverdue && <> <span className="badge badge-unsupported">Register overdue</span></>}
       </td>
-      <td>{run.displayedRevisionNo != null ? `Revision ${run.displayedRevisionNo}` : '—'}</td>
-      <td>{run.includedEmployees} included{run.blockedEmployees > 0 && <>, <strong>{run.blockedEmployees} blocked</strong></>}</td>
-      <td>{run.totals ? money(run.totals.netPay) : '—'}</td>
-      <td>{run.intendedPaymentDate ?? '—'}</td>
-      <td>{run.csvAvailable ? <CsvButton month={run.wageMonth} /> : <span className="muted">After approval</span>}</td>
+      <td data-label="Revision">{run.displayedRevisionNo != null ? `Revision ${run.displayedRevisionNo}` : '—'}</td>
+      <td data-label="Employees">{run.includedEmployees} included{run.blockedEmployees > 0 && <>, <strong>{run.blockedEmployees} blocked</strong></>}</td>
+      <td data-label="Net pay">{run.totals ? money(run.totals.netPay) : '—'}</td>
+      <td data-label="Intended payment">{run.intendedPaymentDate ?? '—'}</td>
+      <td data-label="Summary">{run.csvAvailable ? <CsvButton month={run.wageMonth} /> : <span className="muted">After approval</span>}</td>
     </tr>
   );
 }
@@ -124,7 +124,7 @@ export function PayrollPage() {
           {data.runs.length === 0 ? (
             <Empty>No payroll run has been prepared yet.</Empty>
           ) : (
-            <table className="table">
+            <table className="table table--stacked">
               <thead>
                 <tr>
                   <th scope="col">Month</th><th scope="col">Status</th><th scope="col">Revision</th><th scope="col">Employees</th>

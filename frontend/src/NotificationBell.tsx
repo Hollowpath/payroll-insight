@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { BellIcon } from '@heroicons/react/24/outline';
 import { Link, useNavigate } from 'react-router-dom';
 import { ApiError, api } from './api';
 import type { NotificationItem, NotificationList } from './types';
@@ -95,14 +96,15 @@ export function NotificationBell() {
   const unread = data?.unreadCount ?? 0;
   return (
     <div className="bell">
-      <button type="button" className="button" aria-expanded={open} aria-controls="notification-panel"
+      <button type="button" className="relative inline-flex size-11 cursor-pointer items-center justify-center rounded-xs border-2 border-ink bg-transparent text-ink hover:bg-wash" aria-expanded={open} aria-controls="notification-panel"
               aria-label={unread > 0 ? `Notifications, ${unread} unread` : 'Notifications'}
               onClick={() => {
                 const next = !open;
                 setOpen(next);
                 if (next) void load();
               }}>
-        Notifications{unread > 0 && <span className="badge"> {unread}</span>}
+        <BellIcon className="size-6" aria-hidden="true" />
+        {unread > 0 && <span aria-hidden="true" className="absolute -top-2 -right-2 grid h-5 min-w-5 place-items-center rounded-xs bg-accent px-1 text-xs leading-none font-bold text-on-accent">{unread}</span>}
       </button>
       {open && (
         <div id="notification-panel" className="card" role="region" aria-label="Notifications">
@@ -112,14 +114,16 @@ export function NotificationBell() {
           {data && data.notifications.length > 0 && (
             <ul className="audit">
               {data.notifications.map((n) => (
-                <li key={n.id} style={{ fontWeight: n.readAt ? 'normal' : 'bold' }}>
-                  <span>{describe(n)}</span>{' '}
-                  <span className="muted">{new Date(n.createdAt).toLocaleString('en-MY', { dateStyle: 'medium', timeStyle: 'short' })}</span>{' '}
-                  {LINKABLE.has(n.linkPath) && (
-                    <Link to={n.linkPath} onClick={(e) => { e.preventDefault(); void openNotification(n); }}>Open</Link>
-                  )}{' '}
-                  {!n.readAt && <button type="button" className="button" onClick={() => void markRead(n)}>Mark read</button>}
-                  {n.readAt && <span className="muted">Read</span>}
+                <li key={n.id} className={n.readAt ? undefined : 'font-bold'}>
+                  <span>{describe(n)}</span>
+                  <span className="mt-1 block text-sm text-ink2">{new Date(n.createdAt).toLocaleString('en-MY', { dateStyle: 'medium', timeStyle: 'short' })}</span>
+                  <span className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2">
+                    {LINKABLE.has(n.linkPath) && (
+                      <Link to={n.linkPath} onClick={(e) => { e.preventDefault(); void openNotification(n); }}>Open</Link>
+                    )}
+                    {!n.readAt && <button type="button" className="min-h-8 cursor-pointer rounded-xs border-0 bg-transparent px-1.5 py-0.5 text-sm font-medium text-ink2 underline underline-offset-2 hover:bg-wash hover:text-accent-hover" onClick={() => void markRead(n)}>Mark read</button>}
+                    {n.readAt && <span className="text-ink2">Read</span>}
+                  </span>
                 </li>
               ))}
             </ul>

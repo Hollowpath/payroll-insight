@@ -96,6 +96,9 @@ describe('the comparison page', () => {
     expect(within(totals).getByRole('row', { name: /Net pay/ })).toHaveTextContent('+100.00');
     expect(within(totals).getByRole('row', { name: /Total deductions/ })).toHaveTextContent('0.00');
     expect(screen.getByText(/so no cause is given/)).toBeInTheDocument();
+    // The headline repeats the saved net-pay change (the same string as the totals table), with the currency added.
+    expect(screen.getByText('Company net-pay change').parentElement).toHaveTextContent('+RM 100.00');
+    expect(within(totals).getByRole('row', { name: /Net pay/ })).toHaveTextContent('+100.00');
     expect(changeCalls(calls)).toEqual([`GET ${PATH}`]);
   });
 
@@ -160,22 +163,24 @@ describe('the comparison page', () => {
     const table = await screen.findByRole('table', { name: /Employees matched by employee ID/ });
     const alphaRow = within(table).getByRole('row', { name: /Synthetic Alpha/ });
     const row = within(alphaRow);
-    const [, , comparisonCell, selectedCell, changeCell] = Array.from(alphaRow.querySelectorAll('th, td'));
+    const [, netChangeCell, , comparisonCell, selectedCell, changeCell] = Array.from(alphaRow.querySelectorAll('th, td'));
     // Comparison, selected and change cells each carry three labelled lines, with the API's strings.
     expect(comparisonCell.textContent).toBe('Gross: RM 4000.00Deductions: RM 500.00Net pay: RM 3500.00');
     expect(selectedCell.textContent).toBe('Gross: RM 4100.00Deductions: RM 600.00Net pay: RM 3500.00');
-    expect(changeCell.textContent).toBe('Gross: +100.00Deductions: +100.00Net pay: 0.00');
+    expect(changeCell.textContent).toBe('Gross: +100.00Deductions: +100.00');                 // the net-pay delta lives only in its own column
+    expect(netChangeCell.textContent).toBe('0.00');
     expect(row.getByText('Gross: +100.00')).toBeInTheDocument();
     expect(row.getByText('Deductions: +100.00')).toBeInTheDocument();
-    expect(row.getByText('Net pay: 0.00')).toBeInTheDocument();
+    expect(row.queryByText('Net pay: 0.00')).not.toBeInTheDocument();
     expect(row.getAllByText('Net pay: RM 3500.00')).toHaveLength(2);                          // flat on both sides
     expect(row.getByRole('link', { name: 'Breakdown for Synthetic Alpha in 2026-02' })).toBeInTheDocument();
     expect(row.getByRole('link', { name: 'Breakdown for Synthetic Alpha in 2026-01' })).toBeInTheDocument();
     // A blocked employee's unavailable figures stay Unavailable on their own lines, never a number.
     const blocked = Array.from(within(table).getByRole('row', { name: /Synthetic Delta/ }).querySelectorAll('th, td'));
-    expect(blocked[2].textContent).toBe('Gross: RM 4000.00Deductions: RM 500.00Net pay: RM 3500.00');
-    expect(blocked[3].textContent).toBe('Gross: UnavailableDeductions: UnavailableNet pay: Unavailable');
-    expect(blocked[4].textContent).toBe('Gross: UnavailableDeductions: UnavailableNet pay: Unavailable');
+    expect(blocked[3].textContent).toBe('Gross: RM 4000.00Deductions: RM 500.00Net pay: RM 3500.00');
+    expect(blocked[4].textContent).toBe('Gross: UnavailableDeductions: UnavailableNet pay: Unavailable');   // selected figures keep their net pay
+    expect(blocked[5].textContent).toBe('Gross: UnavailableDeductions: Unavailable');
+    expect(blocked[1].textContent).toBe('Unavailable');
   });
 
   it('links only to existing records: both run pages, and an employee breakdown only for months that employee is in', async () => {
@@ -328,5 +333,41 @@ describe('comparison controls: show changes only and largest net-pay change', ()
     await user.click(screen.getByLabelText('Show changes only'));
     expect(screen.getByRole('status')).toHaveTextContent('No employees are marked as changed.');
     expect(order()).toEqual([]);
+  });
+});
+
+describe('net-pay change column and month-labelled record links', () => {
+  it('gives net-pay change its own column, Unavailable when the server has none, beside the unchanged figures', async () => {
+    mockApi(routes(admin));
+    const user = start('/payroll');
+    await signIn(user);
+    await open('/payroll/2026-02/changes/2026-01');
+    const table = await screen.findByRole('table', { name: /Employees matched by employee ID/ });
+    expect(within(table).getByRole('columnheader', { name: 'Net-pay change' })).toBeInTheDocument();
+    const cell = (name: RegExp) => Array.from(within(table).getByRole('row', { name }).querySelectorAll('th, td'))[1].textContent;
+    expect(cell(/Synthetic Alpha/)).toBe('+100.00');
+    expect(cell(/Synthetic Bravo/)).toBe('0.00');
+    expect(cell(/Synthetic Charlie/)).toBe('Unavailable');
+    expect(cell(/Synthetic Delta/)).toBe('Unavailable');
+    const alpha = within(table).getByRole('row', { name: /Synthetic Alpha/ });
+    expect(alpha).toHaveTextContent('Net pay: RM 3500.00');                       // comparison and selected figures keep their net pay
+    expect(alpha).toHaveTextContent('Net pay: RM 3600.00');
+    expect(alpha).not.toHaveTextContent('Net pay: +100.00');                      // the delta is not repeated in the grouped Change cell
+    expect(alpha).toHaveTextContent('Gross: +100.00');
+  });
+
+  it('shows month labels as the visible link text while the accessible names stay descriptive', async () => {
+    mockApi(routes(admin));
+    const user = start('/payroll');
+    await signIn(user);
+    await open('/payroll/2026-02/changes/2026-01');
+    const table = await screen.findByRole('table', { name: /Employees matched by employee ID/ });
+    const alpha = within(within(table).getByRole('row', { name: /Synthetic Alpha/ }));
+    const selected = alpha.getByRole('link', { name: 'Breakdown for Synthetic Alpha in 2026-02' });
+    const comparison = alpha.getByRole('link', { name: 'Breakdown for Synthetic Alpha in 2026-01' });
+    expect(selected).toHaveTextContent(/^2026-02$/);
+    expect(comparison).toHaveTextContent(/^2026-01$/);
+    expect(selected).toHaveAttribute('href', `/payroll/2026-02/employees/${A}`);
+    expect(table.textContent).not.toContain('Breakdown for');
   });
 });
