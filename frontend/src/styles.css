@@ -254,6 +254,9 @@ fieldset { border: 1px solid var(--rule); border-radius: var(--radius); margin: 
   .details > div { flex-wrap: nowrap; align-items: baseline; gap: var(--space-3); padding: 0.4rem 0; }
   .details dt { flex: 1 1 0; min-width: 0; overflow-wrap: anywhere; font-size: 0.92rem; }
   .details dd { flex: 0 0 auto; max-width: 55%; text-align: right; white-space: nowrap; }
+  /* a long value (a login email) wraps inside its row, as ordinary selectable text; dates and amounts in other rows stay on one line */
+  .details dd:has(> .wrap-value) { flex: 1 1 0; min-width: 0; max-width: none; white-space: normal; overflow-wrap: anywhere; }
+  .details > div:has(> dd > .wrap-value) dt { flex: 0 0 auto; white-space: nowrap; }
 }
 
 /* ---- Pay statement: the payslip comparison, the company comparison and the payroll run. A sheet of warm paper with deep-green text, a
