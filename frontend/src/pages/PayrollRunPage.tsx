@@ -38,13 +38,39 @@ function whoLabel(ids: string[], lines: PayrollEmployeeLine[]): string {
   }).join(', ');
 }
 
-function CheckItem({ check, lines }: { check: PayrollCheck; lines: PayrollEmployeeLine[] }) {
+/**
+ * Where to resolve a blocking check: another screen (a link, or a plain note when the signed-in role cannot open it) or a part of this
+ * page. "above" and "below" describe where that part really is: Run (with Recalculate) is above Readiness, Declarations are below it.
+ */
+const RESOLVE: Record<string, { to?: string; hash?: string; label: string; adminOnly?: boolean }> = {
+  PENDING_REQUESTS: { to: '/approvals', label: 'Review pending requests' },
+  SUBSTITUTES_SCHEDULED: { to: '/substitute-days', label: 'Schedule substitute days' },
+  CALENDAR: { to: '/calendar', label: 'Open the holiday calendar', adminOnly: true },
+  FORFEITURE_POLICY: { to: '/company/payroll', label: 'Open company payroll settings', adminOnly: true },
+  DECLARATION_MONTH_END_INPUTS: { hash: '#decl-h', label: 'Go to Declarations, below' },
+  DECLARATION_UNSUPPORTED_WAGE_ITEMS: { hash: '#decl-h', label: 'Go to Declarations, below' },
+  FRESH_FINGERPRINT: { hash: '#run-h', label: 'Go to Run, above, to recalculate' },
+};
+
+function ResolveHint({ code, role }: { code: string; role?: string }) {
+  const hint = RESOLVE[code];
+  if (!hint) return null;
+  if (hint.adminOnly && role !== 'ADMIN') return <div className="muted">An Admin resolves this.</div>;
+  return (
+    <div>
+      {hint.to ? <Link to={hint.to}>{hint.label}</Link> : <a href={hint.hash}>{hint.label}</a>}
+    </div>
+  );
+}
+
+function CheckItem({ check, lines, role }: { check: PayrollCheck; lines: PayrollEmployeeLine[]; role?: string }) {
   return (
     <li>
       <span className={`badge ${check.ok ? 'badge-supported' : 'badge-unsupported'}`}>{check.ok ? 'Met' : 'Blocking'}</span>{' '}
       <strong>{CHECK_TITLE[check.code] ?? check.code}</strong>
       <div>{plainText(check.message)}</div>
       {!check.ok && check.employees.length > 0 && <div className="muted">Affects: {whoLabel(check.employees, lines)}</div>}
+      {!check.ok && <ResolveHint code={check.code} role={role} />}
     </li>
   );
 }
@@ -154,6 +180,7 @@ export function PayrollRunPage() {
     [month],
   );
   const calc = useGuardedAction();
+  const [employeeQuery, setEmployeeQuery] = useState('');
   const isOfficer = user?.role === 'PAYROLL_OFFICER';
   const isAdmin = user?.role === 'ADMIN';
 
@@ -173,6 +200,8 @@ export function PayrollRunPage() {
   const r = readiness.data;
   const run = detail.data?.run ?? null;
   const lines = detail.data?.employees ?? [];
+  const needle = employeeQuery.trim().toLowerCase();
+  const visibleLines = needle ? lines.filter((l) => l.fullName.toLowerCase().includes(needle) || l.employeeNo.toLowerCase().includes(needle)) : lines;
   const check = (code: string) => r?.checks.find((c) => c.code === code);
   const hasRevision = check('RUN')?.ok === true;
   const draft = r?.runStatus === 'DRAFT';
@@ -185,7 +214,7 @@ export function PayrollRunPage() {
   }
 
   return (
-    <section>
+    <section className="pay-statement">
       <p><Link to="/payroll">← All payroll runs</Link></p>
       <div className="page-head"><h1>Payroll {month}</h1></div>
       <PaymentNotice />
@@ -235,7 +264,7 @@ export function PayrollRunPage() {
               Submission opens {when(r.submissionOpensAt)}; the payment window closes {when(r.windowClosesAt)}
               {r.registerDeadline ? `; wage register due ${r.registerDeadline}` : ''} (Asia/Kuala_Lumpur).
             </p>
-            <ul className="audit">{r.checks.map((c) => <CheckItem key={c.code} check={c} lines={lines} />)}</ul>
+            <ul className="audit">{r.checks.map((c) => <CheckItem key={c.code} check={c} lines={lines} role={user?.role} />)}</ul>
           </section>
 
           <section aria-labelledby="decl-h">
@@ -265,26 +294,35 @@ export function PayrollRunPage() {
           {lines.length > 0 && (
             <section aria-labelledby="emp-h">
               <h2 id="emp-h">Employees in this run</h2>
-              <table className="table">
+              <div className="field max-w-[28rem]">
+                <label htmlFor="run-employee-search">Find an employee by name or number</label>
+                <input id="run-employee-search" type="search" autoComplete="off" value={employeeQuery} onChange={(e) => setEmployeeQuery(e.target.value)} />
+                <span className="muted" role="status">
+                  {visibleLines.length === lines.length ? `${lines.length} employees. Run totals and the CSV always cover the whole run.`
+                    : `Showing ${visibleLines.length} of ${lines.length} employees. Run totals and the CSV still cover the whole run.`}
+                </span>
+              </div>
+              {visibleLines.length === 0 && <p className="state state-empty">No employee in this run matches that name or number.</p>}
+              {visibleLines.length > 0 && <table className="table table--stacked">
                 <thead>
                   <tr><th scope="col">No.</th><th scope="col">Name</th><th scope="col">Status</th><th scope="col">Gross</th><th scope="col">Net pay</th></tr>
                 </thead>
                 <tbody>
-                  {lines.map((l) => (
+                  {visibleLines.map((l) => (
                     <tr key={l.employeeId}>
-                      <td>{l.employeeNo}</td>
-                      <td><Link to={`/payroll/${month}/employees/${l.employeeId}`} aria-label={`Breakdown for ${l.fullName}`}>{l.fullName}</Link></td>
-                      <td>
+                      <td data-label="Number" className="whitespace-nowrap">{l.employeeNo}</td>
+                      <td data-label="Name"><Link to={`/payroll/${month}/employees/${l.employeeId}`} aria-label={`Breakdown for ${l.fullName}`}>{l.fullName}</Link></td>
+                      <td data-label="Status">
                         {l.status === 'BLOCKED'
                           ? <><span className="badge badge-unsupported">Blocked</span> {l.blockedReasonCode}</>
                           : <span className="badge badge-supported">Included</span>}
                       </td>
-                      <td>{l.gross != null ? money(l.gross) : '—'}</td>
-                      <td>{l.netPay != null ? money(l.netPay) : '—'}</td>
+                      <td data-label="Gross" className="whitespace-nowrap">{l.gross != null ? money(l.gross) : '—'}</td>
+                      <td data-label="Net pay" className="font-bold whitespace-nowrap">{l.netPay != null ? money(l.netPay) : '—'}</td>
                     </tr>
                   ))}
                 </tbody>
-              </table>
+              </table>}
             </section>
           )}
           {run && <PayrollRevisions key={`${run.status}-${run.displayedRevisionNo}`} month={month} />}

@@ -60,7 +60,10 @@ describe('Officer: submit', () => {
     const calls = mockApi(runRoutes(officer, state));
     const user = start('/payroll/2026-01');
     await signIn(user);
-    expect(await screen.findByText('Resolve the blocking readiness checks above before submitting.')).toBeInTheDocument();
+    const review = await screen.findByRole('link', { name: 'Review blocking checks' });
+    expect(review).toHaveAttribute('href', '#ready-h');
+    expect(document.getElementById('ready-h')).toHaveTextContent('Readiness');                  // the link's target is the readiness heading
+    expect(screen.queryByText(/blocking readiness checks above/)).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Submit for approval' })).toBeDisabled();
     expect(count(calls, 'POST /api/payroll/runs/2026-01/submit')).toBe(0);
   });

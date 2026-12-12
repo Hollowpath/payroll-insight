@@ -90,6 +90,38 @@ async function settledNav() {
   return screen.findByRole('navigation', { name: 'Main' });
 }
 
+describe('the account menu', () => {
+  it('holds who is signed in, the profile link and Sign out; Escape closes it and returns focus to its button', async () => {
+    mockApi({ 'POST /api/auth/login': loginAs(employee) });
+    const user = await signIn();
+    await settledNav();
+    const button = screen.getByRole('button', { name: /account menu/ });
+    expect(button).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('button', { name: 'Sign out' })).not.toBeInTheDocument();      // not in the header until opened
+    await user.click(button);
+    expect(button).toHaveAttribute('aria-expanded', 'true');
+    const group = screen.getByRole('group', { name: 'Account' });
+    expect(within(group).getByText(/Signed in as/)).toBeInTheDocument();
+    expect(within(group).getByRole('link', { name: 'My profile' })).toHaveAttribute('href', '/profile');
+    expect(within(group).getByRole('button', { name: 'Sign out' })).toBeInTheDocument();
+    await user.keyboard('{Tab}');
+    await user.keyboard('{Escape}');
+    expect(button).toHaveAttribute('aria-expanded', 'false');
+    expect(button).toHaveFocus();
+  });
+
+  it('closes when focus moves out of it, and offers no profile link to the Admin (who has no profile page)', async () => {
+    mockApi({ 'POST /api/auth/login': loginAs(admin) });
+    const user = await signIn();
+    await settledNav();
+    await user.click(screen.getByRole('button', { name: /account menu/ }));
+    const group = screen.getByRole('group', { name: 'Account' });
+    expect(within(group).queryByRole('link', { name: 'My profile' })).not.toBeInTheDocument();
+    await user.click(document.body);
+    expect(screen.queryByRole('group', { name: 'Account' })).not.toBeInTheDocument();
+  });
+});
+
 describe('the Menu disclosure for narrow screens', () => {
   it('is a labelled button that controls the Main navigation, toggles aria-expanded, and closes on Escape with focus returned', async () => {
     mockApi({ 'POST /api/auth/login': loginAs(employee) });
@@ -104,7 +136,7 @@ describe('the Menu disclosure for narrow screens', () => {
     await user.keyboard('{Escape}');
     expect(menu).toHaveAttribute('aria-expanded', 'false');
     expect(menu).toHaveFocus();
-    expect(screen.getByRole('button', { name: 'Sign out' })).toBeInTheDocument();          // account actions stay reachable
+    expect(screen.getByRole('button', { name: /account menu/ })).toBeInTheDocument();          // account actions stay reachable
   });
 
   it('closes when the link for the page already open is activated, by mouse or keyboard, and focus stays on the visible Menu button', async () => {
@@ -260,6 +292,7 @@ describe('switching accounts after sign-out', () => {
     await visit('/employees/e7');
     expect(await screen.findByRole('heading', { name: marker })).toBeInTheDocument();
 
+    await user.click(await screen.findByRole('button', { name: /account menu/ }));
     // Record every DOM state from sign-out until the next user's home page is showing.
     const snapshots: string[] = [];
     const observer = new MutationObserver(() => snapshots.push(document.body.textContent ?? ''));
@@ -287,6 +320,7 @@ describe('switching accounts after sign-out', () => {
     const user = renderApp();
     await submitLogin(user, 'employee.a@example.invalid');
     expect(await screen.findByRole('heading', { name: 'My profile' })).toBeInTheDocument();
+    await user.click(await screen.findByRole('button', { name: /account menu/ }));
     await user.click(screen.getByRole('button', { name: 'Sign out' }));
     await screen.findByRole('heading', { name: 'Sign in' });
     await submitLogin(user, 'admin@example.invalid');

@@ -235,6 +235,46 @@ describe('run readiness and blocking reasons', () => {
     expect(within(blockedRow).getAllByText('—')).toHaveLength(2);
   });
 
+  it('points each blocking check to where it is resolved, and says whether that is above or below', async () => {
+    base(admin);
+    const user = start('/payroll/2026-01');
+    await signIn(user);
+    const section = (await screen.findByRole('heading', { name: 'Readiness' })).closest('section')!;
+    const declarations = within(section).getAllByRole('link', { name: 'Go to Declarations, below' });
+    expect(declarations).toHaveLength(2);
+    declarations.forEach((a) => expect(a).toHaveAttribute('href', '#decl-h'));
+    expect(document.getElementById('decl-h')).not.toBeNull();                       // the target exists, and is below the readiness list
+    expect(section.compareDocumentPosition(document.getElementById('decl-h')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(within(section).queryByRole('link', { name: /to recalculate/ })).not.toBeInTheDocument();   // that check is met, so no hint
+  });
+
+  it('gives the Officer a plain note, not a link, for a check only an Admin can resolve', async () => {
+    base(officer, { 'GET /api/payroll/runs/2026-01/readiness': () => ({ status: 200, body: readiness({}, [check('CALENDAR', false, 'The 2026 holiday calendar is not complete.')]) }) });
+    const user = start('/payroll/2026-01');
+    await signIn(user);
+    const section = (await screen.findByRole('heading', { name: 'Readiness' })).closest('section')!;
+    expect(within(section).getByText('An Admin resolves this.')).toBeInTheDocument();
+    expect(within(section).queryByRole('link', { name: 'Open the holiday calendar' })).not.toBeInTheDocument();
+  });
+
+  it('finds an employee by name or number without changing the run totals, and says when nothing matches', async () => {
+    base(admin);
+    const user = start('/payroll/2026-01');
+    await signIn(user);
+    const table = (await screen.findByRole('heading', { name: 'Employees in this run' })).closest('section')!;
+    expect(within(table).getAllByRole('row')).toHaveLength(3);                       // header and both employees
+    const totalBefore = screen.getByText('Net pay (included)').nextElementSibling!.textContent;
+    await user.type(within(table).getByLabelText('Find an employee by name or number'), 'emp-0002');
+    expect(within(table).getAllByRole('row')).toHaveLength(2);
+    expect(within(table).getByText('Synthetic Employee')).toBeInTheDocument();
+    expect(within(table).getByRole('status')).toHaveTextContent('Showing 1 of 2 employees. Run totals and the CSV still cover the whole run.');
+    expect(screen.getByText('Net pay (included)').nextElementSibling!.textContent).toBe(totalBefore);
+    await user.clear(within(table).getByLabelText('Find an employee by name or number'));
+    await user.type(within(table).getByLabelText('Find an employee by name or number'), 'nobody');
+    expect(within(table).getByText('No employee in this run matches that name or number.')).toBeInTheDocument();
+    expect(within(table).queryByRole('table')).not.toBeInTheDocument();
+  });
+
   it('says so when every check is met', async () => {
     base(admin, { 'GET /api/payroll/runs/2026-01/readiness': () => ({ status: 200, body: readiness({ ready: true }, [check('RUN', true, 'ok')]) }) });
     const user = start('/payroll/2026-01');
