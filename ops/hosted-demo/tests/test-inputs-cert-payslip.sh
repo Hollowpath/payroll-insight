@@ -102,5 +102,39 @@ out="$(verify_payslips "$TMP/rows-bad" "$R")"; rc=$?; [ $rc -ne 0 ] && echo "$ou
 : > "$TMP/rows-empty"; out="$(verify_payslips "$TMP/rows-empty" "$R")"; rc=$?; [ $rc -eq 0 ] && echo "$out" | grep -q 'ready_rows=0' && ok "no READY rows is a pass with zero rows (the report says so)" || bad "empty: $out"
 yes_ "the query reads only READY rows, as the application does" 'echo "$ROWS_SQL" | grep -q "status = .READY."'
 
+echo "=== D. the isolated synthetic rehearsal (REHEARSAL=yes) is allowed only for the domain-free restricted launch"
+DL="DEMO_DEADLINE_UTC=$(iso $((NOW+43200)))"
+LOCALCA="DEMO_HOST=hr-demo.test ALLOWED_HTTPS_CIDR=203.0.113.7/32 CERT_METHOD=local-ca CERT_DIR=/x LOCAL_CA_CERT=/y"
+chk "REHEARSAL=yes on the local-ca launch (reserved name, /32) is accepted" 0 "$DL" $LOCALCA REHEARSAL=yes
+chk "REHEARSAL=no or unset changes nothing" 0 "$DL" REHEARSAL=no
+chk "REHEARSAL=yes with a public-certificate launch (dns01-file) is refused" 1 "$DL" REHEARSAL=yes; echo "$LAST" | grep -q "domain-free restricted launch" && ok "...and says why" || bad "message: $LAST"
+chk "REHEARSAL=yes with http01 is refused" 1 "$DL" CERT_METHOD=http01 ACME_EMAIL=a@example.invalid CERTBOT_IMAGE=x ALLOW_PORT80_WINDOW=yes REHEARSAL=yes
+chk "REHEARSAL=yes with a name that is not reserved is refused (local-ca itself refuses it)" 1 "$DL" DEMO_HOST=hr-demo.example.org ALLOWED_HTTPS_CIDR=203.0.113.7/32 CERT_METHOD=local-ca CERT_DIR=/x LOCAL_CA_CERT=/y REHEARSAL=yes
+chk "REHEARSAL=yes with a /24 instead of one viewer's /32 is refused" 1 "$DL" DEMO_HOST=hr-demo.test ALLOWED_HTTPS_CIDR=203.0.113.0/24 CERT_METHOD=local-ca CERT_DIR=/x LOCAL_CA_CERT=/y REHEARSAL=yes
+chk "any other REHEARSAL value is refused" 1 "$DL" $LOCALCA REHEARSAL=maybe
+echo "--- the host's offset calculation (business = real + offset)"
+eval "$(sed -n '/^rehearsal_offset()/,/^}/p' "$OPS/host-stages.sh")"
+RN=1798761600; X="$(date -u -d 2026-01-30T11:00:00Z +%s)"
+yes_ "a past target (the end of January, +08:00) gives a negative offset of exactly now minus target" '[ "$(rehearsal_offset 2026-01-30T19:00:00+08:00 $RN)" = "-PT$((RN - X))S" ]'
+yes_ "the same instant written in Z gives the same offset" '[ "$(rehearsal_offset 2026-01-30T11:00:00Z $RN)" = "-PT$((RN - X))S" ]'
+yes_ "a future target gives a positive PT offset" '[ "$(rehearsal_offset 2027-02-01T00:00:00Z $RN)" = "PT$(( $(date -u -d 2027-02-01T00:00:00Z +%s) - RN ))S" ]'
+yes_ "the result is a well-formed ISO-8601 duration the application accepts" '[[ "$(rehearsal_offset 2026-02-27T19:00:00+08:00 $RN)" =~ ^-?PT[0-9]+S$ ]]'
+for bad_t in "" "2026-01-30" "2026-01-30 19:00:00" "tomorrow" "2026-13-45T19:00:00Z" "2026-01-30T19:00:00+0800" "2026-01-30T19:00:00;rm"; do
+  yes_ "a malformed target is refused: '$bad_t'" '! rehearsal_offset "$bad_t" $RN >/dev/null 2>&1'
+done
+yes_ "a target more than 400 days away is refused (code 2)" 'rehearsal_offset 2024-01-01T00:00:00Z $RN >/dev/null 2>&1; [ $? -eq 2 ]'
+
+echo "=== E. optional features are off by default and validated: DOCUMENTS_WORKER and EXPLANATIONS=bedrock-mantle"
+DL="DEMO_DEADLINE_UTC=$(iso $((NOW+43200)))"
+chk "neither is set: accepted (both features stay off)" 0 "$DL"
+chk "DOCUMENTS_WORKER=yes is accepted" 0 "$DL" DOCUMENTS_WORKER=yes
+chk "DOCUMENTS_WORKER=maybe is refused" 1 "$DL" DOCUMENTS_WORKER=maybe
+chk "EXPLANATIONS=bedrock-mantle with the defaults (eu-west-2, openai.gpt-oss-20b) is accepted" 0 "$DL" EXPLANATIONS=bedrock-mantle
+chk "EXPLANATIONS=bedrock-mantle with an explicit region and model is accepted" 0 "$DL" EXPLANATIONS=bedrock-mantle BEDROCK_REGION=eu-west-1 BEDROCK_MODEL_ID=openai.gpt-oss-120b
+chk "EXPLANATIONS=sqs is refused (SQS is a separate verification item, not wired into the launch)" 1 "$DL" EXPLANATIONS=sqs; echo "$LAST" | grep -q "separate verification item" && ok "...and says why" || bad "message: $LAST"
+chk "EXPLANATIONS=yes is refused" 1 "$DL" EXPLANATIONS=yes
+chk "a malformed region is refused" 1 "$DL" EXPLANATIONS=bedrock-mantle "BEDROCK_REGION=eu west 2"
+chk "a malformed model id is refused" 1 "$DL" EXPLANATIONS=bedrock-mantle 'BEDROCK_MODEL_ID=bad;id'
+
 echo; echo "inputs/cert/payslip tests: $PASSES passed, $FAILS failed"
 [ "$FAILS" -eq 0 ]

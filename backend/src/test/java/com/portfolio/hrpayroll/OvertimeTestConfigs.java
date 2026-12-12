@@ -25,14 +25,21 @@ final class OvertimeTestConfigs {
         // Tuesday 2026-08-18, 12:00 in Kuala Lumpur.
         static final Instant DEFAULT = Instant.parse("2026-08-18T04:00:00Z");
         private volatile Instant now = DEFAULT;
+        /** When set (the rehearsal tests), the application's business time comes from this clock instead of {@code now}. */
+        private volatile Clock delegate;
 
         void set(Instant instant) {
             this.now = instant;
         }
 
+        /** Routes the business clock through another clock (a RehearsalClock); {@code null} restores the plain test clock. */
+        void use(Clock other) {
+            this.delegate = other;
+        }
+
         @Override public ZoneId getZone() { return ZoneOffset.UTC; }
-        @Override public Clock withZone(ZoneId zone) { return Clock.fixed(now, zone); }
-        @Override public Instant instant() { return now; }
+        @Override public Clock withZone(ZoneId zone) { return Clock.fixed(instant(), zone); }
+        @Override public Instant instant() { Clock d = delegate; return d != null ? d.instant() : now; }
     }
 
     @TestConfiguration

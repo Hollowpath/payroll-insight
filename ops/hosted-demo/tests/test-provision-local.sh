@@ -45,6 +45,7 @@ run_case() { # label  [ENV=value ...]  -> OUT (stdout+stderr), REPORT (report-pr
   (
     export CT W; H="$HD"; E="$c/E"; OPT="$c/opt"; DOCS="$c/docs"; BUCKET=b; REGION=ap-southeast-1; DB_HOST=db.synthetic.invalid; DEMO_HOST=hr-demo.test; STAGE=provision; CADIR="$c/ca"
     . "${PROBE_LIB:-$REH/probe-lib.sh}"; . "$fn"
+    DEADLINE_EPOCH="$(sed -n 's/^DEADLINE_EPOCH=//p' "$HD/run.env")"   # the real host script sources run.env at its top
     for kv in "$@"; do export "$kv"; done
     # ---- stand-ins for the edges only ----
     dpsql() { local ef="$1"; shift; local u d; u="$(sed -n 's/^PGUSER=//p' "$ef")"; d="$(sed -n 's/^PGDATABASE=//p' "$ef")"
@@ -72,6 +73,8 @@ CREATE TABLE flyway_schema_history (version text, success boolean);
 INSERT INTO flyway_schema_history SELECT g::text, true FROM generate_series(1, 18) g;
 CREATE ROLE hrpayroll_app LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD :'ap';
 SQL
+          # a rehearsal run's database also has the application's REAL V22 migration (the marker table; SELECT only for the runtime role)
+          if [ "${REHEARSAL:-}" = yes ]; then docker exec -i -e PGDATABASE=hrpayroll "$CT" psql -U "$mu" -v ON_ERROR_STOP=1 -q < "$OPS/../../backend/src/main/resources/db/migration/V22__rehearsal_marker.sql" >/dev/null; fi
           echo "migrate: done"; if [ "${STUB_LEAK:-}" = mig ]; then echo "debug: $(v HOSTED_MIGRATION_PASSWORD)"; fi;;
         provision-maintenance) docker exec -i -e PGDATABASE=hrpayroll "$CT" psql -U "$mu" -v ON_ERROR_STOP=1 -q -v mp="$(v MAINT_DB_PASSWORD)" >/dev/null <<'SQL'
 CREATE ROLE hrpayroll_maint LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD :'mp';
@@ -109,6 +112,19 @@ yes_ "no statement text appears in the stage output or the report" '[ "$(stateme
 OK_OUT="$OUT"; [ -n "${SHOW_OUT:-}" ] && printf "%s
 " "$OUT" | tail -${SHOW_OUT} | cut -c1-300; [ -n "${ONLY_FIRST:-}" ] && { echo "(stopped after case 1: ONLY_FIRST)"; exit 0; }
 
+yes_ "an ordinary run's stack environment has no rehearsal profile, setting or run id" '! grep -qE "REHEARSAL|HOSTED_PROFILES" "$W/ok/E/stack.env"'
+echo "=== 1b. a rehearsal run: the marker is written with the migration role and the runtime role can only read it"
+run_case reh REHEARSAL=yes REHEARSAL_RUN_ID=rehearsal-it-002
+yes_ "no FAIL line; the marker exists for this run, and the runtime role can read it and cannot insert, update or delete" '! printf "%s\n" "$REPORT" | grep -q "^FAIL" && printf "%s\n" "$REPORT" | grep -q "^PASS rehearsal marker for this run exists" && printf "%s\n" "$REPORT" | grep -q "^PASS the runtime role can read the rehearsal marker and cannot write it"'
+yes_ "the rehearsal stack environment names the rehearsal profile, the run id, the enabled flag and a harmless PT0S start offset" 'f="$W/reh/E/stack.env"; grep -q "^HOSTED_PROFILES=hosted,rehearsal\$" "$f" && grep -q "^APP_REHEARSAL_RUN_ID=rehearsal-it-002\$" "$f" && grep -q "^APP_REHEARSAL_TIME_ENABLED=true\$" "$f" && grep -q "^APP_REHEARSAL_TIME_OFFSET=PT0S\$" "$f"'
+yes_ "no secret value appears in the rehearsal run's output or report" '[ "$(leaks)" = 0 ]'
+yes_ "an ordinary run's stack environment keeps the explanation feature off: no Bedrock or worker setting, and the PDF worker is explicitly false" '! grep -q "HRPAYROLL_EXPLANATION" "$W/ok/E/stack.env" && grep -q "^HRPAYROLL_DOCUMENTS_WORKER_ENABLED=false\$" "$W/ok/E/stack.env"'
+echo "=== 1c. optional features requested at launch: PDF worker and Bedrock Mantle over PostgreSQL delivery"
+run_case feat DOCUMENTS_WORKER=yes EXPLANATIONS=bedrock-mantle BEDROCK_REGION=eu-west-2 BEDROCK_MODEL_ID=openai.gpt-oss-20b
+yes_ "no FAIL line when the optional features are requested" '! printf "%s\n" "$REPORT" | grep -q "^FAIL"'
+yes_ "stack.env enables the PDF worker and exactly the Mantle settings (worker, Bedrock, region, model, api=mantle, delivery=postgres) and nothing else" 'f="$W/feat/E/stack.env"; grep -q "^HRPAYROLL_DOCUMENTS_WORKER_ENABLED=true\$" "$f" && grep -q "^HRPAYROLL_EXPLANATION_WORKER_ENABLED=true\$" "$f" && grep -q "^HRPAYROLL_EXPLANATION_BEDROCK_ENABLED=true\$" "$f" && grep -q "^HRPAYROLL_EXPLANATION_BEDROCK_REGION=eu-west-2\$" "$f" && grep -q "^HRPAYROLL_EXPLANATION_BEDROCK_MODEL_ID=openai.gpt-oss-20b\$" "$f" && grep -q "^HRPAYROLL_EXPLANATION_BEDROCK_API=mantle\$" "$f" && grep -q "^HRPAYROLL_EXPLANATION_DELIVERY_MODE=postgres\$" "$f" && [ "$(grep -c "^HRPAYROLL_EXPLANATION" "$f")" = 6 ] && ! grep -qiE "SQS|QUEUE|AWS_ACCESS|AWS_SECRET|API_KEY" "$f"'
+run_case badfeat EXPLANATIONS=bedrock-mantle "BEDROCK_REGION=not a region" BEDROCK_MODEL_ID=openai.gpt-oss-20b
+yes_ "an invalid region stops the provision stage with a FAIL line and writes no stack.env" 'printf "%s\n" "$REPORT" | grep -q "^FAIL the explanation settings are invalid" && [ ! -e "$W/badfeat/E/stack.env" ]'
 echo "=== 2. the first live run's two failures, reproduced and kept fail-closed"
 run_case nocanary TEST_DROP_CANARY=yes
 yes_ "a missing probe value fails closed: INCONCLUSIVE (no-secrets), 4 of 5 readable, label 'canary' named (a label, never a value)" 'printf "%s\n" "$REPORT" | grep -q "^FAIL pg_stat_statements INCONCLUSIVE (no-secrets) -- only 4 of 5 secrets were readable" && printf "%s\n" "$REPORT" | grep -q "unreadable: canary"'

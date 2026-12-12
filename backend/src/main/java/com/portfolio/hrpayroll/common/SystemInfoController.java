@@ -14,14 +14,16 @@ import org.springframework.web.bind.annotation.RestController;
 
 /**
  * Clock disclosure for the signed-in user. It reports whether the business date is a local demonstration offset and, if
- * so, the business date and time. It never exposes the operational (real) clock, the configured offset or any secret.
+ * so, the business date and time. It never exposes the operational (real) clock, the configured offset or any secret, EXCEPT during an isolated synthetic
+ * rehearsal (RehearsalClock), where it shows the business time, the real time and the rehearsal's real-time end so no screen can be mistaken for real time.
  */
 @RestController
 @RequestMapping("/api/system")
 @Tag(name = "System")
 class SystemInfoController {
     /** Safe fields only. {@code businessNow} and {@code businessDate} are null unless demo time is active. */
-    record SystemInfo(String timeZone, boolean demoTimeActive, Instant businessNow, LocalDate businessDate) {}
+    record SystemInfo(String timeZone, boolean demoTimeActive, Instant businessNow, LocalDate businessDate,
+                      boolean rehearsalActive, Instant realNow, Instant rehearsalExpiresAt) {}
 
     /** A real offset is shown as demo time only when it exceeds clock jitter between two reads. */
     private static final Duration ACTIVE_THRESHOLD = Duration.ofSeconds(5);
@@ -41,9 +43,14 @@ class SystemInfoController {
     @Operation(summary = "Business-clock disclosure (any signed-in user)",
             description = "demoTimeActive is true only when the business date is a local demonstration offset from real time.")
     SystemInfo info() {
+        if (clock instanceof RehearsalClock rehearsal) {
+            // The isolated synthetic rehearsal discloses BOTH clocks and its real-time end, on every page. Synthetic data only.
+            return new SystemInfo(CompanyTime.ZONE.getId(), false, clock.instant(), companyTime.today(), true,
+                    operational.clock().instant(), rehearsal.expiresAt());
+        }
         Duration difference = Duration.between(operational.clock().instant(), clock.instant()).abs();
         boolean active = difference.compareTo(ACTIVE_THRESHOLD) > 0;
         return new SystemInfo(CompanyTime.ZONE.getId(), active, active ? clock.instant() : null,
-                active ? companyTime.today() : null);
+                active ? companyTime.today() : null, false, null, null);
     }
 }

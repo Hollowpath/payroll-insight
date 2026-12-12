@@ -39,6 +39,7 @@ START_EPOCH="$(date -u +%s)"
 # power-off timer use this one instant.
 DEADLINE_EPOCH="$DEMO_DEADLINE_EPOCH"; DEADLINE_UTC="$DEMO_DEADLINE_UTC"; EXPIRES_BY="$DEADLINE_UTC"
 rec ACCOUNT_ID "$ACCOUNT_ID"; rec START_EPOCH "$START_EPOCH"; rec DEADLINE_EPOCH "$DEADLINE_EPOCH"; rec DEADLINE_UTC "$DEADLINE_UTC"; rec EXPIRES_BY "$EXPIRES_BY"
+if [ "${REHEARSAL:-}" = yes ]; then rec REHEARSAL_USED yes; rec REHEARSAL_RUN_ID "$RUN_ID"; fi   # the host's provision stage writes the database marker from these
 rec DEMO_HOST_NAME "$DEMO_HOST"; rec HTTPS_CIDR "$ALLOWED_HTTPS_CIDR"; rec CERT_METHOD_USED "$CERT_METHOD"; rec URL_ORIGIN "https://$DEMO_HOST"; rec HOST_TYPE_USED "$HOST_TYPE"
 printf 'run %s\nteardown deadline (UTC) %s\nteardown deadline (local) %s\nhost name %s\nHTTPS allowed from %s\n' "$RUN_ID" "$DEADLINE_UTC" "$(date -d "@$DEADLINE_EPOCH" '+%Y-%m-%d %H:%M:%S %z')" "$DEMO_HOST" "$ALLOWED_HTTPS_CIDR" > "$RUN_DIR/DEADLINE.txt"
 echo "################################################################################"
@@ -94,7 +95,10 @@ awsr s3 cp "$(lp "$ROOT_DIR/hosted/proxy.conf")" "s3://$BUCKET/deploy/proxy.conf
 
 write_run_env() { # names and ids only; uploaded twice (early for the certificate stages, complete once the database exists)
   { echo "REGION=$REGION"; echo "DB_ID=$DB_ID"; echo "BUCKET=$BUCKET"; echo "ENGINE_VERSION=$ENGINE_VERSION"; echo "DEMO_HOST=$DEMO_HOST"
-    echo "DATA_VOLUME_ID=${DATA_VOLUME_ID:-}"; echo "DEADLINE_EPOCH=$DEADLINE_EPOCH"; [ -z "${DB_HOST:-}" ] || echo "DB_HOST=$DB_HOST"; } > "$RUN_DIR/run.env"
+    echo "DATA_VOLUME_ID=${DATA_VOLUME_ID:-}"; echo "DEADLINE_EPOCH=$DEADLINE_EPOCH"; [ -z "${DB_HOST:-}" ] || echo "DB_HOST=$DB_HOST"
+    echo "DOCUMENTS_WORKER=${DOCUMENTS_WORKER_USED:-no}"; echo "EXPLANATIONS=${EXPLANATIONS_USED:-no}"
+    [ "${EXPLANATIONS_USED:-no}" != bedrock-mantle ] || { echo "BEDROCK_REGION=$BEDROCK_REGION"; echo "BEDROCK_MODEL_ID=$BEDROCK_MODEL_ID"; }
+    echo "REHEARSAL=${REHEARSAL_USED:-no}"; [ "${REHEARSAL_USED:-no}" != yes ] || echo "REHEARSAL_RUN_ID=$REHEARSAL_RUN_ID"; } > "$RUN_DIR/run.env"
   awsr s3 cp "$(lp "$RUN_DIR/run.env")" "s3://$BUCKET/runner/run.env" --only-show-errors
 }
 
@@ -103,11 +107,21 @@ say "IAM role and instance profile for the host (SSM, read the bucket, write rep
 cat > "$RUN_DIR/trust.json" <<'EOF'
 {"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"Service":"ec2.amazonaws.com"},"Action":"sts:AssumeRole"}]}
 EOF
+# Optional Bedrock Mantle explanations: one more statement, ONLY when EXPLANATIONS=bedrock-mantle (docs/hosted-demo-runbook.md, section 21). CreateInference on the region's projects,
+# as in AWS's AmazonBedrockMantleInferenceAccess managed policy; no queue, no other Bedrock action, no bearer-token action.
+MANTLE_STMT=""; IMDS_HOPS=""
+if [ "${EXPLANATIONS:-}" = bedrock-mantle ]; then
+  MANTLE_STMT=",
+ {\"Effect\":\"Allow\",\"Action\":[\"bedrock-mantle:CreateInference\"],\"Resource\":\"arn:aws:bedrock-mantle:$BEDROCK_REGION:$ACCOUNT_ID:project/*\"}"
+  IMDS_HOPS=",HttpPutResponseHopLimit=2"     # the backend runs in a container: with IMDSv2 required, one hop would not reach the instance role (AWS EC2 guide)
+  rec EXPLANATIONS_USED bedrock-mantle; rec BEDROCK_REGION "$BEDROCK_REGION"; rec BEDROCK_MODEL_ID "$BEDROCK_MODEL_ID"
+fi
+[ "${DOCUMENTS_WORKER:-}" != yes ] || rec DOCUMENTS_WORKER_USED yes
 cat > "$RUN_DIR/inline.json" <<EOF
 {"Version":"2012-10-17","Statement":[
  {"Effect":"Allow","Action":["s3:GetObject"],"Resource":"arn:aws:s3:::$BUCKET/*"},
  {"Effect":"Allow","Action":["s3:PutObject"],"Resource":"arn:aws:s3:::$BUCKET/reports/*"},
- {"Effect":"Allow","Action":["s3:ListBucket"],"Resource":"arn:aws:s3:::$BUCKET"}]}
+ {"Effect":"Allow","Action":["s3:ListBucket"],"Resource":"arn:aws:s3:::$BUCKET"}$MANTLE_STMT]}
 EOF
 awsr iam create-role --role-name "$ROLE_NAME" --assume-role-policy-document "$(fileurl "$RUN_DIR/trust.json")" --tags "Key=Project,Value=$PROJECT" "Key=RunId,Value=$RUN_ID" >/dev/null
 rec ROLE_CREATED "$ROLE_NAME"
@@ -147,7 +161,7 @@ for i in $(seq 1 12); do
   if INSTANCE="$(awsr ec2 run-instances --image-id "$AMI_ID" --instance-type "$HOST_TYPE" --count 1 \
       --network-interfaces "DeviceIndex=0,SubnetId=$SUBNET_PUB,Groups=$SG_RUNNER,AssociatePublicIpAddress=true,DeleteOnTermination=true" \
       --block-device-mappings 'DeviceName=/dev/xvda,Ebs={VolumeSize=10,VolumeType=gp3,DeleteOnTermination=true,Encrypted=true}' \
-      --iam-instance-profile "Name=$PROFILE_NAME" --metadata-options HttpTokens=required,HttpEndpoint=enabled \
+      --iam-instance-profile "Name=$PROFILE_NAME" --metadata-options "HttpTokens=required,HttpEndpoint=enabled$IMDS_HOPS" \
       --instance-initiated-shutdown-behavior terminate --user-data "$(fileurl "$RUN_DIR/userdata.sh")" \
       --tag-specifications "$(tag_spec instance "$NAME-host")" "$(tag_spec volume "$NAME-host")" \
       --query 'Instances[0].InstanceId' --output text 2>"$RUN_DIR/run-instances.err")"; then break; fi

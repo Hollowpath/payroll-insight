@@ -276,6 +276,10 @@ export interface SystemInfo {
   demoTimeActive: boolean;
   businessNow?: string | null;
   businessDate?: string | null;
+  /** True only during an isolated synthetic hosted rehearsal; then the real time and the rehearsal's real-time end are present too. */
+  rehearsalActive?: boolean;
+  realNow?: string | null;
+  rehearsalExpiresAt?: string | null;
 }
 
 export interface AllocationRow {

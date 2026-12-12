@@ -41,11 +41,15 @@ case "$a" in
   *"list-attached-role-policies"*) echo 1 ;;
   *"describe-route-tables"*"Routes[?DestinationCidrBlock"*) echo igw-t0001 ;;
   *"get-console-output"*) printf 'boot ok\namazon-ssm-agent: register failed token=SECRETTOKEN123 at 203.0.113.9\ndocker: not started\n' ;;
-  *"ssm send-command"*) [ "$sc" = send-refused ] && { echo "AccessDenied: ssm:SendCommand" >&2; exit 254; }; kind_of > "$FAKE_DIR/lastkind"; echo cmd-0001 ;;
+  *"ssm send-command"*) [ "$sc" = send-refused ] && { echo "AccessDenied: ssm:SendCommand" >&2; exit 254; }; kind_of > "$FAKE_DIR/lastkind"
+      k0="$(cat "$FAKE_DIR/lastkind")"   # FAKE_FAIL_ONCE=<stage>: the first run of that stage fails, the next one succeeds
+      if [ "${FAKE_FAIL_ONCE:-}" = "$k0" ]; then n="$(cat "$FAKE_DIR/once-n" 2>/dev/null || echo 0)"; echo $((n+1)) > "$FAKE_DIR/once-n"; if [ "$n" -eq 0 ]; then : > "$FAKE_DIR/failnow"; else rm -f "$FAKE_DIR/failnow"; fi; fi
+      echo cmd-0001 ;;
   *"get-command-invocation"*"--query Status"*)
+      [[ "$sc" == *ssm-running* ]] && { echo InProgress; exit 0; }   # the remote command never finishes (for the interruption test)
       k="$(cat "$FAKE_DIR/lastkind" 2>/dev/null)"
       if [ "$k" = ready ]; then case "$sc" in ready-fails) echo Failed;; *) echo Success;; esac
-      elif [ "${FAKE_FAIL_STAGE:-}" = "$k" ]; then echo Failed; else echo Success; fi ;;
+      elif [ "${FAKE_FAIL_STAGE:-}" = "$k" ] || { [ "${FAKE_FAIL_ONCE:-}" = "$k" ] && [ -f "$FAKE_DIR/failnow" ]; }; then echo Failed; else echo Success; fi ;;
   *"get-command-invocation"*"StandardOutputContent"*)
       k="$(cat "$FAKE_DIR/lastkind" 2>/dev/null)"
       if [ "$k" = ready ]; then
@@ -54,7 +58,7 @@ case "$a" in
           ready-nocompose) printf 'PASS session manager command ran (user root, x86_64)\nPASS docker daemon answers (server 25.0)\nFAIL docker compose plugin missing\n' ;;
           *) printf 'PASS session manager command ran (user root, x86_64)\nPASS docker daemon answers (server 25.0)\nPASS docker compose plugin present (v2)\nPASS staged images/migrate.tar.gz: readable\n' ;;
         esac
-      elif [ "${FAKE_FAIL_STAGE:-}" = "$k" ]; then printf 'PASS stage %s started\nFAIL stage %s did not complete\n' "$k" "$k"
+      elif [ "${FAKE_FAIL_STAGE:-}" = "$k" ] || { [ "${FAKE_FAIL_ONCE:-}" = "$k" ] && [ -f "$FAKE_DIR/failnow" ]; }; then printf 'PASS stage %s started\nFAIL stage %s did not complete\n' "$k" "$k"
       else printf 'PASS stage %s ran\n' "$k"; fi ;;
   *"get-command-invocation"*"StandardErrorContent"*) echo "host-side stderr line" ;;
   *"rds create-db-instance"*) : > "$FAKE_DIR/rds_created"; rm -f "$FAKE_DIR/rds_deleted"; id="$(sed -E 's/.*--db-instance-identifier ([^ ]+).*/\1/' <<<"$a")"; echo "db-FAKERESOURCE arn:aws:rds:ap-southeast-1:123456789012:db:$id" ;;
@@ -81,9 +85,14 @@ case "$a" in
       fi
       echo "ap-southeast-1_Tpool01" ;;
   *"create-managed-login-branding"*) echo "11111111-2222-3333-4444-555555555555" ;;
-  *"cognito-idp admin-get-user"*) echo "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee" ;;
+  *"cognito-idp admin-get-user"*) case "$a" in *demo-officer*) echo "bbbbbbbb-bbbb-cccc-dddd-eeeeeeeeeeee" ;; *demo-employee*) echo "cccccccc-bbbb-cccc-dddd-eeeeeeeeeeee" ;; *) echo "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee" ;; esac ;;
   *"cognito-idp list-user-pools"*) : ;;
-  *"s3api head-object"*) if [ "$sc" = tls-lingers ] && [[ "$a" == *"secrets/tls/"* ]]; then echo 100; else echo "An error occurred (404) when calling the HeadObject operation: Not Found" >&2; exit 254; fi ;;
+  *"s3api head-object"*)
+      if [ "$sc" = tls-lingers ] && [[ "$a" == *"secrets/tls/"* ]]; then echo 100
+      elif [ "$sc" = officer-lingers ] && [[ "$a" == *"secrets/officer.env"* ]]; then echo 100
+      elif [[ "$sc" == *head-inconclusive* ]] && [[ "$a" == *"secrets/officer.env"* ]]; then echo "An error occurred (403) when calling the HeadObject operation: Forbidden" >&2; exit 254
+      else echo "An error occurred (404) when calling the HeadObject operation: Not Found" >&2; exit 254; fi ;;
+  *"s3 rm"*) if [[ "$sc" == *s3rm-fails* ]] && [[ "$a" == *"secrets/officer.env"* ]]; then echo "AccessDenied: s3:DeleteObject" >&2; exit 254; fi ;;
   *) : ;;
 esac
 exit 0

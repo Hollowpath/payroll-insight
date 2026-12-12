@@ -78,6 +78,11 @@ public class GlobalExceptionHandler {
         return ResponseEntity.status(HttpStatus.METHOD_NOT_ALLOWED).headers(ex.getHeaders()).body(p);
     }
 
+    @ExceptionHandler(RehearsalExpiredException.class)
+    ResponseEntity<ProblemDetail> rehearsalExpired(RehearsalExpiredException ex) {
+        return respond(problem(HttpStatus.SERVICE_UNAVAILABLE, "Rehearsal ended", ex.getMessage(), null));
+    }
+
     @ExceptionHandler(ConflictException.class)
     ResponseEntity<ProblemDetail> conflict(ConflictException ex) {
         return respond(problem(HttpStatus.CONFLICT, "Conflict", ex.getMessage(), ex.fieldErrors()));

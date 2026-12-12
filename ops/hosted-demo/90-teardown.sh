@@ -79,6 +79,8 @@ if [ -z "$POOL" ] || [ "$POOL" = None ]; then echo "gone  no Cognito pool"; else
   [ -z "${COGNITO_BRANDING_ID:-}" ] || try "managed login branding" awsr cognito-idp delete-managed-login-branding --user-pool-id "$POOL" --managed-login-branding-id "$COGNITO_BRANDING_ID" || true
   [ -z "${COGNITO_CLIENT_ID:-}" ] || try "app client" awsr cognito-idp delete-user-pool-client --user-pool-id "$POOL" --client-id "$COGNITO_CLIENT_ID" || true
   [ -z "${COGNITO_USER_NAME:-}" ] || try "user $COGNITO_USER_NAME" awsr cognito-idp admin-delete-user --user-pool-id "$POOL" --username "$COGNITO_USER_NAME" || true
+  [ -z "${COGNITO_OFFICER_USER:-}" ] || try "user $COGNITO_OFFICER_USER" awsr cognito-idp admin-delete-user --user-pool-id "$POOL" --username "$COGNITO_OFFICER_USER" || true
+  [ -z "${COGNITO_EMPLOYEE_USER:-}" ] || try "user $COGNITO_EMPLOYEE_USER" awsr cognito-idp admin-delete-user --user-pool-id "$POOL" --username "$COGNITO_EMPLOYEE_USER" || true
   try "user pool $POOL" awsr cognito-idp delete-user-pool --user-pool-id "$POOL" || true
 fi
 

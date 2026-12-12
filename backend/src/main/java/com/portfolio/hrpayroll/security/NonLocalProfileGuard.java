@@ -45,6 +45,11 @@ class NonLocalProfileGuard implements BeanFactoryPostProcessor, EnvironmentAware
         if (maintenance && !hosted) {
             throw new IllegalStateException("Refusing to start: the 'maintenance' profile is only valid together with 'hosted', and never with 'local'.");
         }
+        boolean rehearsal = environment.acceptsProfiles(Profiles.of("rehearsal"));
+        if (rehearsal && (!hosted || operator || maintenance)) {
+            throw new IllegalStateException("Refusing to start: the 'rehearsal' profile is only valid together with 'hosted' on the running server, never with 'local' "
+                    + "or with a one-shot 'operator' or 'maintenance' command.");
+        }
         if (operator && maintenance) {
             throw new IllegalStateException("Refusing to start: the 'operator' and 'maintenance' profiles cannot be combined; each is its own one-shot command.");
         }

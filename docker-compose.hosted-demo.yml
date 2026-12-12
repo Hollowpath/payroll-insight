@@ -6,6 +6,23 @@ services:
   frontend:
     image: hrpayroll-hosted-frontend:local
 
+  # The isolated synthetic rehearsal (docs/hosted-demo-runbook.md, section 20). Empty unless the launch was REHEARSAL=yes: the provision stage then writes
+  # HOSTED_PROFILES=hosted,rehearsal and the three APP_REHEARSAL_* values into the stack's env file, and the backend refuses to start unless every gate holds.
+  backend:
+    environment:
+      SPRING_PROFILES_ACTIVE: ${HOSTED_PROFILES:-hosted}
+      APP_REHEARSAL_TIME_ENABLED: ${APP_REHEARSAL_TIME_ENABLED:-}
+      APP_REHEARSAL_TIME_OFFSET: ${APP_REHEARSAL_TIME_OFFSET:-}
+      APP_REHEARSAL_RUN_ID: ${APP_REHEARSAL_RUN_ID:-}
+      # OPTIONAL Bedrock Mantle explanations over PostgreSQL delivery (docs/hosted-demo-runbook.md, section 21). OFF unless the provision stage wrote them for EXPLANATIONS=bedrock-mantle.
+      # Explicit defaults, never empty strings: an empty delivery mode or flag would not mean "default" to the application.
+      HRPAYROLL_EXPLANATION_WORKER_ENABLED: ${HRPAYROLL_EXPLANATION_WORKER_ENABLED:-false}
+      HRPAYROLL_EXPLANATION_BEDROCK_ENABLED: ${HRPAYROLL_EXPLANATION_BEDROCK_ENABLED:-false}
+      HRPAYROLL_EXPLANATION_BEDROCK_REGION: ${HRPAYROLL_EXPLANATION_BEDROCK_REGION:-}
+      HRPAYROLL_EXPLANATION_BEDROCK_MODEL_ID: ${HRPAYROLL_EXPLANATION_BEDROCK_MODEL_ID:-}
+      HRPAYROLL_EXPLANATION_BEDROCK_API: ${HRPAYROLL_EXPLANATION_BEDROCK_API:-converse}
+      HRPAYROLL_EXPLANATION_DELIVERY_MODE: ${HRPAYROLL_EXPLANATION_DELIVERY_MODE:-postgres}
+
 volumes:
   # The payslip PDFs live on their own encrypted EBS data volume, mounted by the host at /srv/hrp/documents, so the volume can be snapshotted
   # together with the database (docs/hosted-demo-runbook.md, section 6). The backend remains the only service that mounts it.

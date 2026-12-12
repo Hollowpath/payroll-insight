@@ -501,6 +501,26 @@ describe('demo business-date banner', () => {
     expect(await screen.findByText(/Demo business date: 2026-01-15/)).toBeInTheDocument();
   });
 
+  it('shows BOTH clocks and the real-time end during a synthetic rehearsal, instead of the demo date line', async () => {
+    mockApi({
+      'POST /api/auth/login': loginAs(employee),
+      'GET /api/system/info': () => ({
+        status: 200,
+        body: {
+          timeZone: 'Asia/Kuala_Lumpur', demoTimeActive: false, rehearsalActive: true,
+          businessNow: '2026-01-30T11:00:00Z', businessDate: '2026-01-30', realNow: '2026-12-31T09:00:00Z', rehearsalExpiresAt: '2026-12-31T21:00:00Z',
+        },
+      }),
+    });
+    await signIn();
+    const banner = await screen.findByText(/Rehearsal clock \(synthetic data only\)/);
+    expect(banner).toHaveTextContent(/business time is .*30 Jan 2026.*19:00/);
+    expect(banner).toHaveTextContent(/real time .*31 Dec 2026/);
+    expect(banner).toHaveTextContent(/ends at .*1 Jan 2027.*05:00/);
+    expect(banner).toHaveTextContent(/business actions are refused/);
+    expect(screen.queryByText(/Demo business date/)).not.toBeInTheDocument();
+  });
+
   it('is absent in real time, and a failed lookup never breaks the shell', async () => {
     mockApi({
       'POST /api/auth/login': loginAs(employee),
