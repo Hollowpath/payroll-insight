@@ -14,6 +14,7 @@ import { ApprovalsPage } from './pages/ApprovalsPage';
 import { CompanyCalendarPage } from './pages/CompanyCalendarPage';
 import { LeavePage } from './pages/LeavePage';
 import { OvertimePage } from './pages/OvertimePage';
+import { AccountMenu } from './AccountMenu';
 import { NotificationBell } from './NotificationBell';
 import { ThemeToggle } from './ThemeToggle';
 import { CompanyPayrollPage } from './pages/CompanyPayrollPage';
@@ -128,7 +129,7 @@ function Shell() {
   return (
     <ApprovalsCountProvider>
       {status === 'local' && <DemoTimeBanner />}
-      <header className="relative z-20 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 border-b-2 border-ink bg-paper px-[max(var(--gutter),calc((100%-var(--page-max))/2))] max-[56rem]:pt-1" onKeyDown={(e) => {
+      <header className="sticky top-0 z-40 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 border-b-2 border-ink bg-paper px-[max(var(--gutter),calc((100%-var(--page-max))/2))] max-[56rem]:max-h-dvh max-[56rem]:overflow-y-auto max-[56rem]:pt-1" onKeyDown={(e) => {
         if (e.key === 'Escape' && menuOpen) {
           setMenuOpen(false);
           menuButton.current?.focus();
@@ -153,12 +154,7 @@ function Shell() {
         <div className="col-start-2 row-start-1 flex flex-wrap items-center justify-end gap-x-3 gap-y-2 py-1.5 text-sm text-ink2 max-[56rem]:col-span-2 max-[56rem]:col-start-1 max-[56rem]:row-start-2 max-[56rem]:justify-start max-[56rem]:pt-0 max-[56rem]:pb-2.5">
           <ThemeToggle />
           <NotificationBell />
-          <span className="order-first max-[56rem]:basis-full">
-            {user.displayName} · {roleLabel[user.role]}
-          </span>
-          <button type="button" className="button min-h-9 px-3.5 py-0.5 text-[0.9rem]" onClick={logout} disabled={loggingOut}>
-            Sign out
-          </button>
+          <AccountMenu name={user.displayName} roleName={roleLabel[user.role]} hasProfile={user.role !== 'ADMIN'} onSignOut={logout} signingOut={loggingOut} />
         </div>
       </header>
       {logoutError && (

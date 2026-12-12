@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react';
+import { PencilSquareIcon, TrashIcon } from '@heroicons/react/24/outline';
 import { ApiError, api } from '../api';
 import { useAuth } from '../auth';
 import { Empty, ErrorState, Field, Loading, useLoad } from '../components';
@@ -169,6 +170,7 @@ export function CompanyCalendarPage() {
       return false;
     } finally {
       reload();
+      yearStatus.reload();        // the year's unclassified count and completion blockers depend on the holiday list
     }
   }
 
@@ -308,8 +310,10 @@ export function CompanyCalendarPage() {
       {!loading && error != null && <ErrorState error={error} onRetry={reload} />}
       {!loading && !error && data && data.length === 0 && <Empty>No holidays are configured for {year}.</Empty>}
       {!loading && !error && data && data.length > 0 && (
-        <table className="table">
-          <thead><tr><th>Date</th><th>Name</th><th>Type</th><th /></tr></thead>
+        <>
+        <h2 id="holiday-list-h">Holidays in {year} <span className="badge" aria-label={`${data.length} ${data.length === 1 ? 'holiday' : 'holidays'}`}>{data.length}</span></h2>
+        <table className="table" aria-labelledby="holiday-list-h">
+          <thead><tr><th>Date</th><th>Name</th><th>Type</th><th><span className="visually-hidden">Actions</span></th></tr></thead>
           <tbody>
             {data.map((h) =>
               editing?.id === h.id ? (
@@ -338,7 +342,7 @@ export function CompanyCalendarPage() {
                     {h.type === 'STATUTORY_SUBSTITUTE' ? (
                       <span className="muted">Managed automatically</span>
                     ) : (
-                      <div className="actions">
+                      <div className="actions mt-0 flex-nowrap gap-2">
                         {h.type === 'UNCLASSIFIED' && isAdmin && (
                           <>
                             <select aria-label={`Type for ${h.name}`} value={classifyType}
@@ -351,17 +355,17 @@ export function CompanyCalendarPage() {
                                 {KINDS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
                               </select>
                             )}
-                            <button type="button" className="button"
+                            <button type="button" className="button" aria-label={`Classify ${h.name}`}
                                     onClick={() => run(() => api.classifyHoliday(h, classifyType, classifyType === 'MANDATORY' ? classifyKind : null), 'Holiday classified.').then(() => yearStatus.reload())}>
-                              Classify {h.name}
+                              Classify
                             </button>
                           </>
                         )}
-                        <button type="button" className="button" onClick={() => { setEditing(h); setEditDate(h.date); setEditName(h.name); }}>
-                          Edit {h.name}
+                        <button type="button" className="button size-11 min-h-11 flex-none! p-0" title="Edit" aria-label={`Edit ${h.name}`} onClick={() => { setEditing(h); setEditDate(h.date); setEditName(h.name); }}>
+                          <PencilSquareIcon className="size-5" aria-hidden="true" />
                         </button>
-                        <button type="button" className="button" onClick={() => run(() => api.removeHoliday(h), 'Holiday removed.')}>
-                          Remove {h.name}
+                        <button type="button" className="button size-11 min-h-11 flex-none! p-0" title="Remove" aria-label={`Remove ${h.name}`} onClick={() => run(() => api.removeHoliday(h), 'Holiday removed.')}>
+                          <TrashIcon className="size-5" aria-hidden="true" />
                         </button>
                       </div>
                     )}
@@ -371,6 +375,7 @@ export function CompanyCalendarPage() {
             )}
           </tbody>
         </table>
+        </>
       )}
     </section>
   );

@@ -115,6 +115,8 @@ h1, h2, h3 { font-family: var(--sans); font-weight: 700; letter-spacing: -0.02em
 h1 { font-size: 2.5rem; line-height: 1.1; letter-spacing: -0.03em; margin: 0 0 var(--space-4); max-width: 26ch; }
 h2 { font-size: 1.25rem; line-height: 1.25; margin: var(--space-6) 0 var(--space-2); padding-top: var(--space-3); border-top: 2px solid var(--ink); }
 h3 { font-size: 1.05rem; margin: var(--space-5) 0 var(--space-2); }
+/* the header is sticky: a link to a heading must land with the heading clear of it (header 105px desktop, about 115px with the narrow layout) */
+h1, h2, h3 { scroll-margin-top: 8.5rem; }
 h4, .ledger-label { font-family: var(--sans); font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.09em; color: var(--muted); margin: var(--space-5) 0 var(--space-1); font-weight: 700; }
 p { margin: 0 0 var(--space-3); text-wrap: pretty; }
 main p, main .warning { max-width: 60ch; }
@@ -124,8 +126,9 @@ input::placeholder { color: var(--ink-2); opacity: 1; }
 [hidden] { display: none !important; }
 
 /* ---- shell: brand and account on one line, navigation on a second full-width line */
-   /* the panel is placed against the whole header, so it opens below both header rows */
-.bell #notification-panel { position: absolute; right: max(var(--gutter), calc((100% - var(--page-max)) / 2)); top: calc(100% + 0.5rem); width: 26rem; max-width: calc(100vw - 2rem); max-height: min(34rem, calc(100vh - 10rem)); overflow-y: auto; scroll-padding: 0.75rem; z-index: 30; margin: 0;
+   /* the panel is anchored to the bell itself, so it opens directly under the button that opened it */
+.bell { position: relative; }
+.bell #notification-panel { position: absolute; right: 0; top: calc(100% + 0.5rem); width: 26rem; max-width: calc(100vw - 2rem); max-height: min(34rem, calc(100vh - 10rem)); overflow-y: auto; scroll-padding: 0.75rem; z-index: 30; margin: 0;
   color: var(--ink); background: var(--paper); border: 2px solid var(--ink); box-shadow: var(--shadow); text-align: left; }
 .card { background: var(--paper); border: 1px solid var(--rule); border-radius: var(--radius); padding: var(--space-4) var(--space-5); margin: var(--space-4) 0; }
 .card.narrow { max-width: 26rem; margin: 3rem auto; }
@@ -144,7 +147,8 @@ input::placeholder { color: var(--ink-2); opacity: 1; }
 .field { display: flex; flex-direction: column; gap: var(--space-1); margin: var(--space-3) 0; }
 .field label { font-weight: 600; }
 input, select { font: inherit; color: var(--ink); background: var(--paper); padding: 0.45rem 0.6rem; min-height: 2.6rem; border: 2px solid var(--ink); border-radius: var(--radius); width: 100%; max-width: 28rem; }
-input[type='checkbox'] { width: 1.25rem; height: 1.25rem; min-height: 0; accent-color: var(--accent); }
+input[type='checkbox'], input[type='radio'] { width: 1.25rem; height: 1.25rem; min-height: 0; padding: 0; flex: none; vertical-align: -0.2em; accent-color: var(--accent); }
+label:has(> input[type='radio']), label:has(> input[type='checkbox']) { display: inline-flex; align-items: center; gap: 0.5rem; min-height: 2.75rem; margin-right: var(--space-4); }
 fieldset { border: 1px solid var(--rule); border-radius: var(--radius); margin: var(--space-4) 0; }
 .field-error { color: var(--danger); }
 .warning { background: var(--pend-bg); color: var(--pend-ink); padding: 0.7rem 0.9rem; border-left: 4px solid var(--pend-line); }
@@ -175,16 +179,16 @@ fieldset { border: 1px solid var(--rule); border-radius: var(--radius); margin: 
 
 /* the comparison's employee table scrolls inside its labelled region; Employee, Net-pay change and Result stay at the left */
 .table-scroll { overflow-x: auto; }
-.table--figures { --c1: 12rem; --c2: 9rem; --c3: 9rem; border-collapse: separate; border-spacing: 0; }
+.table--figures { --c1: 11.5rem; --c2: 9rem; --c3: 9rem; border-collapse: separate; border-spacing: 0; }
 .table--figures td { font-size: 0.92rem; }
-.table--figures :is(th, td):nth-child(-n+3) { position: sticky; z-index: 1; background: var(--bg); overflow-wrap: anywhere; }
+.table--figures :is(th, td):nth-child(-n+3) { position: sticky; z-index: 1; background: var(--paper); overflow-wrap: anywhere; }
 .table--figures :is(th, td):nth-child(1) { left: 0; width: var(--c1); min-width: var(--c1); max-width: var(--c1); }
 .table--figures :is(th, td):nth-child(2) { left: var(--c1); width: var(--c2); min-width: var(--c2); max-width: var(--c2); }
 .table--figures :is(th, td):nth-child(3) { left: calc(var(--c1) + var(--c2)); width: var(--c3); min-width: var(--c3); max-width: var(--c3); border-right: 1px solid var(--rule); }
 .table--figures tbody tr:hover > * { background: var(--accent-wash); }
-.table--figures :is(th, td):nth-child(n+4):nth-child(-n+6) { min-width: 12.25rem; }
+.table--figures :is(th, td):nth-child(n+4):nth-child(-n+6) { min-width: 11rem; }
 .table--figures td:nth-child(n+4) > div { white-space: nowrap; }
-.table--figures :is(th, td):last-child { min-width: 8rem; }
+.table--figures :is(th, td):last-child { min-width: 9rem; }
 .table--figures td:last-child { font-size: 0.85rem; }
 .table--figures td.num { font-size: 1.05rem; font-weight: 700; }
 @media (max-width: 47.5rem) {
@@ -250,6 +254,47 @@ fieldset { border: 1px solid var(--rule); border-radius: var(--radius); margin: 
   .details > div { flex-wrap: nowrap; align-items: baseline; gap: var(--space-3); padding: 0.4rem 0; }
   .details dt { flex: 1 1 0; min-width: 0; overflow-wrap: anywhere; font-size: 0.92rem; }
   .details dd { flex: 0 0 auto; max-width: 55%; text-align: right; white-space: nowrap; }
+}
+
+/* ---- Pay statement: the payslip comparison, the company comparison and the payroll run. A sheet of warm paper with deep-green text, a
+   terracotta accent and serif headings. It only re-declares the colour and type tokens inside the sheet, so every utility and component
+   inside reads them; the rest of the app keeps the Swiss theme. Contrast, light: ink on paper 10.4, ink-2 on paper 6.9, terracotta on paper
+   5.1, on-accent on terracotta 5.4; dark: ink 12.6, ink-2 8.7, accent 6.4. */
+.pay-statement {
+  --paper: #fbf6ec; --paper-sunken: #f1e9d7;
+  --ink: #143d2e; --ink-2: #3a5547;
+  --rule: #6f8576; --rule-soft: #d6cdb8;
+  --accent: #a83f24; --accent-hover: #86301a; --on-accent: #fffaf0; --accent-wash: #f4e2d3;
+  --focus: #143d2e;
+  --serif: Georgia, "Iowan Old Style", "Palatino Linotype", "Times New Roman", serif;
+  background: var(--paper); color: var(--ink);
+  border: 1px solid var(--rule-soft); border-top: 4px solid var(--accent);
+  padding: var(--space-5) var(--space-5) var(--space-4);
+  margin: 0 0 var(--space-5);
+}
+:root[data-theme="dark"] .pay-statement {
+  --paper: #14211a; --paper-sunken: #1c2c23;
+  --ink: #f3ead8; --ink-2: #c7bda6;
+  --rule: #7f9487; --rule-soft: #31453a;
+  --accent: #e8906f; --accent-hover: #f2ad92; --on-accent: #2a1008; --accent-wash: #33261f;
+  --focus: #f3d3bf;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .pay-statement {
+    --paper: #14211a; --paper-sunken: #1c2c23;
+    --ink: #f3ead8; --ink-2: #c7bda6;
+    --rule: #7f9487; --rule-soft: #31453a;
+    --accent: #e8906f; --accent-hover: #f2ad92; --on-accent: #2a1008; --accent-wash: #33261f;
+    --focus: #f3d3bf;
+  }
+}
+.pay-statement :is(h1, h2, h3, caption) { font-family: var(--serif); }
+.pay-statement :is(h1, h2, h3) { letter-spacing: -0.01em; }
+.pay-statement h2 { border-top-color: var(--rule-soft); }
+.pay-statement .card { background: transparent; border-color: var(--rule-soft); }
+.pay-statement .state { background: var(--paper-sunken); }
+@media (max-width: 40rem) {
+  .pay-statement { padding: var(--space-4) var(--space-3); margin-left: calc(var(--gutter) * -0.5); margin-right: calc(var(--gutter) * -0.5); }
 }
 
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }

@@ -219,6 +219,7 @@ describe('CSRF header', () => {
   it('keeps the user signed in after a CSRF refusal', async () => {
     mockApi({ 'GET /api/auth/mode': hostedMode, 'GET /api/auth/me': meAs(admin), 'POST /api/auth/logout': csrfRefusal });
     const user = open('/employees');
+    await user.click(await screen.findByRole('button', { name: /account menu/ }));
     await user.click(await screen.findByRole('button', { name: 'Sign out' }));
     expect(await screen.findByRole('alert')).toHaveTextContent(/could not be completed/i);
     expect(screen.getByRole('navigation', { name: 'Main' })).toBeInTheDocument();
@@ -236,6 +237,7 @@ describe('hosted logout', () => {
       'POST /api/auth/logout': async () => { await gate; return { status: 200, body: { logoutUrl: LOGOUT_URL } }; },
     });
     const user = open('/employees');
+    await user.click(await screen.findByRole('button', { name: /account menu/ }));
     await user.click(await screen.findByRole('button', { name: 'Sign out' }));
     await waitFor(() => expect(count(calls, 'POST /api/auth/logout')).toBe(1));
     expect(go).not.toHaveBeenCalled();                                // nothing happens before the server confirms
@@ -256,11 +258,12 @@ describe('hosted logout', () => {
         : { status: 500, body: { title: 'Error', detail: 'Sign-out could not be completed.' } }),
     });
     const user = open('/employees');
+    await user.click(await screen.findByRole('button', { name: /account menu/ }));
     await user.click(await screen.findByRole('button', { name: 'Sign out' }));
     expect(await screen.findByRole('alert')).toHaveTextContent(/still signed in/i);
     expect(screen.getByRole('navigation', { name: 'Main' })).toBeInTheDocument();
     expect(go).not.toHaveBeenCalled();
-    healthy = true;
+    healthy = true;                                                                               // the menu stays open after a failed sign-out
     await user.click(screen.getByRole('button', { name: 'Sign out' }));
     await waitFor(() => expect(go).toHaveBeenCalledExactlyOnceWith(LOGOUT_URL));
     expect(screen.queryByText(/still signed in/i)).not.toBeInTheDocument();
@@ -270,6 +273,7 @@ describe('hosted logout', () => {
     for (const url of ['javascript:alert(1)', '/relative', 'http://idp.example.invalid/logout', 42]) {
       mockApi({ 'GET /api/auth/mode': hostedMode, 'GET /api/auth/me': meAs(admin), 'POST /api/auth/logout': () => ({ status: 200, body: { logoutUrl: url } }) });
       const user = open('/employees');
+      await user.click(await screen.findByRole('button', { name: /account menu/ }));
       await user.click(await screen.findByRole('button', { name: 'Sign out' }));
       await screen.findByRole('button', { name: /sign in with your organization account/i });
       expect(go).not.toHaveBeenCalled();

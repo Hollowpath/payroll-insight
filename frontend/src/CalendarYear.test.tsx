@@ -87,6 +87,30 @@ beforeEach(() => setAccessToken(null));
 afterEach(() => vi.unstubAllGlobals());
 
 describe('calendar year status on the company calendar page', () => {
+  it('shows how many holidays the year has, refreshes the year status and count after a removal, and keeps the action names', async () => {
+    let list = [...holidays];
+    let blockers = ['2 holidays are unclassified.'];
+    const calls = mockApi({
+      'POST /api/auth/login': loginAs(admin),
+      'GET /api/employees': () => ({ status: 200, body: employeeList }),
+      'GET /api/leave/holidays': () => ({ status: 200, body: list }),
+      [STATUS]: () => ({ status: 200, body: { ...draft, completionBlockers: blockers } }),
+      'DELETE /api/leave/holidays/h1': () => { list = []; blockers = []; return { status: 204, body: null }; },
+    });
+    const user = await signInAndOpen('/calendar');
+    const heading = await screen.findByRole('heading', { name: `Holidays in ${YEAR} 1 holiday` });
+    expect(heading).toBeInTheDocument();
+    expect(await screen.findByRole('table', { name: /Holidays in/ })).toBeInTheDocument();
+    expect(await screen.findByText('2 holidays are unclassified.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Edit Synthetic Day' })).toBeInTheDocument();
+    const statusCallsBefore = calls.filter((c) => c === STATUS).length;
+    await user.click(screen.getByRole('button', { name: 'Remove Synthetic Day' }));
+    expect(await screen.findByText('Holiday removed.')).toBeInTheDocument();
+    await waitFor(() => expect(calls.filter((c) => c === STATUS).length).toBeGreaterThan(statusCallsBefore));
+    await waitFor(() => expect(screen.queryByText('2 holidays are unclassified.')).not.toBeInTheDocument());
+    expect(screen.getByText(`No holidays are configured for ${YEAR}.`)).toBeInTheDocument();
+  });
+
   it('shows Draft, explains what needs Draft, and lets the Admin mark the year Complete', async () => {
     let current = draft;
     let sentComplete: unknown = null;

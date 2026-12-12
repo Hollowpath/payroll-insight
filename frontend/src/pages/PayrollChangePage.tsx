@@ -1,5 +1,7 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
+import { ArrowLeftIcon, DocumentTextIcon, QueueListIcon } from '@heroicons/react/24/outline';
 import { Link, useParams } from 'react-router-dom';
+import { monthNames } from '../months';
 import { ApiError, api } from '../api';
 import { plainText } from '../plainText';
 import { ErrorState, Loading, useLoad } from '../components';
@@ -63,9 +65,19 @@ function EmployeeRow({ e, data }: { e: PayrollEmployeeChange; data: PayrollCompa
       <td><Figures e={e} pick={(a) => rm(a.selected)} /></td>
       <td><Figures e={e} pick={delta} omitNet /></td>
       <td>
-        {e.selectedStatus !== null && <Link to={`/payroll/${data.selected.wageMonth}/employees/${e.employeeId}`} aria-label={`Breakdown for ${e.fullName} in ${data.selected.wageMonth}`}>{data.selected.wageMonth}</Link>}
-        {e.selectedStatus !== null && e.comparisonStatus !== null && ' · '}
-        {e.comparisonStatus !== null && <Link to={`/payroll/${data.comparison.wageMonth}/employees/${e.employeeId}`} aria-label={`Breakdown for ${e.fullName} in ${data.comparison.wageMonth}`}>{data.comparison.wageMonth}</Link>}
+        {/* Each month's record on its own line, captioned with the role that month plays, so the two are told apart by more than a date. */}
+        {e.selectedStatus !== null && (
+          <div className="flex items-baseline gap-2 whitespace-nowrap">
+            <span className="w-[4.9rem] text-[0.68rem] font-bold tracking-wide text-ink2 uppercase">Selected</span>
+            <Link to={`/payroll/${data.selected.wageMonth}/employees/${e.employeeId}`} aria-label={`Breakdown for ${e.fullName} in ${data.selected.wageMonth}`}>{data.selected.wageMonth}</Link>
+          </div>
+        )}
+        {e.comparisonStatus !== null && (
+          <div className="flex items-baseline gap-2 whitespace-nowrap">
+            <span className="w-[4.9rem] text-[0.68rem] font-bold tracking-wide text-ink2 uppercase">Comparison</span>
+            <Link to={`/payroll/${data.comparison.wageMonth}/employees/${e.employeeId}`} aria-label={`Breakdown for ${e.fullName} in ${data.comparison.wageMonth}`}>{data.comparison.wageMonth}</Link>
+          </div>
+        )}
       </td>
     </tr>
   );
@@ -125,6 +137,18 @@ function EmployeeChanges({ data }: { data: PayrollCompanyChange }) {
 
 const BACK = <p><Link to="/payroll">← All payroll runs</Link></p>;
 
+/** The page title with, beside it, the actions that apply to it; each action wraps or stacks as a unit on a narrow screen. */
+function PageHead({ children }: { children?: ReactNode }) {
+  return (
+    <div className="mb-4 flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
+      <h1 id="pchange-h" className="m-0">What changed in this month&apos;s company payroll?</h1>
+      {children}
+    </div>
+  );
+}
+
+const actionClass = 'button min-h-11 gap-2 whitespace-nowrap no-underline';
+
 /**
  * "What changed in this month's company payroll?" for Admin and Payroll Officer: the selected month minus a month they chose.
  * Fixed wording from saved revisions, read-only, no AI model. The route component only validates the pair; the loader is keyed by
@@ -134,12 +158,12 @@ export function PayrollChangePage() {
   const { month = '', comparisonMonth = '' } = useParams();
   const valid = MONTH.test(month) && MONTH.test(comparisonMonth) && month !== comparisonMonth;
   return (
-    <section aria-labelledby="pchange-h">
-      <h1 id="pchange-h">What changed in this month&apos;s company payroll?</h1>
+    <section aria-labelledby="pchange-h" className="pay-statement">
       {valid ? (
         <ChangeLoader key={`${month}|${comparisonMonth}`} month={month} comparisonMonth={comparisonMonth} />
       ) : (
         <>
+          <PageHead />
           <p role="alert" className="state state-error">Choose two different months in the form YYYY-MM.</p>
           {BACK}
         </>
@@ -151,8 +175,26 @@ export function PayrollChangePage() {
 function ChangeLoader({ month, comparisonMonth }: { month: string; comparisonMonth: string }) {
   const { data, error, loading, reload } = useLoad<PayrollCompanyChange>(() => api.payrollChange(month, comparisonMonth), [month, comparisonMonth]);
   const refused = error instanceof ApiError && (error.status === 404 || error.status === 400);
+  // Labels come from the two months in the URL: Back goes to the selected month's run, View to the comparison month's run, and All to the list.
+  const [selectedName, comparisonName] = monthNames(month, comparisonMonth);
   return (
     <>
+      <PageHead>
+        <nav aria-label="Runs in this comparison" className="flex flex-wrap gap-3 max-[40rem]:w-full max-[40rem]:flex-col">
+          <Link className={`${actionClass} primary`} to={`/payroll/${month}`}>
+            <ArrowLeftIcon className="size-5 shrink-0" aria-hidden="true" />
+            Back to {selectedName} run
+          </Link>
+          <Link className={actionClass} to={`/payroll/${comparisonMonth}`}>
+            <DocumentTextIcon className="size-5 shrink-0" aria-hidden="true" />
+            View {comparisonName} run
+          </Link>
+          <Link className={actionClass} to="/payroll">
+            <QueueListIcon className="size-5 shrink-0" aria-hidden="true" />
+            All payroll runs
+          </Link>
+        </nav>
+      </PageHead>
       {loading && <Loading />}
       {!loading && refused && <p role="alert" className="state state-error">{(error as ApiError).message}</p>}
       {!loading && error != null && !refused && <ErrorState error={error} onRetry={reload} />}
@@ -196,11 +238,6 @@ function ChangeLoader({ month, comparisonMonth }: { month: string; comparisonMon
           <p className="muted">{data.source}</p>
         </>
       )}
-      <p>
-        <Link to={`/payroll/${month}`}>Back to the {month} run page</Link>
-        {' · '}
-        <Link to="/payroll">All payroll runs</Link>
-      </p>
     </>
   );
 }

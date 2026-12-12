@@ -507,12 +507,12 @@ describe('Why did my net pay change? (selected month minus a chosen comparison m
     expect(compareCalls(calls.map((c) => ({ key: c.key })))).toEqual([`GET /api/me/payslips/${FEB}/compare/${JAN}`]);
 
     // Navigation back to both authorized payslips.
-    await user.click(screen.getByRole('link', { name: 'Back to the comparison payslip (2026-01)' }));
+    await user.click(screen.getByRole('link', { name: 'View January payslip' }));
     expect(await screen.findByRole('heading', { name: 'Payslip details' })).toBeInTheDocument();
     expect(calls.some((c) => c.key === `GET /api/me/payslips/${JAN}`)).toBe(true);
     await user.click(screen.getByRole('button', { name: 'View details for 2026-02' }));
     await open(`/payslips/${FEB}/compare/${JAN}`);
-    await user.click(await screen.findByRole('link', { name: 'Back to the selected payslip (2026-02)' }));
+    await user.click(await screen.findByRole('link', { name: 'Back to February payslip' }));
     expect(await screen.findByRole('heading', { name: 'Payslip details' })).toBeInTheDocument();
     expect(calls.some((c) => c.key === `GET /api/me/payslips/${FEB}`)).toBe(true);
   });
@@ -563,8 +563,10 @@ describe('Why did my net pay change? (selected month minus a chosen comparison m
     await signIn(user);
     await open(`/payslips/${FEB}/compare/${JAN}`);
     expect(await screen.findByText('Net pay change')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Back to the selected payslip (2026-02)' })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Back to the comparison payslip (2026-01)' })).toBeInTheDocument();
+    // Back returns to the payslip the question was asked from; the other action opens the comparison month's own payslip.
+    expect(screen.getByRole('link', { name: 'Back to February payslip' })).toHaveAttribute('href', `/payslips?payslip=${FEB}`);
+    expect(screen.getByRole('link', { name: 'View January payslip' })).toHaveAttribute('href', `/payslips?payslip=${JAN}`);
+    expect(screen.getByRole('heading', { level: 1, name: 'Why did my net pay change?' }).parentElement).toContainElement(screen.getByRole('navigation', { name: 'Payslips in this comparison' }));
 
     // Straight to a different valid pair, whose response is still pending: nothing from the first pair may remain.
     await open(`/payslips/${MAR}/compare/${JAN}`);

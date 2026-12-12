@@ -96,7 +96,7 @@ function SubmitForm({ month, revisionNo, ready, onChanged }: { month: string; re
   return (
     <Form title="Submit for approval" failure={guard.failure} uncertain={guard.uncertain} message={message}
           consequence="Submitting sends the current revision to the Admin to review. While it is submitted the month's inputs are locked until it is approved or sent back.">
-      {!ready && <p className="muted">Resolve the blocking readiness checks above before submitting.</p>}
+      {!ready && <p className="muted">Submitting needs every readiness check met. <a href="#ready-h">Review blocking checks</a></p>}
       <label>
         <input type="checkbox" checked={confirmed} disabled={!ready} onChange={(e) => setConfirmed(e.target.checked)} />{' '}
         I confirm revision {revisionNo ?? '—'} is ready for the Admin to review.

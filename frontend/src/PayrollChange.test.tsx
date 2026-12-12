@@ -235,6 +235,23 @@ describe('the comparison page', () => {
     expect(changeCalls(calls)).toHaveLength(1);
   });
 
+  it('gives the return actions distinct month labels and targets, and captions each employee record by its role', async () => {
+    mockApi(routes(admin));
+    const user = start('/payroll');
+    await signIn(user);
+    await open('/payroll/2026-02/changes/2026-01');
+    const nav = await screen.findByRole('navigation', { name: 'Runs in this comparison' });
+    expect(within(nav).getByRole('link', { name: 'Back to February run' })).toHaveAttribute('href', '/payroll/2026-02');
+    expect(within(nav).getByRole('link', { name: 'View January run' })).toHaveAttribute('href', '/payroll/2026-01');
+    expect(within(nav).getByRole('link', { name: 'All payroll runs' })).toHaveAttribute('href', '/payroll');
+    const row = within(screen.getByRole('row', { name: /Synthetic Alpha/ }));
+    const selected = row.getByRole('link', { name: 'Breakdown for Synthetic Alpha in 2026-02' });
+    const comparison = row.getByRole('link', { name: 'Breakdown for Synthetic Alpha in 2026-01' });
+    expect(selected.previousElementSibling).toHaveTextContent('Selected');
+    expect(comparison.previousElementSibling).toHaveTextContent('Comparison');
+    expect(selected.parentElement).not.toBe(comparison.parentElement);          // each record is on its own line
+  });
+
   it('starts a different pair with fresh state: nothing from the previous pair while the new request is pending', async () => {
     let release: (r: { status: number; body: unknown }) => void = () => {};
     const pending = new Promise<{ status: number; body: unknown }>((resolve) => { release = resolve; });
