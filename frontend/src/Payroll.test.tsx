@@ -432,6 +432,6 @@ describe('summary CSV download (Blob path)', () => {
       return original(input, init);
     });
     await user.click(await screen.findByRole('button', { name: 'Download summary CSV for 2026-01' }));
-    expect(await screen.findByText('The server could not be reached. Is the backend running?')).toBeInTheDocument();
+    expect(await screen.findByText('The server could not be reached. Check your connection and try again.')).toBeInTheDocument();
   });
 });

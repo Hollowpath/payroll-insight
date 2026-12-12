@@ -185,7 +185,7 @@ describe('PDF download (shared Blob path)', () => {
     expect(await screen.findByText('Your payslip document failed its integrity check. Contact payroll.')).toBeInTheDocument();
     reply = () => { throw new TypeError('offline'); };
     await user.click(button);
-    expect(await screen.findByText('The server could not be reached. Is the backend running?')).toBeInTheDocument();
+    expect(await screen.findByText('The server could not be reached. Check your connection and try again.')).toBeInTheDocument();
     expect(create).not.toHaveBeenCalled();
   });
 
@@ -278,7 +278,7 @@ describe('Explain my pay (one guided, fixed-wording question)', () => {
     await user.click(await screen.findByRole('button', { name: 'View details for 2026-01' }));
     await user.click(await screen.findByRole('link', { name: 'Explain my pay' }));
     expect(await screen.findByRole('heading', { name: 'Explain my pay' })).toBeInTheDocument();
-    expect(screen.getByRole('note')).toHaveTextContent('Sample explanation — no AI model called.');
+    expect(screen.getByRole('note')).toHaveTextContent('Based on your saved payslip');
     const page = screen.getByRole('heading', { name: 'Explain my pay' }).closest('section')!;
     expect(within(page).getByText('Pay month').nextSibling).toHaveTextContent('2026-01');
     expect(within(page).getByText('Status').nextSibling).toHaveTextContent('Paid');
@@ -490,7 +490,7 @@ describe('Why did my net pay change? (selected month minus a chosen comparison m
 
     expect(await screen.findByRole('heading', { name: 'Why did my net pay change?' })).toBeInTheDocument();
     const page = screen.getByRole('heading', { name: 'Why did my net pay change?' }).closest('section')!;
-    expect(screen.getByRole('note')).toHaveTextContent('Sample explanation — no AI model called.');
+    expect(screen.getByRole('note')).toHaveTextContent('Based on saved payroll figures');
     expect(within(page).getByText('Selected month').nextSibling).toHaveTextContent('2026-02');
     expect(within(page).getByText('Comparison month').nextSibling).toHaveTextContent('2026-01');
     expect(within(page).getByText('Changes are the selected payslip minus the comparison payslip.')).toBeInTheDocument();
@@ -614,7 +614,7 @@ describe('Explain my pay (asynchronous: POST queues, bounded polling, persisted 
     const user = start(`/payslips/${RUN}/explanation`);
     await signIn(user);
     expect(await screen.findByText(/Net pay: RM 3482\.35/)).toBeInTheDocument();
-    expect(noteText()).toBe('Sample explanation — no AI model called.');
+    expect(noteText()).toBe('Based on your saved payslip');
     expect(screen.queryByRole('button', { name: /AI-assisted/ })).not.toBeInTheDocument();
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
     expect(explainCalls(calls, 'POST')).toBe(0);

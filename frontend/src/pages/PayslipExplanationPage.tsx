@@ -22,6 +22,11 @@ const payslipLink = (link: string, runId: string) => link === `/payslips?payslip
  * The one guided question for one Paid payslip: "Explain my pay". Wording from the saved revision, read-only. By default no AI model is called; when the server includes accepted `statements`, they are shown with their evidence.
  * A missing, unpaid or not-the-caller's payslip shows the same neutral message and nothing else.
  */
+/** The server's plain-sample label becomes a plain description of the default breakdown; an AI-assisted or fallback label is shown exactly as the server states it. */
+function breakdownLabel(serverLabel: string): string {
+  return serverLabel.startsWith('Sample explanation') ? 'Based on your saved payslip' : serverLabel;
+}
+
 export function PayslipExplanationPage() {
   const { runId = '' } = useParams();
   // A malformed id never reaches the API: it gets the same neutral message as an unavailable payslip. The loader below is keyed by the
@@ -109,7 +114,7 @@ function ExplanationLoader({ runId }: { runId: string }) {
       {!loading && error != null && !unavailable && <ErrorState error={error} onRetry={reload} />}
       {!loading && !error && view && (
         <>
-          <p className="border-l-4 border-rule py-2 pl-3 text-ink2" role="note">{view.sample}</p>
+          <p className="border-l-4 border-rule py-2 pl-3 text-ink2" role="note">{breakdownLabel(view.sample)}</p>
           {view.jobState === 'NOT_REQUESTED' && (
             <p className="flex flex-wrap items-center gap-x-3 gap-y-2">
               <button type="button" className="button primary" onClick={ask} disabled={asking}>{asking ? 'Requesting…' : 'Get an AI-assisted explanation'}</button>

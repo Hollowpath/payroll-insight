@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { ApiError, api } from '../api';
+import { plainText } from '../plainText';
 import { ErrorState, Loading, useLoad } from '../components';
 import type { PayrollAmountChange, PayrollCompanyChange, PayrollEmployeeChange } from '../types';
 import { statusText } from './PayrollPage';
@@ -48,7 +49,7 @@ function Figures({ e, pick, omitNet = false }: { e: PayrollEmployeeChange; pick:
 
 function EmployeeRow({ e, data }: { e: PayrollEmployeeChange; data: PayrollCompanyChange }) {
   const blockedNote = (status: string | null, reason: string | null, month: string) =>
-    status === 'BLOCKED' ? <div className="muted">Blocked in {month}{reason ? ` (${reason})` : ''}: no amount</div> : null;
+    status === 'BLOCKED' ? <div className="muted">Blocked in {month}{reason ? ` (${plainText(reason)})` : ''}: no amount</div> : null;
   return (
     <tr>
       <th scope="row">{e.employeeNo} {e.fullName}</th>
@@ -157,7 +158,7 @@ function ChangeLoader({ month, comparisonMonth }: { month: string; comparisonMon
       {!loading && error != null && !refused && <ErrorState error={error} onRetry={reload} />}
       {!loading && !error && data && (
         <>
-          <p className="muted" role="note">{data.sample}</p>
+          <p className="muted" role="note">Based on saved payroll figures</p>
           {data.comparable && data.netPay?.change != null && (
             <p className="my-4">
               <span className="block text-xs font-bold tracking-[0.09em] text-ink2 uppercase">Company net-pay change</span>

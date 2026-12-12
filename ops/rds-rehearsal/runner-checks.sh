@@ -187,7 +187,7 @@ SQL
   mkenv "$H/operator.env" "SPRING_PROFILES_ACTIVE=hosted,operator" "DB_URL=jdbc:postgresql://$DB_HOST:5432/hrpayroll?sslmode=verify-full&sslrootcert=/dbca/ca.pem" \
     "DB_USERNAME=hrpayroll_app" "DB_PASSWORD=$(sec app_pw)" "APP_HOSTED_ISSUER=$ISSUER" "APP_HOSTED_OPERATOR_ISSUER=$ISSUER" \
     "APP_HOSTED_OPERATOR_EVIDENCE_CODES=EVD_RDS" "APP_HOSTED_OPERATOR_COMMAND=provision-admin" "APP_HOSTED_OPERATOR_SUBJECT=$(sec subject)" \
-    "APP_HOSTED_OPERATOR_ADMIN_EMAIL=admin@example.invalid" "APP_HOSTED_OPERATOR_DISPLAY_NAME=Rehearsal Admin" "APP_HOSTED_OPERATOR_LABEL=rds-rehearsal" \
+    "APP_HOSTED_OPERATOR_ADMIN_EMAIL=admin@example.invalid" "APP_HOSTED_OPERATOR_DISPLAY_NAME=Administrator" "APP_HOSTED_OPERATOR_LABEL=rds-rehearsal" \
     "APP_HOSTED_OPERATOR_EVIDENCE_CODE=EVD_RDS" "APP_HOSTED_OPERATOR_ATTESTATION_REFERENCE=RDS-RUN" "APP_HOSTED_OPERATOR_CONFIRMED=true" \
     "JAVA_TOOL_OPTIONS=-XX:MaxRAMPercentage=60 -XX:+UseSerialGC"
   docker run --rm $HARD --env-file "$H/operator.env" -v "$CADIR:/dbca:ro" "$BIMG" > "$H/out/operator1.log" 2>&1

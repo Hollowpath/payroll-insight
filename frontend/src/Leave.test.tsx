@@ -188,6 +188,19 @@ describe('approvals inbox', () => {
     await waitFor(() => expect(within(nav).getByRole('link', { name: /Approvals/ })).not.toHaveTextContent('1'));
   });
 
+  it('shows a saved note exactly as saved, even when it mentions an internal-looking reference such as D-81', async () => {
+    const note = 'Checked against D-81 (D-84) before approval.';
+    mockApi({
+      'POST /api/auth/login': loginAs(officer),
+      'GET /api/employees': () => ({ status: 200, body: { items: [], page: 0, size: 20, totalElements: 0, totalPages: 0 } }),
+      'GET /api/approvals': () => ({ status: 200, body: { items: [request({ reason: note })], pendingCount: 1 } }),
+      'GET /api/overtime/approvals': () => ({ status: 200, body: { items: [], pendingCount: 0 } }),
+    });
+    const user = start('/approvals');
+    await signIn(user);
+    expect(await screen.findByText(note)).toBeInTheDocument();
+  });
+
   it('shows a stale-decision conflict and reloads the list instead of pretending it worked', async () => {
     const calls = mockApi({
       'POST /api/auth/login': loginAs(officer),

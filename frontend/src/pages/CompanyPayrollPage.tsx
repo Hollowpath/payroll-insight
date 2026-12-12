@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { ApiError, api } from '../api';
+import { plainText } from '../plainText';
 import { ErrorState, Field, Loading, useLoad } from '../components';
 import type { CompanyJurisdiction, PayrollSettings } from '../types';
 
@@ -34,7 +35,7 @@ function SettingsForm({ current, onSaved }: { current: PayrollSettings; onSaved:
     } catch (err) {
       if (err instanceof ApiError) {
         setFieldErrors(err.fieldErrors);
-        setFailure(err.message);
+        setFailure(plainText(err.message));
         if (err.status === 409) onSaved(); // changed by someone else: reload the current version
       } else setFailure('Something went wrong.');
     } finally {
@@ -79,7 +80,7 @@ function ForfeitureCard() {
       setConfirmed(false);
       reload();
     } catch (err) {
-      setFailure(err instanceof ApiError ? err.message : 'Something went wrong.');
+      setFailure(err instanceof ApiError ? plainText(err.message) : 'Something went wrong.');
     } finally {
       setBusy(false);
     }

@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import { ApiError } from './http';
 import { ActionKey, isUncertain } from './idempotency';
+import { plainText } from './plainText';
 
 /**
  * Runs one consequential action at a time with the right Idempotency-Key behaviour: one key per user action, reused when the
@@ -29,7 +30,7 @@ export function useGuardedAction() {
       return true;
     } catch (err) {
       keys.current!.failed(err);
-      setFailure(err instanceof ApiError ? err.message : 'Something went wrong.');
+      setFailure(err instanceof ApiError ? plainText(err.message) : 'Something went wrong.');
       setUncertain(isUncertain(err));
       setError(err);
       return false;

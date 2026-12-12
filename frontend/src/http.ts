@@ -88,7 +88,7 @@ async function send(path: string, init: RequestInit, accept: string): Promise<Re
   try {
     response = await fetch(`/api${path}`, { ...init, headers, credentials: 'same-origin' });
   } catch {
-    throw new ApiError(0, 'Network error', 'The server could not be reached. Is the backend running?');
+    throw new ApiError(0, 'Network error', 'The server could not be reached. Check your connection and try again.');
   }
 
   // Only a 401 ends a session; the handler decides whether anyone was signed in (the first /auth/me of a page load is a normal 401).
@@ -101,6 +101,10 @@ async function send(path: string, init: RequestInit, accept: string): Promise<Re
       body = await response.json();
     } catch {
       /* non-JSON error body */
+    }
+    // After a hosted rehearsal's end the server refuses every business operation with a 503; say so in plain words.
+    if (response.status === 503 && body.title === 'Rehearsal ended') {
+      throw new ApiError(503, 'Session period ended', 'This environment is no longer accepting changes or payroll actions, so this action was not completed.');
     }
     throw new ApiError(response.status, body.title ?? 'Request failed', body.detail ?? 'The request failed.', body.errors, typeof body.type === 'string' ? body.type : null);
   }

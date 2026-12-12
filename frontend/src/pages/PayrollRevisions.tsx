@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { ApiError, api } from '../api';
+import { plainText } from '../plainText';
 import { ErrorState, Loading, money, useLoad } from '../components';
 import type { PayrollComparison } from '../types';
 
@@ -35,7 +36,7 @@ export function PayrollRevisions({ month }: { month: string }) {
     try {
       setResult(await api.comparePayrollRevisions(month, from, to));
     } catch (err) {
-      setFailure(err instanceof ApiError ? err.message : 'Something went wrong.');
+      setFailure(err instanceof ApiError ? plainText(err.message) : 'Something went wrong.');
     } finally {
       setBusy(false);
     }

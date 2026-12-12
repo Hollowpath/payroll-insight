@@ -6,6 +6,7 @@ import { Empty, ErrorState, Field, Loading, money, useLoad } from '../components
 import { UNCERTAIN_NOTE, useGuardedAction } from '../actions';
 import { saveDownloaded } from '../download';
 import type { PayrollRunSummary } from '../types';
+import { PaymentNotice } from './PayrollActions';
 
 export const PAYROLL_YEAR = 2026;
 
@@ -50,7 +51,7 @@ function RunRow({ run }: { run: PayrollRunSummary }) {
       <td data-label="Month"><Link to={`/payroll/${run.wageMonth}`}>{run.wageMonth}</Link></td>
       <td data-label="Status">
         <span className="badge">{statusText(run.status)}</span>
-        {run.status === 'BLOCKED_UNSUPPORTED' && <> <span className="badge badge-unsupported">D-81 remediation is external</span></>}
+        {run.status === 'BLOCKED_UNSUPPORTED' && <> <span className="badge badge-unsupported">Remediation is external</span></>}
         {run.registerOverdue && <> <span className="badge badge-unsupported">Register overdue</span></>}
       </td>
       <td data-label="Revision">{run.displayedRevisionNo != null ? `Revision ${run.displayedRevisionNo}` : '—'}</td>
@@ -114,6 +115,7 @@ export function PayrollPage() {
   return (
     <section>
       <div className="page-head"><h1>Payroll</h1></div>
+      <PaymentNotice />
       <p className="muted">
         Runs are for {PAYROLL_YEAR}. Totals add up the employees included in the run; an employee who is blocked has no amount.
       </p>

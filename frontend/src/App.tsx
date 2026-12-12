@@ -81,37 +81,23 @@ function NavItems({ role }: { role: Role }) {
 }
 
 /**
- * Shown on every page only while a local demonstration offset moves the business date away from real time, so no screen
- * can be mistaken for the real date. A failure to read it is ignored: nothing else depends on it.
+ * Local mode only: shown on every page while a local demonstration offset moves the business date away from real time, so no
+ * screen can be mistaken for the real date. A failure to read it is ignored: nothing else depends on it.
  */
 function DemoTimeBanner() {
   const [info, setInfo] = useState<SystemInfo | null>(null);
   useEffect(() => {
     let live = true;
-    const load = () =>
-      api.systemInfo().then(
-        (next) => {
-          if (live) setInfo(next);
-        },
-        () => {},
-      );
-    load();
-    // During a rehearsal the business time keeps moving, so the banner is refreshed; an ordinary demo date only changes at midnight.
-    const timer = window.setInterval(load, 60_000);
+    api.systemInfo().then(
+      (next) => {
+        if (live) setInfo(next);
+      },
+      () => {},
+    );
     return () => {
       live = false;
-      window.clearInterval(timer);
     };
   }, []);
-  if (info?.rehearsalActive && info.businessNow) {
-    return (
-      <p role="status" className="state state-error" style={{ margin: 0, textAlign: 'center' }}>
-        Rehearsal clock (synthetic data only): business time is {companyTime(info.businessNow)}
-        {info.realNow ? `, real time ${companyTime(info.realNow)}` : ''}
-        {info.rehearsalExpiresAt ? `. This rehearsal ends at ${companyTime(info.rehearsalExpiresAt)} (real time); after that, business actions are refused.` : '.'}
-      </p>
-    );
-  }
   const date = info?.demoTimeActive && info.businessDate ? info.businessDate : null;
   if (!date) return null;
   return (
@@ -119,13 +105,6 @@ function DemoTimeBanner() {
       Demo business date: {date} (local demonstration clock, not today&apos;s real date)
     </p>
   );
-}
-
-/** An instant as company time (Asia/Kuala_Lumpur), to the minute, for the rehearsal banner. */
-function companyTime(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso;
-  return `${d.toLocaleString('en-GB', { timeZone: 'Asia/Kuala_Lumpur', dateStyle: 'medium', timeStyle: 'short' })} (Kuala Lumpur)`;
 }
 
 function home(role: Role): string {
@@ -148,7 +127,7 @@ function Shell() {
   if (!user) return <Navigate to="/login" replace />;
   return (
     <ApprovalsCountProvider>
-      <DemoTimeBanner />
+      {status === 'local' && <DemoTimeBanner />}
       <header className="relative z-20 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 border-b-2 border-ink bg-paper px-[max(var(--gutter),calc((100%-var(--page-max))/2))] max-[56rem]:pt-1" onKeyDown={(e) => {
         if (e.key === 'Escape' && menuOpen) {
           setMenuOpen(false);
@@ -156,7 +135,7 @@ function Shell() {
         }
       }}>
         <Link to="/" className="col-start-1 row-start-1 mt-3.5 mb-2.5 text-lg font-bold tracking-tight text-ink no-underline hover:text-ink">
-          HR &amp; Payroll <span className="ml-2 text-xs font-medium tracking-wider text-ink2 uppercase">(local demo)</span>
+          HR &amp; Payroll {status === 'local' && <span className="ml-2 text-xs font-medium tracking-wider text-ink2 uppercase">(local demo)</span>}
         </Link>
         <button type="button" ref={menuButton} className="col-start-2 row-start-1 hidden min-h-10 cursor-pointer items-center rounded-xs border-2 border-ink bg-transparent px-4 font-semibold text-ink aria-expanded:bg-wash max-[56rem]:inline-flex" aria-expanded={menuOpen} aria-controls="main-nav" onClick={() => setMenuOpen((o) => !o)}>
           Menu
@@ -190,12 +169,14 @@ function Shell() {
       <main className="mx-auto w-full max-w-[calc(var(--page-max)+2*var(--gutter))] px-(--gutter) pt-10 pb-6 max-[56rem]:pt-6 max-[56rem]:pb-4">
         <Outlet />
       </main>
+      {status === 'local' && (
       <footer className="mx-auto mt-10 w-full max-w-[calc(var(--page-max)+2*var(--gutter))] border-t border-rule px-(--gutter) pt-4 pb-6 text-xs text-ink2" role="contentinfo" aria-label="Limitations">
         <small>
-          Local demonstration with synthetic data. A payslip is released only after the external payment is recorded (this does not meet
-          Regulation 9 timing, D-73). This application does not make payments or produce bank files and is not a statutory-compliance guarantee.
+          Local demonstration with synthetic data. A payslip is released only after the external payment is recorded (this does not meet the
+          Regulation 9 timing requirement). This application does not make payments or produce bank files and is not a statutory-compliance guarantee.
         </small>
       </footer>
+      )}
     </ApprovalsCountProvider>
   );
 }

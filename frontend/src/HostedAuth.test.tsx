@@ -110,6 +110,25 @@ describe('hosted sign-in and restore', () => {
     storageEmpty();
   });
 
+  it('does not call a hosted session a local demo, and has no global demo or payroll footer', async () => {
+    mockApi({ 'GET /api/auth/mode': hostedMode, 'GET /api/auth/me': meAs(officer) });
+    open('/employees');
+    await screen.findByRole('navigation', { name: 'Main' });
+    expect(screen.queryByText(/local demo/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole('contentinfo')).not.toBeInTheDocument();
+  });
+
+  it('says plainly that an operation was refused after the rehearsal ended', async () => {
+    const calls = mockApi({
+      'GET /api/auth/mode': hostedMode, 'GET /api/auth/me': meAs(officer),
+      'GET /api/payroll/runs': () => ({ status: 503, body: { title: 'Rehearsal ended', detail: 'The synthetic rehearsal window has ended. Business operations are refused; tear the environment down.' } }),
+    });
+    open('/payroll');
+    expect(await screen.findByText(/no longer accepting changes or payroll actions/)).toBeInTheDocument();
+    expect(screen.queryByText(/tear the environment down|synthetic rehearsal/i)).not.toBeInTheDocument();
+    expect(calls.length).toBeGreaterThan(0);
+  });
+
   it('sends a protected route opened without a session to the sign-in screen, without starting a sign-in', async () => {
     mockApi({ 'GET /api/auth/mode': hostedMode, 'GET /api/auth/me': unauthenticated });
     open('/payroll');

@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { UNCERTAIN_NOTE, useGuardedAction } from '../actions';
 import { api } from '../api';
+import { plainText } from '../plainText';
 import type { PayrollReadiness, PayrollRunSummary, Role } from '../types';
 
 const when = (iso: string | null) =>
@@ -21,7 +22,7 @@ export function WindowExplanation({ readiness, run }: { readiness: PayrollReadin
         </li>
         <li>
           The payment window closes at <strong>{when(readiness.windowClosesAt)}</strong>, when the wage month ends. A run that is
-          not Paid by then cannot be approved, paid or backdated, and later months stay blocked (D-81, D-84).
+          not Paid by then cannot be approved, paid or backdated, and later months stay blocked.
         </li>
         <li>
           Approval creates the wage-register record
@@ -37,14 +38,27 @@ export function WindowExplanation({ readiness, run }: { readiness: PayrollReadin
   );
 }
 
-/** The D-81 state: the window was missed, nothing can be done here, and the server's own explanation is shown verbatim. */
+/** The payment limits that apply to payroll screens: payments are made outside the application and recorded in it. */
+export function PaymentNotice() {
+  return (
+    <aside className="warning mb-4" aria-label="About payroll payments">
+      <p>
+        Payroll Insight does not make payments or produce bank files: the payment is made outside the application and then recorded
+        here. A payslip is released only after that payment is recorded, which does not meet the Regulation 9 timing requirement.
+        This is not a guarantee of statutory compliance.
+      </p>
+    </aside>
+  );
+}
+
+/** The state in which the payment window was missed: the window was missed, nothing can be done here, and the server's own explanation is shown verbatim. */
 export function BlockedPanel({ run }: { run: PayrollRunSummary }) {
   return (
     <section className="card" aria-labelledby="blocked-h" role="alert">
       <h2 id="blocked-h">This run is blocked</h2>
       <p>
-        {run.blockedReason ??
-          'The payment window closed before this run was Paid. Approval, payment and the wage-register record cannot be backdated (D-81, D-84).'}
+        {(run.blockedReason && plainText(run.blockedReason)) ??
+          'The payment window closed before this run was Paid. Approval, payment and the wage-register record cannot be backdated.'}
       </p>
       <p className="muted">
         Remediation is external and outside the first release. No approval, payment or reopening is available for this month, and
