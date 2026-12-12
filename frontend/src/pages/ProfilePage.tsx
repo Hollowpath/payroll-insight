@@ -51,7 +51,7 @@ export function ProfilePage() {
               ['Role', roleLabel[data.role]],
               ['Identity number', data.maskedIdentityNumber],
               ['Date of birth', data.dateOfBirth],
-              ['Login email', data.loginEmail],
+              ['Login email', data.loginEmail ? <span className="wrap-value">{data.loginEmail}</span> : null],
               ['Phone', data.phone],
               ['Join date', data.joinDate],
               ['Last working day', data.lastWorkingDay],
