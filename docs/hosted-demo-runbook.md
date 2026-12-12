@@ -235,7 +235,7 @@ Offline check: `bash ops/hosted-demo/tests/test-launch-offline.sh` (section E2).
 
 **While running.** The marker's expiry is checked in real time on every use of the business clock. After expiry every business read and write fails with HTTP 503 ("The synthetic rehearsal window has ended"); nothing falls back to real business time. A restart after expiry refuses to start. Tear the environment down.
 
-**Showing and recording time.** Every page shows a banner with the rehearsal business time, the real time and the real-time end. At each start of the rehearsal runtime the application audits `REHEARSAL_CLOCK_STARTED` (first start) or `REHEARSAL_CLOCK_ADVANCED` (a later start with a new offset), recording the run id, the real instant, the business instant, the offset and the marker expiry. Audit and revision timestamps themselves carry rehearsal time.
+**Showing and recording time.** The signed-in pages show no banner, clock label or developer wording: the product screens read as the product, and the tab title is "Payroll Insight". The operator reads the clock from `GET /api/system/info` (business time, real time and the real-time end) and from the audit trail. After expiry every screen that needs the server shows the plain error "This environment is no longer accepting changes or payroll actions, so this action was not completed." (the frontend maps the server's 503). New accounts get neutral display names (the first Admin is "Administrator"; the Officer and Employee names are whatever the Admin enters). At each start of the rehearsal runtime the application audits `REHEARSAL_CLOCK_STARTED` (first start) or `REHEARSAL_CLOCK_ADVANCED` (a later start with a new offset), recording the run id, the real instant, the business instant, the offset and the marker expiry. Audit and revision timestamps themselves carry rehearsal time.
 
 **Steps (owner).**
 1. Launch with `REHEARSAL=yes` plus the local-ca inputs of section 12. The provision stage writes the marker and a placeholder offset (`PT0S`) that is never booted.
@@ -248,7 +248,7 @@ Business time advances in real time after each restart (January's window closes 
 | Item | Status |
 |---|---|
 | Pure rules and the clock (all gates, wrong run, missing marker, expiry after start, no fallback) | `RehearsalClockTest` (9 tests) and `ClockConfigTest` (4 tests, the real `ClockConfig` wiring from profiles and properties): run and passing |
-| Banner (both clocks, real-time end) | `App.test.tsx`: run and passing |
+| No banner or label in the signed-in layout; the plain refusal message after expiry | `App.test.tsx` and `HostedAuth.test.tsx`: run and passing |
 | Launch gate, host offset calculation, stage driver | `test-inputs-cert-payslip.sh` and `test-launch-offline.sh`: offline, passing |
 | January and February through the lifecycle on PostgreSQL, February refused before January is Paid, marker table grants and constraints, wrong run, missing marker, expiry while running, both clocks audited | `RehearsalLifecycleIT` (4 tests) and `RehearsalMarkerIT` (2 tests): run against PostgreSQL 16 in Docker, passing. A full hosted boot with the `hosted,rehearsal` profiles is **not** exercised (the lifecycle test installs a `RehearsalClock` the way a restart would, and `ClockConfigTest` covers the wiring without a database) |
 | Provision-stage marker insert (real V22 migration, migration role writes, runtime role read-only) | `test-provision-local.sh`: run against PostgreSQL 16 in Docker, passing |

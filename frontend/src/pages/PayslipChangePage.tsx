@@ -67,7 +67,7 @@ function ComparisonLoader({ runId, comparisonRunId }: { runId: string; compariso
       {!loading && error != null && !unavailable && <ErrorState error={error} onRetry={reload} />}
       {!loading && !error && data && (
         <>
-          <p className="muted" role="note">{data.sample}</p>
+          <p className="muted" role="note">Based on saved payroll figures</p>
           <dl className="details">
             <div><dt>Selected month</dt><dd>{data.selected.wageMonth}</dd></div>
             <div><dt>Comparison month</dt><dd>{data.comparison.wageMonth}</dd></div>

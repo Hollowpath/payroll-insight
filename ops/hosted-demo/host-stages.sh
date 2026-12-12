@@ -178,7 +178,7 @@ SQL
   dpsql "$H/maint.env" -Atq -d postgres -c "select 1" >/dev/null 2>&1 && info "DECISION hrpayroll_maint CAN connect to the default postgres database (inherited PUBLIC CONNECT); accepted or revoked per the owner's recorded choice" || info "hrpayroll_maint cannot connect to the default postgres database"
 
   mkenv "$H/operator.env" "${common[@]}" "APP_DB_PASSWORD=$(sec app_pw)" "APP_HOSTED_ISSUER=$COGNITO_ISSUER" "APP_HOSTED_OPERATOR_EVIDENCE_CODES=EVD_DEMO" "APP_HOSTED_OPERATOR_COMMAND=provision-admin" \
-    "APP_HOSTED_OPERATOR_SUBJECT=$ADMIN_SUB" "APP_HOSTED_OPERATOR_ADMIN_EMAIL=admin@example.invalid" "APP_HOSTED_OPERATOR_DISPLAY_NAME=Demo Admin" "APP_HOSTED_OPERATOR_LABEL=hosted-demo" \
+    "APP_HOSTED_OPERATOR_SUBJECT=$ADMIN_SUB" "APP_HOSTED_OPERATOR_ADMIN_EMAIL=admin@example.invalid" "APP_HOSTED_OPERATOR_DISPLAY_NAME=Administrator" "APP_HOSTED_OPERATOR_LABEL=hosted-demo" \
     "APP_HOSTED_OPERATOR_EVIDENCE_CODE=EVD_DEMO" "APP_HOSTED_OPERATOR_ATTESTATION_REFERENCE=DEMO-RUN" "APP_HOSTED_OPERATOR_CONFIRMED=true"
   dc --env-file "$H/operator.env" --profile ops run --rm operator > "$H/out/operator1.log" 2>&1
   dc --env-file "$H/operator.env" --profile ops run --rm operator > "$H/out/operator2.log" 2>&1

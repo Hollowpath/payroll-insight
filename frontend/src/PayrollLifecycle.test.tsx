@@ -96,7 +96,7 @@ describe('Officer: submit', () => {
     await signIn(user);
     await user.click(await screen.findByRole('checkbox', { name: /ready for the Admin/ }));
     await user.click(screen.getByRole('button', { name: 'Submit for approval' }));
-    expect(await screen.findByText('The server could not be reached. Is the backend running?')).toBeInTheDocument();
+    expect(await screen.findByText('The server could not be reached. Check your connection and try again.')).toBeInTheDocument();
     expect(screen.getByText(/cannot be applied twice/)).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Submit for approval' }));
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Submit for approval' })).not.toBeInTheDocument());
@@ -271,7 +271,7 @@ describe('blocked run (D-81) and the cutoff explanation', () => {
     const user = start('/payroll/2026-01');
     await signIn(user);
     const blocked = (await screen.findByRole('heading', { name: 'This run is blocked' })).closest('section')!;
-    expect(within(blocked).getByText('The payment window for 2026-01 closed before the run was Paid (D-81, D-84).')).toBeInTheDocument();
+    expect(within(blocked).getByText('The payment window for 2026-01 closed before the run was Paid.')).toBeInTheDocument();
     expect(within(blocked).getByText(/Remediation is external/)).toBeInTheDocument();
     for (const name of ['Approve', 'Send back', 'Reopen', 'Record payment', 'Submit for approval']) expect(screen.queryByRole('button', { name })).not.toBeInTheDocument();
     const window = screen.getByRole('heading', { name: 'Cutoff and payment window' }).closest('section')!;

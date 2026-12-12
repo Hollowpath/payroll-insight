@@ -214,7 +214,7 @@ describe('plan section 8 page-wide items', () => {
       await signIn(user);
       const footer = await screen.findByRole('contentinfo', { name: 'Limitations' });
       expect(footer).toHaveTextContent('released only after the external payment is recorded');
-      expect(footer).toHaveTextContent('does not meet Regulation 9 timing, D-73');
+      expect(footer).toHaveTextContent('does not meet the Regulation 9 timing requirement');
       expect(footer).toHaveTextContent('not a statutory-compliance guarantee');
       vi.unstubAllGlobals();
       document.body.innerHTML = '';
@@ -236,7 +236,7 @@ describe('plan section 8 page-wide items', () => {
     const rows = await screen.findAllByRole('row');
     const jan = rows.find((r) => within(r).queryByRole('link', { name: '2026-01' }))!;
     const feb = rows.find((r) => within(r).queryByRole('link', { name: '2026-02' }))!;
-    expect(within(jan).getByText('D-81 remediation is external')).toBeInTheDocument();
+    expect(within(jan).getByText('Remediation is external')).toBeInTheDocument();
     expect(within(jan).getByText('Register overdue')).toBeInTheDocument();
     expect(within(feb).queryByText('Register overdue')).not.toBeInTheDocument();
   });

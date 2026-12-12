@@ -1,11 +1,12 @@
 import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { ApiError, api } from '../api';
+import { plainText } from '../plainText';
 import { UNCERTAIN_NOTE, useGuardedAction } from '../actions';
 import { useAuth } from '../auth';
 import { ErrorState, Loading, money, useLoad } from '../components';
 import type { PayrollCheck, PayrollEmployeeLine, PayrollReadiness, PayrollRunDetail, PayrollRunList } from '../types';
-import { BlockedPanel, TransitionPanel, WindowExplanation } from './PayrollActions';
+import { BlockedPanel, PaymentNotice, TransitionPanel, WindowExplanation } from './PayrollActions';
 import { CsvButton, statusText } from './PayrollPage';
 import { PayrollRevisions } from './PayrollRevisions';
 
@@ -42,7 +43,7 @@ function CheckItem({ check, lines }: { check: PayrollCheck; lines: PayrollEmploy
     <li>
       <span className={`badge ${check.ok ? 'badge-supported' : 'badge-unsupported'}`}>{check.ok ? 'Met' : 'Blocking'}</span>{' '}
       <strong>{CHECK_TITLE[check.code] ?? check.code}</strong>
-      <div>{check.message}</div>
+      <div>{plainText(check.message)}</div>
       {!check.ok && check.employees.length > 0 && <div className="muted">Affects: {whoLabel(check.employees, lines)}</div>}
     </li>
   );
@@ -73,7 +74,7 @@ function DeclarationCard(props: {
       await props.onDeclare();
       setConfirmed(false);
     } catch (err) {
-      setFailure(err instanceof ApiError ? err.message : 'Something went wrong.');
+      setFailure(err instanceof ApiError ? plainText(err.message) : 'Something went wrong.');
     } finally {
       setBusy(false);
     }
@@ -187,6 +188,7 @@ export function PayrollRunPage() {
     <section>
       <p><Link to="/payroll">← All payroll runs</Link></p>
       <div className="page-head"><h1>Payroll {month}</h1></div>
+      <PaymentNotice />
       {(readiness.loading || detail.loading) && <Loading />}
       {!readiness.loading && readiness.error != null && <ErrorState error={readiness.error} onRetry={reloadAll} />}
       {!detail.loading && detail.error != null && <ErrorState error={detail.error} onRetry={reloadAll} />}

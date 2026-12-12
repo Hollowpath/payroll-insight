@@ -211,7 +211,7 @@ try {
     const r = compose(['run', '--rm', '-T', 'operator'], { env: {
       APP_HOSTED_OPERATOR_COMMAND: 'provision-admin', APP_HOSTED_OPERATOR_EVIDENCE_CODES: 'EVD_SMOKE', APP_HOSTED_OPERATOR_LABEL: 'smoke-operator', APP_HOSTED_OPERATOR_EVIDENCE_CODE: 'EVD_SMOKE',
       APP_HOSTED_OPERATOR_ATTESTATION_REFERENCE: 'SMOKE-RUN', APP_HOSTED_OPERATOR_CONFIRMED: 'true', APP_HOSTED_OPERATOR_ADMIN_EMAIL: 'admin@example.invalid',
-      APP_HOSTED_OPERATOR_DISPLAY_NAME: 'Rehearsal Admin', APP_HOSTED_OPERATOR_SUBJECT: subject }, allowFail: true });
+      APP_HOSTED_OPERATOR_DISPLAY_NAME: 'Administrator', APP_HOSTED_OPERATOR_SUBJECT: subject }, allowFail: true });
     const line = /command=[\w-]+ (?:result=\w+|refused reason=\w+)/.exec(r.raw)?.[0];
     expect(line === 'command=provision-admin result=CREATED', `line=${line}`);
     return line;
@@ -286,13 +286,14 @@ try {
     s1 = await snapshot('before', JAN_MS);
     return `business ${new Date(s1.business).toISOString()} (date ${s1.date}), real ${new Date(s1.real).toISOString()}, deadline ${new Date(s1.expires).toISOString()}`;
   });
-  await check('the banner shows both clocks and the deadline on every page (UI, same session)', async () => {
+  await check('the signed-in pages carry no rehearsal banner, clock label or developer wording (the clock is disclosed by the API only)', async () => {
     await page.reload();
-    const banner = page.getByRole('status').filter({ hasText: /Rehearsal clock \(synthetic data only\)/ });
-    await banner.waitFor({ timeout: 30000 });
-    const t = await banner.innerText();
-    expect(/business time is 30 Jan 2026/.test(t) && /real time/.test(t) && /ends at/.test(t), `banner=${t.slice(0, 200)}`);
-    return t.slice(0, 160);
+    await page.getByRole('navigation', { name: 'Main' }).waitFor({ timeout: 30000 });
+    const text = await page.locator('body').innerText();
+    expect(!/rehearsal|local demo|synthetic data|Demo payroll date/i.test(text), `developer wording on the page: ${text.slice(0, 200)}`);
+    expect(await page.title() === 'Payroll Insight', `title=${await page.title()}`);
+    expect(await page.locator('footer').count() === 0, 'the hosted footer is present');
+    return 'no banner, no label, no footer; the tab title is Payroll Insight';
   });
   let settingsVersion;
   await check('a representative payroll write succeeds while the marker is valid (Admin saves the company payroll settings)', async () => {

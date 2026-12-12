@@ -80,7 +80,7 @@ describe('the comparison page', () => {
     await signIn(user);
     await open('/payroll/2026-02/changes/2026-01');
     expect(await screen.findByRole('heading', { name: "What changed in this month's company payroll?" })).toBeInTheDocument();
-    expect(screen.getByRole('note')).toHaveTextContent('Sample explanation — no AI model called.');
+    expect(screen.getByRole('note')).toHaveTextContent('Based on saved payroll figures');
     const runs = screen.getByRole('table', { name: 'The two runs' });
     expect(within(within(runs).getByRole('row', { name: /Selected month/ })).getByText('2026-02')).toBeInTheDocument();
     expect(within(runs).getByRole('row', { name: /Selected month/ })).toHaveTextContent('Draft');
