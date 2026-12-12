@@ -1,6 +1,6 @@
 #!/bin/bash
 # RUNS ON THE DEMO HOST (as root, started by 40-stages.sh / 30-certificate.sh / 60-backup.sh through Session Manager). One stage per call:
-#   prep | cert-install | cert-http01 | provision | up | quiesce | resume | verify-payslips
+#   prep | cert-install | cert-http01 | provision | up | quiesce | resume | verify-payslips | link-officer | employee-account | rehearsal-clock
 # Prints only PASS / FAIL / INFO lines (names, flags, counts, short classes). Passwords and raw tool output stay in files under /run/hrp (tmpfs) or
 # /etc/hrp (root, 0600) and are never echoed; secrets reach containers only through --env-file, never a command line. NOT EXECUTED YET: the stage
 # logic is adapted from ops/rds-rehearsal/runner-checks.sh (rehearsal run 4 passed live), the demo-specific parts are new and unproven.
@@ -13,7 +13,7 @@ umask 077
 REGION=ap-southeast-1
 aws s3 cp "s3://$BUCKET/runner/run.env" "$H/run.env" --region "$REGION" --only-show-errors || { echo "FAIL run.env is not in the bucket (10-launch.sh uploads it, without DB_HOST first and complete once the database is available)"; exit 2; }
 . "$H/run.env"      # REGION DB_ID DB_HOST BUCKET ENGINE_VERSION DEMO_HOST DATA_VOLUME_ID DEADLINE_EPOCH (names and ids only; DB_HOST after the database exists)
-case "$STAGE" in prep|provision|up|verify-payslips) : "${DB_HOST:?DB_HOST is not in run.env yet: the database is not available}";; esac
+case "$STAGE" in prep|provision|up|verify-payslips|link-officer|employee-account) : "${DB_HOST:?DB_HOST is not in run.env yet: the database is not available}";; esac
 for f in probe-lib.sh cert-lib.sh payslip-lib.sh; do [ -f "/root/$f" ] || { echo "FAIL /root/$f is missing (the driver uploads it before each stage)"; exit 2; }; done
 . /root/probe-lib.sh; . /root/cert-lib.sh; . /root/payslip-lib.sh
 MIGIMG=hrpayroll-hosted-migrate:local
@@ -42,6 +42,15 @@ expect_refused() { local c; c="$(tlsclass "$4")"; if [ "$3" -ne 0 ] && [ "$c" = 
 probe_sql() { dpsql "$H/master.env" "$@"; }
 describe_setting() { probe_setting "$1" probe_sql; if [ "$PROBE_KIND" = value ]; then printf "%s='%s'" "$1" "$PROBE_VALUE"; else printf '%s: %s (%s)' "$1" "$PROBE_KIND" "$PROBE_DETAIL"; fi; }
 finish() { aws s3 cp "$H/report-$STAGE.txt" "s3://$BUCKET/reports/report-$STAGE.txt" --region "$REGION" --only-show-errors 2>/dev/null; exit "$FAILED"; }
+
+# The application settings an optional feature adds to stack.env, one KEY=VALUE per line (nothing at all when the feature is off, so the Compose defaults keep it off).
+documents_worker_kv() { if [ "${DOCUMENTS_WORKER:-no}" = yes ]; then echo "HRPAYROLL_DOCUMENTS_WORKER_ENABLED=true"; else echo "HRPAYROLL_DOCUMENTS_WORKER_ENABLED=false"; fi; }
+explanation_kv() { # EXPLANATIONS=bedrock-mantle: Bedrock Mantle over PostgreSQL delivery. The daily attempt cap keeps its shipped default (10 per UTC day).
+  [ "${EXPLANATIONS:-no}" = bedrock-mantle ] || return 0
+  [[ "${BEDROCK_REGION:-}" =~ ^[a-z]{2}(-[a-z]+)+-[0-9]$ ]] && [[ "${BEDROCK_MODEL_ID:-}" =~ ^[A-Za-z0-9._:-]{3,100}$ ]] || return 1
+  printf '%s\n' "HRPAYROLL_EXPLANATION_WORKER_ENABLED=true" "HRPAYROLL_EXPLANATION_BEDROCK_ENABLED=true" "HRPAYROLL_EXPLANATION_BEDROCK_REGION=$BEDROCK_REGION" \
+    "HRPAYROLL_EXPLANATION_BEDROCK_MODEL_ID=$BEDROCK_MODEL_ID" "HRPAYROLL_EXPLANATION_BEDROCK_API=mantle" "HRPAYROLL_EXPLANATION_DELIVERY_MODE=postgres"
+}
 
 # proxy.conf is bind-mounted into the NON-ROOT nginx (uid 101). This script runs with umask 077, so a plain download would be mode 600 and unreadable to it:
 # it is installed 644 (it holds no secret). The TLS private key stays 640 root:101 (install_cert) and is never made world-readable.
@@ -151,6 +160,15 @@ SQL
   local ok total max
   IFS=, read -r ok total max <<<"$(dpsql "$H/mig.env" -Atq -F, -c "select count(*) filter (where success), count(*), coalesce(max(version::int) filter (where version ~ '^[0-9]+\$'),0) from flyway_schema_history" 2>/dev/null)"
   [ "${ok:-x}" = "${total:-y}" ] && [ "${max:-0}" -ge 18 ] && pass "flyway_schema_history: $ok rows, all success, highest version V$max" || fail "flyway_schema_history" "ok=$ok total=$total max=$max"
+  if [ "${REHEARSAL:-no}" = yes ]; then   # the isolated synthetic rehearsal: the marker is written with the MIGRATION role; the runtime role can only read it (V22)
+    : "${REHEARSAL_RUN_ID:?}" "${DEADLINE_EPOCH:?}"
+    printf '%s\n' "insert into rehearsal_marker (id, run_id, created_at, expires_at) values (1, :'rid', now(), least(now() + interval '24 hours', to_timestamp(:'dl'))) on conflict (id) do nothing" \
+      | dpsql "$H/mig.env" -v ON_ERROR_STOP=1 -q -v "rid=$REHEARSAL_RUN_ID" -v "dl=$DEADLINE_EPOCH" -f - > "$H/out/marker.log" 2>&1 || fail "rehearsal marker insert" "see /run/hrp/out/marker.log"
+    [ "$(dpsql "$H/mig.env" -Atq -c "select run_id from rehearsal_marker where id = 1" 2>/dev/null)" = "$REHEARSAL_RUN_ID" ] \
+      && pass "rehearsal marker for this run exists (expires at the earlier of 24 h and the teardown deadline)" || fail "rehearsal marker" "the marker is missing or names another run"
+    [ "$(dpsql "$H/mig.env" -Atq -c "select has_table_privilege('hrpayroll_app','rehearsal_marker','SELECT')::text || has_table_privilege('hrpayroll_app','rehearsal_marker','INSERT')::text || has_table_privilege('hrpayroll_app','rehearsal_marker','UPDATE')::text || has_table_privilege('hrpayroll_app','rehearsal_marker','DELETE')::text" 2>/dev/null)" = truefalsefalsefalse ] \
+      && pass "the runtime role can read the rehearsal marker and cannot write it" || fail "runtime role privileges on rehearsal_marker"
+  fi
   mkenv "$H/maintprov.env" "${common[@]}" "HOSTED_MIGRATION_USER=hrpayroll_migrator" "HOSTED_MIGRATION_PASSWORD=$(sec mig_pw)" "MAINT_DB_PASSWORD=$(sec maint_pw)"
   dc --env-file "$H/maintprov.env" --profile setup run --rm provision-maintenance > "$H/out/provmaint.log" 2>&1 && pass "provision-maintenance: hrpayroll_maint login and CONNECT" || fail "provision-maintenance" "see /run/hrp/out/provmaint.log"
   [ "$(dpsql "$H/mig.env" -Atq -F, -c "select rolname,rolsuper,rolcreaterole,rolcreatedb,rolreplication,rolbypassrls,rolcanlogin from pg_roles where rolname in ('hrpayroll_app','hrpayroll_maint') order by 1" 2>/dev/null | tr '\n' ';')" = "hrpayroll_app,f,f,f,f,f,t;hrpayroll_maint,f,f,f,f,f,t;" ] \
@@ -178,12 +196,16 @@ SQL
   done
 
   # the two files that stay: the stack's environment and the cleanup's. Everything else is destroyed.
-  mkenv "$E/stack.env" "${common[@]}" "APP_DB_PASSWORD=$(sec app_pw)" "APP_HOSTED_ISSUER=$COGNITO_ISSUER" "APP_HOSTED_CLIENT_ID=$COGNITO_CLIENT_ID" "APP_HOSTED_CLIENT_SECRET=$COGNITO_CLIENT_SECRET" \
+  local rehearsal_kv=(); [ "${REHEARSAL:-no}" != yes ] || rehearsal_kv=("HOSTED_PROFILES=hosted,rehearsal" "APP_REHEARSAL_RUN_ID=$REHEARSAL_RUN_ID" "APP_REHEARSAL_TIME_ENABLED=true" "APP_REHEARSAL_TIME_OFFSET=PT0S")
+  local explain_out explain_kv=() line
+  explain_out="$(explanation_kv)" || { fail "the explanation settings are invalid (region or model id)"; finish; }
+  while IFS= read -r line; do [ -z "$line" ] || explain_kv+=("$line"); done <<<"$explain_out"
+  mkenv "$E/stack.env" "${common[@]}" ${rehearsal_kv[@]+"${rehearsal_kv[@]}"} ${explain_kv[@]+"${explain_kv[@]}"} "APP_DB_PASSWORD=$(sec app_pw)" "APP_HOSTED_ISSUER=$COGNITO_ISSUER" "APP_HOSTED_CLIENT_ID=$COGNITO_CLIENT_ID" "APP_HOSTED_CLIENT_SECRET=$COGNITO_CLIENT_SECRET" \
     "APP_HOSTED_APP_ORIGIN=https://$DEMO_HOST" "APP_HOSTED_REDIRECT_URI=https://$DEMO_HOST/api/auth/hosted/callback" "APP_HOSTED_SIGNED_OUT_URI=https://$DEMO_HOST/login" \
     "APP_HOSTED_AUTHORIZE_ENDPOINT=https://$COGNITO_DOMAIN_HOST/oauth2/authorize" "APP_HOSTED_TOKEN_ENDPOINT=https://$COGNITO_DOMAIN_HOST/oauth2/token" \
     "APP_HOSTED_REVOCATION_ENDPOINT=https://$COGNITO_DOMAIN_HOST/oauth2/revoke" "APP_HOSTED_LOGOUT_ENDPOINT=https://$COGNITO_DOMAIN_HOST/logout" \
     "APP_HOSTED_DISCOVERY_URI=$COGNITO_ISSUER/.well-known/openid-configuration" "APP_HOSTED_JWKS_URI=$COGNITO_ISSUER/.well-known/jwks.json" \
-    "APP_HOSTED_PKCE_KEY=$(sec pkce)" "APP_HOSTED_CSRF_KEY=$(sec csrf)" "HOSTED_TLS_DIR=$E/tls" "HOSTED_PUBLISH=0.0.0.0:443" "HRPAYROLL_DOCUMENTS_WORKER_ENABLED=${DOCUMENTS_WORKER:-false}"
+    "APP_HOSTED_PKCE_KEY=$(sec pkce)" "APP_HOSTED_CSRF_KEY=$(sec csrf)" "HOSTED_TLS_DIR=$E/tls" "HOSTED_PUBLISH=0.0.0.0:443" "$(documents_worker_kv)"
   cp "$H/cleanup.env" "$E/cleanup.env"; chmod 600 "$E/stack.env" "$E/cleanup.env"
   # Remove by NAME, then count what is left by place. Counting everything (not only the names removed above) keeps this fail-closed: a file nobody listed is reported.
   # run.env holds ids and names only, but it sits in /run/hrp as an *.env file and every stage downloads it again, so it is removed here too.
@@ -203,6 +225,10 @@ stage_up() {
   [ -f "$E/stack.env" ] && [ -s "$E/tls/fullchain.pem" ] && [ -s "$E/tls/privkey.pem" ] || { fail "stack.env or the certificate is missing (run provision and the certificate stage first)"; finish; }
   mountpoint -q "$DOCS" || { fail "payslip data volume is not mounted"; finish; }
   [ "$(stat -c %a "$OPT/hosted/proxy.conf" 2>/dev/null)" = 644 ] && [ "$(stat -c %a "$E/tls/privkey.pem" 2>/dev/null)" = 640 ] && pass "before up: proxy.conf is mode 644 and the TLS private key is mode 640" || { fail "before up: proxy.conf must be 644 and privkey.pem 640" "the non-root proxy would fail to start, or the key is too open"; finish; }
+  if [ "${REHEARSAL:-no}" = yes ]; then   # a rehearsal run is aimed BEFORE its first boot: no rehearsal backend ever starts on the placeholder offset
+    [ -n "${REHEARSAL_TARGET:-}" ] || { fail "a rehearsal run needs REHEARSAL_TARGET at the up stage (for example 2026-01-30T19:00:00+08:00), so the first boot is already aimed"; finish; }
+    rehearsal_set_target; pass "rehearsal clock aimed at $REHEARSAL_TARGET before the first boot"
+  fi
   dc --env-file "$E/stack.env" up -d --no-build --wait > "$H/out/up.log" 2>&1 && pass "stack up and healthy (backend, frontend, proxy)" || { fail "docker compose up" "$(tail -3 "$H/out/up.log" | tr '\n' ' ' | cut -c1-200)"; finish; }
   local cacert=(); [ -s "$E/local-ca.pem" ] && cacert=(--cacert "$E/local-ca.pem")   # local-ca: verify against the demo CA; the host name is still verified
   local code; code="$(curl -sS "${cacert[@]}" --resolve "$DEMO_HOST:443:127.0.0.1" -o /dev/null -w '%{http_code}' --max-time 20 "https://$DEMO_HOST/" 2>"$H/out/curl.err")"
@@ -224,6 +250,69 @@ stage_verify_payslips() {
   rm -f "$H/rows.txt"
 }
 
+# link-officer: the operator command for the Officer's Cognito subject. The subject arrives in the private bucket object secrets/officer.env (deleted by the driver), is held
+# only in a tmpfs env file and never printed. Run twice: CREATED, then NO_CHANGE. A refusal prints its reason code only.
+stage_link_officer() {
+  [ -f "$E/stack.env" ] || { fail "stack.env is missing (run provision first)"; finish; }
+  aws s3 cp "s3://$BUCKET/secrets/officer.env" "$H/officer.env" --region "$REGION" --only-show-errors 2>/dev/null || { fail "secrets/officer.env is not in the bucket (run 25-accounts.sh)"; finish; }
+  local osub; osub="$(grep '^OFFICER_SUB=' "$H/officer.env" | cut -d= -f2-)"; rm -f "$H/officer.env"
+  [[ "$osub" =~ ^[0-9a-f-]{36}$ ]] || { fail "the Officer subject in secrets/officer.env is not in the expected format"; finish; }
+  mkenv "$H/operator.env" "APP_HOSTED_OPERATOR_EVIDENCE_CODES=EVD_DEMO" "APP_HOSTED_OPERATOR_COMMAND=link-officer" "APP_HOSTED_OPERATOR_SUBJECT=$osub" "APP_HOSTED_OPERATOR_LABEL=hosted-demo" \
+    "APP_HOSTED_OPERATOR_EVIDENCE_CODE=EVD_DEMO" "APP_HOSTED_OPERATOR_ATTESTATION_REFERENCE=DEMO-RUN" "APP_HOSTED_OPERATOR_CONFIRMED=true"
+  grep -E '^(HOSTED_DB_HOST|HOSTED_DB_NAME|HOSTED_DB_CA_DIR|APP_DB_PASSWORD|APP_HOSTED_ISSUER)=' "$E/stack.env" >> "$H/operator.env"
+  unset osub
+  dc --env-file "$H/operator.env" --profile ops run --rm operator > "$H/out/operator1.log" 2>&1
+  local L1 L2 pat='command=[a-z-]+ (result=[A-Z_]+|refused reason=[A-Z_]+)'
+  L1="$(grep -oE "$pat" "$H/out/operator1.log" | head -1)"
+  case "$L1" in
+    *result=CREATED*|*result=NO_CHANGE*)
+      pass "operator link-officer: $L1"
+      dc --env-file "$H/operator.env" --profile ops run --rm operator > "$H/out/operator2.log" 2>&1
+      L2="$(grep -oE "$pat" "$H/out/operator2.log" | head -1)"
+      case "$L2" in *result=NO_CHANGE*) pass "operator link-officer repeat: $L2" ;; *) fail "operator link-officer (repeat)" "${L2:-no result line}" ;; esac ;;
+    *OFFICER_ACCOUNT_MISSING*) fail "operator link-officer: $L1" "the Admin must create the Payroll Officer in the Employees screen first; then run this stage again (it is safe to repeat)" ;;
+    *) fail "operator link-officer" "${L1:-no result line}; the stage is safe to repeat" ;;
+  esac
+  rm -f "$H/operator.env" "$H/out/"*
+}
+
+# rehearsal-clock: aim the rehearsal runtime's business clock at an instant by restarting the backend with a new offset (business = real + offset, advancing). Only for a run launched
+# with REHEARSAL=yes. The application itself re-validates the database marker at start and records both clocks (REHEARSAL_CLOCK_STARTED / REHEARSAL_CLOCK_ADVANCED).
+rehearsal_offset() { # target-iso now-epoch -> an ISO-8601 duration on stdout; 1 = not an ISO instant, 2 = more than 400 days away
+  local target="$1" now="$2" t d abs
+  [[ "$target" =~ ^20[0-9]{2}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(Z|[+-][0-9]{2}:[0-9]{2})$ ]] || return 1
+  t="$(date -d "$target" +%s 2>/dev/null)" || return 1
+  d=$((t - now)); abs=${d#-}
+  [ "$abs" -le $((400 * 86400)) ] || return 2
+  if [ "$d" -lt 0 ]; then printf -- '-PT%dS' "$abs"; else printf 'PT%dS' "$d"; fi
+}
+# Writes the offset for REHEARSAL_TARGET into stack.env (never starts anything). Shared by `up` (so the FIRST rehearsal boot is already aimed) and `rehearsal-clock`.
+rehearsal_set_target() {
+  [ "${REHEARSAL:-no}" = yes ] || { fail "this run was not launched with REHEARSAL=yes"; finish; }
+  [ -f "$E/stack.env" ] && grep -q '^APP_REHEARSAL_TIME_ENABLED=true$' "$E/stack.env" || { fail "stack.env has no rehearsal settings (run provision first)"; finish; }
+  local off rc=0; off="$(rehearsal_offset "${REHEARSAL_TARGET:-}" "$(date +%s)")" || rc=$?
+  [ "$rc" -eq 0 ] || { fail "REHEARSAL_TARGET is not an ISO-8601 instant (for example 2026-01-30T19:00:00+08:00) within 400 days of now" "code $rc"; finish; }
+  sed -i "s/^APP_REHEARSAL_TIME_OFFSET=.*/APP_REHEARSAL_TIME_OFFSET=$off/" "$E/stack.env"
+}
+stage_rehearsal_clock() {
+  rehearsal_set_target
+  dc --env-file "$E/stack.env" up -d --no-build --force-recreate --wait backend > "$H/out/rehearsal.log" 2>&1 \
+    && pass "backend restarted with the rehearsal business clock aimed at $REHEARSAL_TARGET (it refuses to start if the marker is missing, for another run, or expired)" \
+    || fail "backend restart for the rehearsal clock" "$(tail -3 "$H/out/rehearsal.log" | tr '\n' ' ' | cut -c1-200)"
+  rm -f "$H/out/rehearsal.log"
+}
+
+# employee-account: the application account id of one Employee (a UUID, not a secret). The Admin needs it for POST /api/identity-links; no screen shows it.
+stage_employee_account() {
+  [[ "${EMPLOYEE_NO:-}" =~ ^[A-Z0-9-]{3,20}$ ]] || { fail "EMPLOYEE_NO is not a valid employee number"; finish; }
+  mkenv "$H/app.env" "PGHOST=$DB_HOST" "PGPORT=5432" "PGUSER=hrpayroll_app" "PGPASSWORD=$(grep '^APP_DB_PASSWORD=' "$E/stack.env" | cut -d= -f2-)" "PGDATABASE=hrpayroll" "PGSSLMODE=verify-full" "PGSSLROOTCERT=/dbca/ca.pem"
+  local id
+  id="$(printf '%s\n' "select ui.id from user_identity ui join employee e on e.id = ui.employee_id where ui.role = 'EMPLOYEE' and ui.active and e.employee_no = :'no'" \
+        | dpsql "$H/app.env" -Atq -v ON_ERROR_STOP=1 -v "no=$EMPLOYEE_NO" -f - 2>"$H/out/acct.err")" || { fail "reading the account as hrpayroll_app" "$(head -c 160 "$H/out/acct.err")"; rm -f "$H/app.env"; finish; }
+  rm -f "$H/app.env" "$H/out/acct.err"
+  [[ "$id" =~ ^[0-9a-f-]{36}$ ]] && { pass "found the active Employee account for $EMPLOYEE_NO"; info "account-id $id"; } || fail "no active Employee account for $EMPLOYEE_NO" "create the employee in the Employees screen first (an Admin or Officer record is not an Employee account)"
+}
+
 case "$STAGE" in
   prep) stage_prep ;; cert-install) aws s3 cp "s3://$BUCKET/secrets/tls/fullchain.pem" "$H/fullchain.pem" --region "$REGION" --only-show-errors && aws s3 cp "s3://$BUCKET/secrets/tls/privkey.pem" "$H/privkey.pem" --region "$REGION" --only-show-errors \
       && install_cert "$H/fullchain.pem" "$H/privkey.pem"; rm -f "$H/fullchain.pem" "$H/privkey.pem"
@@ -237,7 +326,7 @@ case "$STAGE" in
     docker run --rm -p 80:80 -v "$E/letsencrypt:/etc/letsencrypt" "$CERTBOT_IMAGE" certonly --standalone --preferred-challenges http --non-interactive --agree-tos -m "$ACME_EMAIL" -d "$DEMO_HOST" > "$H/out/certbot.log" 2>&1 \
       && pass "certbot issued a certificate for $DEMO_HOST (HTTP-01)" || { fail "certbot HTTP-01" "$(tail -3 "$H/out/certbot.log" | tr '\n' ' ' | cut -c1-200)"; finish; }
     install_cert "$E/letsencrypt/live/$DEMO_HOST/fullchain.pem" "$E/letsencrypt/live/$DEMO_HOST/privkey.pem" ;;
-  provision) stage_provision ;; up) stage_up ;; quiesce) stage_quiesce ;; resume) stage_resume ;; verify-payslips) stage_verify_payslips ;;
+  provision) stage_provision ;; up) stage_up ;; link-officer) stage_link_officer ;; rehearsal-clock) stage_rehearsal_clock ;; employee-account) stage_employee_account ;; quiesce) stage_quiesce ;; resume) stage_resume ;; verify-payslips) stage_verify_payslips ;;
   *) echo "unknown stage"; FAILED=1 ;;
 esac
 finish

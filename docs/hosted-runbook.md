@@ -36,7 +36,7 @@ from the environment or a secret store, never from a file in the repository. All
 Optional (ISO-8601 durations): `exchange-timeout` PT5S, `clock-skew` PT60S, `key-cache-ttl` PT10M, `key-max-stale` PT5M,
 `key-min-refresh` PT30S, `key-fetch-timeout` PT4S, `revocation-timeout` PT3S (at most 5 s).
 
-Also refused in hosted mode if present: `app.auth.local.jwt-secret`, any `app.seed.*` switch, `app.demo.time.*`.
+Also refused in hosted mode if present: `app.auth.local.jwt-secret`, any `app.seed.*` switch, `app.demo.time.*`. The isolated synthetic rehearsal clock (`app.rehearsal.*`) is a separate, heavily gated exception for a disposable domain-free rehearsal only: see `hosted-demo-runbook.md`, section 20.
 
 ## Dedicated database
 

@@ -83,6 +83,20 @@ check_inputs() {
   fi
   local oc; oc="$(check_origin "$DEMO_HOST")" || die "DEMO_HOST does not meet the app's hosted-origin or Cognito URL rules: $oc"
   valid_cidr "$ALLOWED_HTTPS_CIDR" || die "ALLOWED_HTTPS_CIDR is not a valid IPv4 CIDR"
+  case "${DOCUMENTS_WORKER:-}" in ""|no|yes) ;; *) die "DOCUMENTS_WORKER must be yes or unset (yes starts the payslip PDF worker; off by default)" ;; esac
+  case "${EXPLANATIONS:-}" in
+    ""|no) ;;
+    bedrock-mantle)   # OPTIONAL, off by default: Bedrock Mantle explanations over PostgreSQL delivery (docs/hosted-demo-runbook.md, section 21)
+      BEDROCK_REGION="${BEDROCK_REGION:-eu-west-2}"; BEDROCK_MODEL_ID="${BEDROCK_MODEL_ID:-openai.gpt-oss-20b}"
+      [[ "$BEDROCK_REGION" =~ ^[a-z]{2}(-[a-z]+)+-[0-9]$ ]] || die "BEDROCK_REGION is not a region name (for example eu-west-2)"
+      [[ "$BEDROCK_MODEL_ID" =~ ^[A-Za-z0-9._:-]{3,100}$ ]] || die "BEDROCK_MODEL_ID is not a plain model id (for example openai.gpt-oss-20b)" ;;
+    *) die "EXPLANATIONS must be bedrock-mantle or unset (SQS delivery is a separate verification item, section 22, and is not wired into the launch)" ;;
+  esac
+  case "${REHEARSAL:-}" in
+    ""|no) ;;
+    yes) [ "$CERT_METHOD" = local-ca ] || die "REHEARSAL=yes (the synthetic rehearsal clock) needs the domain-free restricted launch: CERT_METHOD=local-ca, a reserved DEMO_HOST name and a /32 ALLOWED_HTTPS_CIDR" ;;
+    *) die "REHEARSAL must be yes or unset" ;;
+  esac
   if [ "$CERT_METHOD" = local-ca ]; then [[ "$ALLOWED_HTTPS_CIDR" == */32 ]] || die "CERT_METHOD=local-ca is for one viewer: ALLOWED_HTTPS_CIDR must be your own address as a /32 (e.g. 203.0.113.7/32)"; fi
   if [ "$ALLOWED_HTTPS_CIDR" = 0.0.0.0/0 ] && [ "${ALLOW_OPEN_HTTPS:-}" != yes ]; then die "ALLOWED_HTTPS_CIDR=0.0.0.0/0 opens HTTPS to the whole internet; say so with ALLOW_OPEN_HTTPS=yes or give the viewers' CIDR"; fi
   case "$CERT_METHOD" in

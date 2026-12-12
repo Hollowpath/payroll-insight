@@ -18,12 +18,14 @@ run_host_stage() {
   printf '{"commands":["for f in host-stages.sh probe-lib.sh cert-lib.sh payslip-lib.sh; do aws s3 cp s3://%s/host/$f /root/$f --region %s --only-show-errors; done","%sBUCKET=%s bash /root/host-stages.sh %s"]}' \
     "$BUCKET" "$REGION" "$extra" "$BUCKET" "$stage" > "$RUN_DIR/ssm-$stage.json"
   local cid st="" i out
+  HOST_CMD_STATE=sending; HOST_CMD_ID=""   # for an interrupted driver: "sending" and "running" mean the remote outcome is unknown
   cid="$(awsr ssm send-command --instance-ids "$INSTANCE_ID" --document-name AWS-RunShellScript --comment "hrp-demo $stage" \
          --timeout-seconds 1800 --parameters "$(fileurl "$RUN_DIR/ssm-$stage.json")" --query Command.CommandId --output text 2>"$RUN_DIR/last.err" | tr -d '\r')" || cid=""
-  if [ -z "$cid" ] || [ "$cid" = None ]; then echo "send-command was refused or returned no command id: $(head -c 200 "$RUN_DIR/last.err" 2>/dev/null | tr -cd '[:print:]')"; return 1; fi
+  if [ -z "$cid" ] || [ "$cid" = None ]; then HOST_CMD_STATE=none; echo "send-command was refused or returned no command id: $(head -c 200 "$RUN_DIR/last.err" 2>/dev/null | tr -cd '[:print:]')"; return 1; fi
+  HOST_CMD_STATE=running; HOST_CMD_ID="$cid"
   for i in $(seq 1 "$SSM_STAGE_POLL_ATTEMPTS"); do
     st="$(awsr ssm get-command-invocation --command-id "$cid" --instance-id "$INSTANCE_ID" --query Status --output text 2>/dev/null | tr -d '\r' || true)"
-    case "$st" in Success|Failed|Cancelled|TimedOut) break;; esac; sleep "$SSM_STAGE_POLL_SECONDS"
+    case "$st" in Success|Failed|Cancelled|TimedOut) HOST_CMD_STATE=finished; break;; esac; sleep "$SSM_STAGE_POLL_SECONDS"
   done
   out="$(awsr ssm get-command-invocation --command-id "$cid" --instance-id "$INSTANCE_ID" --query StandardOutputContent --output text 2>/dev/null | tr -d '\r' || true)"
   printf '%s\n' "$out" | grep -E '^(PASS|FAIL|INFO) ' | cut -c1-240 | tee "$RUN_DIR/out-$stage.txt" || true

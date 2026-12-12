@@ -26,7 +26,7 @@ import { PayrollChangePage } from './pages/PayrollChangePage';
 import { PayrollRunPage } from './pages/PayrollRunPage';
 import { SubstituteDaysPage } from './pages/SubstituteDaysPage';
 import { ApprovalsCountProvider, useApprovalsCount } from './approvalsCount';
-import type { Role } from './types';
+import type { Role, SystemInfo } from './types';
 
 /** Navigation lists only screens that exist and work for the role. */
 function navFor(role: Role): { to: string; label: string }[] {
@@ -85,25 +85,47 @@ function NavItems({ role }: { role: Role }) {
  * can be mistaken for the real date. A failure to read it is ignored: nothing else depends on it.
  */
 function DemoTimeBanner() {
-  const [date, setDate] = useState<string | null>(null);
+  const [info, setInfo] = useState<SystemInfo | null>(null);
   useEffect(() => {
     let live = true;
-    api.systemInfo().then(
-      (info) => {
-        if (live) setDate(info.demoTimeActive && info.businessDate ? info.businessDate : null);
-      },
-      () => {},
-    );
+    const load = () =>
+      api.systemInfo().then(
+        (next) => {
+          if (live) setInfo(next);
+        },
+        () => {},
+      );
+    load();
+    // During a rehearsal the business time keeps moving, so the banner is refreshed; an ordinary demo date only changes at midnight.
+    const timer = window.setInterval(load, 60_000);
     return () => {
       live = false;
+      window.clearInterval(timer);
     };
   }, []);
+  if (info?.rehearsalActive && info.businessNow) {
+    return (
+      <p role="status" className="state state-error" style={{ margin: 0, textAlign: 'center' }}>
+        Rehearsal clock (synthetic data only): business time is {companyTime(info.businessNow)}
+        {info.realNow ? `, real time ${companyTime(info.realNow)}` : ''}
+        {info.rehearsalExpiresAt ? `. This rehearsal ends at ${companyTime(info.rehearsalExpiresAt)} (real time); after that, business actions are refused.` : '.'}
+      </p>
+    );
+  }
+  const date = info?.demoTimeActive && info.businessDate ? info.businessDate : null;
   if (!date) return null;
   return (
     <p role="status" className="state state-error" style={{ margin: 0, textAlign: 'center' }}>
       Demo business date: {date} (local demonstration clock, not today&apos;s real date)
     </p>
   );
+}
+
+/** An instant as company time (Asia/Kuala_Lumpur), to the minute, for the rehearsal banner. */
+function companyTime(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return `${d.toLocaleString('en-GB', { timeZone: 'Asia/Kuala_Lumpur', dateStyle: 'medium', timeStyle: 'short' })} (Kuala Lumpur)`;
 }
 
 function home(role: Role): string {

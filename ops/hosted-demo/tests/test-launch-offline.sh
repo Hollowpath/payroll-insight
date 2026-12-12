@@ -157,6 +157,106 @@ yes_ "the client secret and the admin password never appear in the output or in 
 yes_ "the secret reaches the host only through the private bucket object (cognito.env holds it, mode of a private dir)" 'grep -q "^COGNITO_CLIENT_SECRET=CLIENTSECRET0123" "$RD/private/cognito.env" && grep -q "^COGNITO_ISSUER=https://cognito-idp.ap-southeast-1.amazonaws.com/ap-southeast-1_Tpool01$" "$RD/private/cognito.env"'
 yes_ "a second run is refused (one pool per run)" 'run ok "" "$OPS/20-cognito.sh" "$RID"; [ "$RC" -ne 0 ]'
 
+echo "=== E2. Synthetic Officer and Employee users, the link-officer and employee-account stages"
+new_env e2; launch ok; E2RD="$RD"; E2RID="$RID"
+run ok "" "$OPS/25-accounts.sh" "$E2RID"
+yes_ "25-accounts.sh is refused while the run has no Cognito pool, and makes no AWS call to create a user" '[ "$RC" -ne 0 ] && printf "%s" "$OUT" | grep -q "no Cognito pool" && ! grep -q "admin-create-user" "$LOG"'
+: > "$LOG"; run ok "" "$OPS/40-stages.sh" "$E2RID" link-officer
+yes_ "link-officer is refused before 25-accounts.sh has run, with no host call" '[ "$RC" -ne 0 ] && ! grep -q "ssm send-command" "$LOG"'
+run ok "" "$OPS/20-cognito.sh" "$E2RID"; : > "$LOG"
+run ok "" "$OPS/25-accounts.sh" "$E2RID"
+[ "$RC" -eq 0 ] && ok "25-accounts.sh completes" || { bad "25-accounts.sh exit $RC"; printf '%s\n' "$OUT" | tail -5; }
+yes_ "exactly two users are created (demo-officer, then demo-employee), each with the invitation suppressed and a permanent password set" '[ "$(grep -c "cognito-idp admin-create-user" "$LOG")" = 2 ] && [ "$(grep -c -- "--message-action SUPPRESS" "$LOG")" = 2 ] && [ "$(grep -c "cognito-idp admin-set-user-password" "$LOG")" = 2 ] && a=$(line_of "--username demo-officer") && b=$(line_of "--username demo-employee") && [ "$a" -lt "$b" ]'
+yes_ "no email or phone attribute is sent for either user" '! grep "admin-create-user" "$LOG" | grep -qiE "user-attributes|email|phone"'
+yes_ "the passwords and subjects never appear in the output or in any AWS call" '! printf "%s" "$OUT" | grep -qE "bbbbbbbb-bbbb|cccccccc-bbbb" && ! grep -qE "bbbbbbbb-bbbb|cccccccc-bbbb" "$LOG" && ! grep -qF "$(cat "$E2RD/private/officer-password.txt")" "$LOG" && ! grep -qF "$(cat "$E2RD/private/employee-password.txt")" "$LOG"'
+yes_ "the Officer subject is saved in the private directory only; 25-accounts.sh leaves no bucket object and the Employee subject stays local" 'grep -q "^OFFICER_SUB=bbbbbbbb-bbbb-cccc-dddd-eeeeeeeeeeee$" "$E2RD/private/officer.env" && [ "$(cat "$E2RD/private/employee-sub.txt")" = cccccccc-bbbb-cccc-dddd-eeeeeeeeeeee ] && ! grep -q "s3 cp .*officer.env" "$LOG" && ! grep -q "employee-sub" "$LOG"'
+yes_ "the run state records both users and that the Officer subject is saved, and no subject" 'grep -q "^COGNITO_OFFICER_USER=demo-officer" "$E2RD/state.env" && grep -q "^COGNITO_EMPLOYEE_USER=demo-employee" "$E2RD/state.env" && grep -q "^OFFICER_SUB_SAVED=yes" "$E2RD/state.env" && ! grep -qE "bbbbbbbb-bbbb|cccccccc-bbbb" "$E2RD/state.env"'
+yes_ "a second run is refused (one Officer and one Employee user per run)" 'run ok "" "$OPS/25-accounts.sh" "$E2RID"; [ "$RC" -ne 0 ] && printf "%s" "$OUT" | grep -q "already has its Officer and Employee users"'
+: > "$LOG"; run ok "" "$OPS/40-stages.sh" "$E2RID" link-officer
+yes_ "link-officer stages the subject, runs the host stage, removes secrets/officer.env and confirms it gone, in that order" '[ "$RC" -eq 0 ] && a=$(line_of "s3 cp .*officer.env s3://") && b=$(line_of "ssm-link-officer") && c=$(line_of "s3 rm s3://.*secrets/officer.env") && d=$(line_of "s3api head-object --bucket .* --key secrets/officer.env") && [ "$a" -lt "$b" ] && [ "$b" -lt "$c" ] && [ "$c" -lt "$d" ] && printf "%s" "$OUT" | grep -q "PASS secrets/officer.env is not in the bucket"'
+yes_ "the subject is never put in the host command (the stage reads it from the bucket)" '! grep -qE "bbbbbbbb-bbbb|OFFICER_SUB" "$E2RD/ssm-link-officer.json"'
+: > "$LOG"; run ok "FAKE_FAIL_STAGE=link-officer" "$OPS/40-stages.sh" "$E2RID" link-officer
+yes_ "a failing link-officer exits non-zero and still removes secrets/officer.env" '[ "$RC" -ne 0 ] && grep -q "s3 rm s3://.*secrets/officer.env" "$LOG"'
+
+echo "--- E2 retry and cleanup failures"
+P="$E2RD/private"; SUMS() { cksum < "$P/officer.env"; cksum < "$P/officer-password.txt"; cksum < "$P/employee-password.txt"; cksum < "$P/employee-sub.txt"; }; B4="$(SUMS)"
+: > "$LOG"; run ok "FAKE_FAIL_ONCE=link-officer" "$OPS/40-stages.sh" "$E2RID" link-officer
+yes_ "attempt 1 (Officer account missing): fails, the object is removed and confirmed gone, and no user is created or password changed" '[ "$RC" -ne 0 ] && grep -q "s3 rm s3://.*secrets/officer.env" "$LOG" && printf "%s" "$OUT" | grep -q "PASS secrets/officer.env is not in the bucket" && ! grep -qE "admin-create-user|admin-set-user-password" "$LOG"'
+: > "$LOG"; run ok "FAKE_FAIL_ONCE=link-officer" "$OPS/40-stages.sh" "$E2RID" link-officer
+yes_ "attempt 2 restages the same subject from the private file and succeeds, without creating a user, rotating a password or reading the subject from Cognito" '[ "$RC" -eq 0 ] && grep -q "s3 cp .*officer.env s3://.*secrets/officer.env" "$LOG" && ! grep -qE "admin-create-user|admin-set-user-password|admin-get-user" "$LOG" && printf "%s" "$OUT" | grep -q "PASS secrets/officer.env is not in the bucket"'
+yes_ "the private files are byte-for-byte unchanged by both attempts, and the subject never appears in the output or in any AWS call" '[ "$(SUMS)" = "$B4" ] && ! printf "%s" "$OUT" | grep -q "bbbbbbbb-bbbb" && ! grep -q "bbbbbbbb-bbbb" "$LOG"'
+: > "$LOG"; run s3rm-fails "" "$OPS/40-stages.sh" "$E2RID" link-officer
+yes_ "an S3 deletion error fails the run and says how to delete the object by hand" '[ "$RC" -ne 0 ] && printf "%s" "$OUT" | grep -q "FAIL could not delete secrets/officer.env" && printf "%s" "$OUT" | grep -q "aws s3 rm s3://"'
+: > "$LOG"; run officer-lingers "" "$OPS/40-stages.sh" "$E2RID" link-officer
+yes_ "an object that is still present after the deletion fails the run" '[ "$RC" -ne 0 ] && printf "%s" "$OUT" | grep -q "FAIL secrets/officer.env is still in the bucket" && ! printf "%s" "$OUT" | grep -q "PASS secrets/officer.env is not in the bucket"'
+: > "$LOG"; run head-inconclusive "" "$OPS/40-stages.sh" "$E2RID" link-officer
+yes_ "an inconclusive check (403, not a 404) fails clearly and never reports the object gone" '[ "$RC" -ne 0 ] && printf "%s" "$OUT" | grep -q "FAIL cannot confirm secrets/officer.env is gone" && ! printf "%s" "$OUT" | grep -q "PASS secrets/officer.env is not in the bucket"'
+run_interrupted() { # signal scenario -> OUT RC ; the stage is started in the background (job control, so SIGINT is deliverable), then signalled while the remote command is "running"
+  local sig="$1" sc="$2" i pid; : > "$LOG"
+  set -m
+  env $(COMMON_ENV) PATH="$BIN:$PATH" FAKE_SCENARIO="$sc" SSM_STAGE_POLL_ATTEMPTS=200 SSM_STAGE_POLL_SECONDS=1 bash "$OPS/40-stages.sh" "$E2RID" link-officer > "$TMP/int.out" 2>&1 &
+  pid=$!
+  for i in $(seq 1 60); do grep -q "get-command-invocation" "$LOG" 2>/dev/null && break; sleep 1; done
+  kill -"$sig" "$pid" 2>/dev/null; wait "$pid"; RC=$?; set +m 2>/dev/null
+  OUT="$(cat "$TMP/int.out")"
+}
+for SIG in TERM INT; do
+  CODE=143; [ "$SIG" = INT ] && CODE=130
+  run_interrupted "$SIG" ssm-running
+  yes_ "SIG$SIG during the remote command: exits $CODE, says the host outcome is unknown, removes the object and reports absence CONFIRMED" '[ "$RC" -eq "$CODE" ] && printf "%s" "$OUT" | grep -q "INTERRUPTED by SIG$SIG" && printf "%s" "$OUT" | grep -q "UNKNOWN: the host command may still be running" && printf "%s" "$OUT" | grep -q "CLEANUP CONFIRMED" && grep -q "s3 rm s3://.*secrets/officer.env" "$LOG" && ! printf "%s" "$OUT" | grep -q "bbbbbbbb-bbbb"'
+done
+run_interrupted TERM ssm-running,head-inconclusive
+yes_ "an interruption whose S3 check is inconclusive exits non-zero and says the cleanup is NOT confirmed (never 'confirmed')" '[ "$RC" -eq 143 ] && printf "%s" "$OUT" | grep -q "CLEANUP NOT CONFIRMED" && ! printf "%s" "$OUT" | grep -q "CLEANUP CONFIRMED"'
+run_interrupted TERM ssm-running,s3rm-fails
+yes_ "an interruption whose S3 deletion fails says the cleanup is NOT confirmed" '[ "$RC" -eq 143 ] && printf "%s" "$OUT" | grep -q "FAIL could not delete secrets/officer.env" && printf "%s" "$OUT" | grep -q "CLEANUP NOT CONFIRMED"'
+mv "$P/officer.env" "$P/officer.env.hold"; : > "$LOG"; run ok "" "$OPS/40-stages.sh" "$E2RID" link-officer; mv "$P/officer.env.hold" "$P/officer.env"
+yes_ "a missing private subject file is refused before any bucket or host call, and nothing is recreated" '[ "$RC" -ne 0 ] && printf "%s" "$OUT" | grep -q "private subject file is missing" && ! grep -qE "s3 cp|ssm send-command|admin-create-user" "$LOG"'
+
+: > "$LOG"; run ok "EMPLOYEE_NO=EMP-0002" "$OPS/40-stages.sh" "$E2RID" employee-account
+yes_ "employee-account passes only the validated employee number to the host" '[ "$RC" -eq 0 ] && grep -q "EMPLOYEE_NO=EMP-0002 BUCKET=" "$E2RD/ssm-employee-account.json"'
+: > "$LOG"; run ok 'EMPLOYEE_NO=emp;touch' "$OPS/40-stages.sh" "$E2RID" employee-account
+yes_ "employee-account refuses an unsafe value before any host call" '[ "$RC" -ne 0 ] && ! grep -q "ssm send-command" "$LOG"'
+: > "$LOG"; run ok "" "$OPS/40-stages.sh" "$E2RID" employee-account
+yes_ "employee-account refuses a missing employee number before any host call" '[ "$RC" -ne 0 ] && ! grep -q "ssm send-command" "$LOG"'
+: > "$LOG"; run ok "" "$OPS/90-teardown.sh" "$E2RID" --yes
+yes_ "teardown deletes the Officer and Employee users before the pool, and removes the private files" '[ "$RC" -eq 0 ] && a=$(line_of "admin-delete-user --user-pool-id .* --username demo-officer") && b=$(line_of "admin-delete-user --user-pool-id .* --username demo-employee") && c=$(line_of "delete-user-pool --user-pool-id") && [ "$a" -lt "$c" ] && [ "$b" -lt "$c" ] && [ ! -d "$E2RD/private" ]'
+RD="$OKRD"; RUNS="$OKRUNS"; LOG="$OKLOG"; FDIR="$OKFDIR"; RID="$OKRID"
+
+echo "=== E3. the rehearsal launch gate and the rehearsal-clock stage driver"
+new_env e3; launch ok "REHEARSAL=yes"
+yes_ "REHEARSAL=yes on a public-certificate launch is refused before any AWS call" '[ "$RC" -ne 0 ] && printf "%s" "$OUT" | grep -q "domain-free restricted launch" && ! grep -q "create-vpc" "$LOG"'
+new_env e4; launch ok; E4RD="$RD"; E4RID="$RID"
+yes_ "an ordinary run records no rehearsal in its state" '! grep -q "REHEARSAL_USED" "$E4RD/state.env"'
+: > "$LOG"; run ok "REHEARSAL_TARGET=2026-01-30T19:00:00+08:00" "$OPS/40-stages.sh" "$E4RID" rehearsal-clock
+yes_ "rehearsal-clock is refused for a run that was not launched with REHEARSAL=yes, with no host call" '[ "$RC" -ne 0 ] && printf "%s" "$OUT" | grep -q "not launched with REHEARSAL=yes" && ! grep -q "ssm send-command" "$LOG"'
+echo "REHEARSAL_USED=yes" >> "$E4RD/state.env"
+: > "$LOG"; run ok "" "$OPS/40-stages.sh" "$E4RID" rehearsal-clock
+yes_ "rehearsal-clock needs a target and makes no host call without one" '[ "$RC" -ne 0 ] && printf "%s" "$OUT" | grep -q "REHEARSAL_TARGET" && ! grep -q "ssm send-command" "$LOG"'
+: > "$LOG"; run ok "REHEARSAL_TARGET=2026-01-30T19:00:00Z;touch" "$OPS/40-stages.sh" "$E4RID" rehearsal-clock
+yes_ "an unsafe or malformed target is refused before any host call" '[ "$RC" -ne 0 ] && ! grep -q "ssm send-command" "$LOG"'
+: > "$LOG"; run ok "REHEARSAL_TARGET=2026-01-30T19:00:00+08:00" "$OPS/40-stages.sh" "$E4RID" rehearsal-clock
+yes_ "a valid target runs the host stage with exactly that target" '[ "$RC" -eq 0 ] && grep -q "REHEARSAL_TARGET=2026-01-30T19:00:00+08:00 BUCKET=" "$E4RD/ssm-rehearsal-clock.json"'
+: > "$LOG"; run ok "" "$OPS/40-stages.sh" "$E4RID" up
+yes_ "up for a rehearsal run is refused without REHEARSAL_TARGET, before any host call (no rehearsal boot on a placeholder offset)" '[ "$RC" -ne 0 ] && printf "%s" "$OUT" | grep -q "first boot is already aimed" && ! grep -q "ssm send-command" "$LOG"'
+: > "$LOG"; run ok "REHEARSAL_TARGET=2026-01-30T19:00:00Z;touch" "$OPS/40-stages.sh" "$E4RID" up
+yes_ "up refuses an unsafe target before any host call" '[ "$RC" -ne 0 ] && ! grep -q "ssm send-command" "$LOG"'
+: > "$LOG"; run ok "REHEARSAL_TARGET=2026-01-30T19:00:00+08:00" "$OPS/40-stages.sh" "$E4RID" up
+yes_ "up passes the January target to the host stage, so the first boot is aimed" 'grep -q "ssm-up" "$LOG" && grep -q "REHEARSAL_TARGET=2026-01-30T19:00:00+08:00 BUCKET=" "$E4RD/ssm-up.json"'
+printf "TLS_OBJECTS_REMOVED=yes\nCOGNITO_ENV_UPLOADED=yes\n" >> "$E4RD/state.env"
+: > "$LOG"; run ok "" "$OPS/40-stages.sh" "$E4RID" all
+yes_ "all for a rehearsal run is refused without a target, with no host call and no password sent" '[ "$RC" -ne 0 ] && printf "%s" "$OUT" | grep -q "needs REHEARSAL_TARGET with the all stages" && ! grep -q "ssm send-command" "$LOG"'
+yes_ "rehearsal-clock is not part of the all-stages sequence (the list is exactly prep, provision, up)" 'grep -q "^  stages=(prep provision up)\$" "$OPS/40-stages.sh" && ! grep -q "stages=(.*rehearsal" "$OPS/40-stages.sh"'
+
+echo "=== E5. optional Bedrock Mantle explanations: off by default, one extra IAM statement and the container hop limit only when requested"
+new_env e5d; launch ok; D5RD="$RD"; D5LOG="$LOG"
+yes_ "the default launch has no Bedrock statement in the host role and no hop-limit change" '[ "$RC" -eq 0 ] && ! grep -q "bedrock" "$D5RD/inline.json" && ! grep -q "HttpPutResponseHopLimit" "$D5LOG" && grep "run-instances" "$D5LOG" | grep -q "HttpTokens=required,HttpEndpoint=enabled" && ! grep -q "EXPLANATIONS_USED" "$D5RD/state.env"'
+new_env e5; launch ok "EXPLANATIONS=bedrock-mantle DOCUMENTS_WORKER=yes"; E5RD="$RD"; E5LOG="$LOG"
+yes_ "EXPLANATIONS=bedrock-mantle adds exactly one statement: bedrock-mantle:CreateInference on the region's projects, and nothing else Bedrock" '[ "$RC" -eq 0 ] && grep -q "\"Action\":\[\"bedrock-mantle:CreateInference\"\],\"Resource\":\"arn:aws:bedrock-mantle:eu-west-2:123456789012:project/\*\"" "$E5RD/inline.json" && [ "$(grep -o "bedrock" "$E5RD/inline.json" | wc -l)" = 2 ] && ! grep -qiE "bedrock:|CallWithBearerToken|sqs:|\"Resource\":\"\*\"" "$E5RD/inline.json"'
+yes_ "the host role still has no RDS, Cognito, EC2 or SQS rights, and the policy is valid JSON" '! grep -qiE "rds:|cognito|ec2:|sqs:" "$E5RD/inline.json" && python -c "import json,sys; json.load(open(sys.argv[1]))" "$(cygpath -m "$E5RD/inline.json" 2>/dev/null || echo "$E5RD/inline.json")"'
+yes_ "the instance is launched with IMDSv2 required AND a hop limit of 2 (the backend runs in a container)" 'grep "run-instances" "$E5LOG" | grep -q "HttpTokens=required,HttpEndpoint=enabled,HttpPutResponseHopLimit=2"'
+yes_ "state and run.env record the feature, the region, the model and the document worker, and the run.env upload carries no credential" 'grep -q "^EXPLANATIONS_USED=bedrock-mantle" "$E5RD/state.env" && grep -q "^BEDROCK_REGION=eu-west-2" "$E5RD/state.env" && grep -q "^DOCUMENTS_WORKER_USED=yes" "$E5RD/state.env" && grep -q "^EXPLANATIONS=bedrock-mantle$" "$E5RD/run.env" && grep -q "^BEDROCK_MODEL_ID=openai.gpt-oss-20b$" "$E5RD/run.env" && grep -q "^DOCUMENTS_WORKER=yes$" "$E5RD/run.env" && ! grep -qiE "secret|password|token" "$E5RD/run.env"'
+yes_ "an ordinary run's run.env says EXPLANATIONS=no and DOCUMENTS_WORKER=no" 'grep -q "^EXPLANATIONS=no$" "$D5RD/run.env" && grep -q "^DOCUMENTS_WORKER=no$" "$D5RD/run.env" && ! grep -q "BEDROCK" "$D5RD/run.env"'
+
 echo "=== F. certificate and DNS with restricted ingress"
 RD="$OKRD"; RUNS="$OKRUNS"; LOG="$OKLOG"; FDIR="$OKFDIR"; RID="$OKRID"; : > "$LOG"
 run ok "CERT_DIR=$CD/good" "$OPS/30-certificate.sh" "$RID"
