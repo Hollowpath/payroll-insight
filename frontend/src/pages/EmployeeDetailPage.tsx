@@ -1,6 +1,8 @@
 import { useState, type FormEvent } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { ApiError, api } from '../api';
+import { useAuth } from '../auth';
+import { EmployeeAccessSection } from './EmployeeAccess';
 import {
   DefinitionList,
   Empty,
@@ -285,6 +287,7 @@ function AuditList({ employeeId, refreshKey }: { employeeId: string; refreshKey:
 
 function AdminDetail({ initial }: { initial: AdminEmployeeView }) {
   const [view, setView] = useState(initial);
+  const hosted = useAuth().status === 'hosted';
   return (
     <>
       <div className="page-head">
@@ -309,6 +312,7 @@ function AdminDetail({ initial }: { initial: AdminEmployeeView }) {
       <Declarations d={view.declarations} support={view.payrollSupport} />
       <SalaryHistory rows={view.salaryHistory} />
       <AddSalaryForm employeeId={view.id} onAdded={setView} />
+      {hosted && view.role === 'EMPLOYEE' && <EmployeeAccessSection employeeId={view.id} />}
       <ClassificationSection employeeId={view.id} canEdit />
       <AuditList employeeId={view.id} refreshKey={`${view.version}-${view.salaryHistory.length}`} />
     </>

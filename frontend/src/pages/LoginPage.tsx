@@ -27,6 +27,10 @@ export function LoginPage() {
           </p>
         )}
         <button type="button" className="button primary" onClick={startHostedSignIn}>Sign in with your organization account</button>
+        <p className="muted">
+          First time? Use the link in your invitation email to choose your password. Forgot it? Choose “Forgot your password?” on the next
+          page.
+        </p>
       </main>
     );
   }

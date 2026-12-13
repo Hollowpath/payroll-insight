@@ -5,6 +5,8 @@ import com.portfolio.hrpayroll.common.OperationalClock;
 import com.portfolio.hrpayroll.employee.MeService;
 import com.portfolio.hrpayroll.security.AuthMode;
 import com.portfolio.hrpayroll.security.HostedSecurityChain;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Profile;
@@ -58,8 +60,33 @@ class HostedRuntimeConfiguration {
     }
 
     @Bean
-    HostedSessions hostedSessions(SessionStore store, AuditService audit, PlatformTransactionManager tm, HostedAuthSettings settings) {
-        return new HostedSessions(store, audit, new TransactionTemplate(tm), settings.issuer());
+    EmployeeInvitationStore employeeInvitationStore(JdbcTemplate jdbc, OperationalClock clock) {
+        return new EmployeeInvitationStore(jdbc, clock);
+    }
+
+    @Bean
+    HostedSessions hostedSessions(SessionStore store, AuditService audit, PlatformTransactionManager tm, HostedAuthSettings settings,
+                                  EmployeeInvitationStore invitations) {
+        return new HostedSessions(store, audit, new TransactionTemplate(tm), settings.issuer(), invitations);
+    }
+
+    /** Admin-sent invitations: off unless app.hosted.invitations.enabled=true, and then the settings must name the pool behind the issuer. */
+    @Bean
+    InvitationSettings invitationSettings(Environment environment, HostedAuthSettings settings) {
+        return InvitationSettings.from(environment, settings.issuer());
+    }
+
+    @Bean(destroyMethod = "close")
+    @ConditionalOnProperty(name = "app.hosted.invitations.enabled", havingValue = "true")
+    CognitoInvitationProvider cognitoInvitationProvider(InvitationSettings settings) {
+        return new CognitoInvitationProvider(settings.region(), settings.userPoolId(), settings.timeout());
+    }
+
+    @Bean
+    EmployeeAccessService employeeAccessService(JdbcTemplate jdbc, PlatformTransactionManager tm, AuditService audit, IdentityLinkStore links,
+                                                OperationalClock clock, HostedAuthSettings auth, InvitationSettings settings,
+                                                ObjectProvider<CognitoInvitationProvider> provider) {
+        return new EmployeeAccessService(jdbc, new TransactionTemplate(tm), audit, links, clock, auth.issuer(), settings, provider.getIfAvailable());
     }
 
     @Bean
@@ -109,6 +136,14 @@ class HostedRuntimeConfiguration {
     static class RuntimeSessionEndpoints extends HostedSessionEndpoints {
         RuntimeSessionEndpoints(HostedSessions sessions, MeService me, HostedAuthSettings settings) {
             super(sessions, me, settings);
+        }
+    }
+
+    @RestController
+    @Profile("hosted & !operator & !maintenance")
+    static class RuntimeAccessEndpoints extends EmployeeAccessEndpoints {
+        RuntimeAccessEndpoints(EmployeeAccessService access) {
+            super(access);
         }
     }
 

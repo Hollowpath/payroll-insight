@@ -15,6 +15,7 @@ import type {
   AdminEmployeeView,
   AuditEntry,
   CreatedEmployee,
+  EmployeeAccess,
   EmployeeSummary,
   LoginResponse,
   Me,
@@ -76,6 +77,15 @@ export const api = {
   addSalary: (id: string, body: Record<string, unknown>) =>
     request<AdminEmployeeView>(`/employees/${id}/salary-versions`, { method: 'POST', ...json(body) }),
   audit: (id: string) => request<AuditEntry[]>(`/employees/${id}/audit`),
+  /** Hosted mode, Admin only: whether an Employee can sign in, and whether an invitation is pending, expired or revoked. */
+  employeeAccess: (id: string) => request<EmployeeAccess>(`/employees/${id}/access`),
+  /** Sends or re-sends the invitation. Safe to repeat: it never makes a second account or link. */
+  inviteEmployee: (id: string) => request<EmployeeAccess>(`/employees/${id}/access/invitation`, { method: 'POST' }),
+  /** Ends a PENDING invitation (never signed in) so a new one can be sent, for example to a corrected address. */
+  cancelEmployeeInvitation: (id: string) => request<EmployeeAccess>(`/employees/${id}/access/cancel`, { method: 'POST', ...json({}) }),
+  /** Ends the Employee's sign-in access and every live session. Employment and payroll records are not changed. */
+  revokeEmployeeAccess: (id: string, reason: string) =>
+    request<EmployeeAccess>(`/employees/${id}/access/revoke`, { method: 'POST', ...json({ reason }) }),
   myClassification: () => request<ClassificationView>('/me/classification'),
   classification: (id: string) => request<ClassificationView>(`/employees/${id}/classification`),
   declareClassification: (id: string, body: Record<string, unknown>) =>

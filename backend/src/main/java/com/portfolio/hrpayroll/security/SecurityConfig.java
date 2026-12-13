@@ -79,7 +79,7 @@ class SecurityConfig {
                         // Method-level @PreAuthorize on the controllers remains as a second layer.
                         .requestMatchers(HttpMethod.POST, "/api/employees/**").hasRole("ADMIN")
                         .requestMatchers(HttpMethod.PUT, "/api/employees/**").hasRole("ADMIN")
-                        .requestMatchers(HttpMethod.GET, "/api/employees/*/audit").hasRole("ADMIN")
+                        .requestMatchers(HttpMethod.GET, "/api/employees/*/audit", "/api/employees/*/access").hasRole("ADMIN")
                         .requestMatchers(HttpMethod.GET, "/api/employees", "/api/employees/**")
                         .hasAnyRole("ADMIN", "PAYROLL_OFFICER")
                         .requestMatchers(HttpMethod.GET, "/api/me/profile").hasAnyRole("EMPLOYEE", "PAYROLL_OFFICER")

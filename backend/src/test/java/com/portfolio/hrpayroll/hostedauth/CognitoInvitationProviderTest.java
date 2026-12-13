@@ -1,0 +1,196 @@
+package com.portfolio.hrpayroll.hostedauth;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import com.portfolio.hrpayroll.hostedauth.EmployeeInvitationProvider.Failure;
+import com.portfolio.hrpayroll.hostedauth.EmployeeInvitationProvider.ProviderFailure;
+import java.util.List;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import software.amazon.awssdk.awscore.exception.AwsErrorDetails;
+import software.amazon.awssdk.core.exception.SdkClientException;
+import software.amazon.awssdk.services.cognitoidentityprovider.CognitoIdentityProviderClient;
+import software.amazon.awssdk.services.cognitoidentityprovider.model.AdminCreateUserRequest;
+import software.amazon.awssdk.services.cognitoidentityprovider.model.AdminCreateUserResponse;
+import software.amazon.awssdk.services.cognitoidentityprovider.model.AdminDeleteUserRequest;
+import software.amazon.awssdk.services.cognitoidentityprovider.model.AdminGetUserRequest;
+import software.amazon.awssdk.services.cognitoidentityprovider.model.AdminGetUserResponse;
+import software.amazon.awssdk.services.cognitoidentityprovider.model.AttributeType;
+import software.amazon.awssdk.services.cognitoidentityprovider.model.CodeDeliveryFailureException;
+import software.amazon.awssdk.services.cognitoidentityprovider.model.CognitoIdentityProviderException;
+import software.amazon.awssdk.services.cognitoidentityprovider.model.InvalidParameterException;
+import software.amazon.awssdk.services.cognitoidentityprovider.model.MessageActionType;
+import software.amazon.awssdk.services.cognitoidentityprovider.model.TooManyRequestsException;
+import software.amazon.awssdk.services.cognitoidentityprovider.model.UnsupportedUserStateException;
+import software.amazon.awssdk.services.cognitoidentityprovider.model.UserNotFoundException;
+import software.amazon.awssdk.services.cognitoidentityprovider.model.UserStatusType;
+import software.amazon.awssdk.services.cognitoidentityprovider.model.UserType;
+import software.amazon.awssdk.services.cognitoidentityprovider.model.UsernameExistsException;
+
+/**
+ * The Cognito adapter against a stubbed SDK client: no AWS call, no credentials. The real delivery of the invitation message and the
+ * recovery e-mail are the owner's live verification (docs/hosted-employee-invitations.md).
+ */
+class CognitoInvitationProviderTest {
+    static final String POOL = "ap-southeast-1_Synthetic1";
+    static final String EMAIL = "someone@example.invalid";
+
+    CognitoIdentityProviderClient client;
+    CognitoInvitationProvider provider;
+
+    @BeforeEach
+    void setUp() {
+        client = mock(CognitoIdentityProviderClient.class);
+        provider = new CognitoInvitationProvider(client, POOL);
+    }
+
+    static AdminCreateUserResponse createdWith(String sub) {
+        return AdminCreateUserResponse.builder().user(UserType.builder().attributes(attr("sub", sub), attr("email", EMAIL)).build()).build();
+    }
+
+    static AttributeType attr(String name, String value) { return AttributeType.builder().name(name).value(value).build(); }
+
+    static AdminGetUserResponse existing(UserStatusType status, String sub) {
+        return AdminGetUserResponse.builder().userStatus(status).userAttributes(List.of(attr("sub", sub))).build();
+    }
+
+    @Test
+    void aFirstInvitationCreatesTheAccountWithAVerifiedAddressAndReportsTheProvidersSubject() throws Exception {
+        when(client.adminCreateUser(any(AdminCreateUserRequest.class))).thenReturn(createdWith("sub-1"));
+
+        assertThat(provider.invite(EMAIL, "Synthetic Person").subject()).isEqualTo("sub-1");
+
+        ArgumentCaptor<AdminCreateUserRequest> sent = ArgumentCaptor.forClass(AdminCreateUserRequest.class);
+        verify(client).adminCreateUser(sent.capture());
+        AdminCreateUserRequest r = sent.getValue();
+        assertThat(r.userPoolId()).isEqualTo(POOL);
+        assertThat(r.username()).isEqualTo(EMAIL);
+        assertThat(r.messageAction()).as("a first send uses the pool's normal invitation").isNull();
+        assertThat(r.userAttributes()).extracting(AttributeType::name, AttributeType::value)
+                .contains(org.assertj.core.groups.Tuple.tuple("email", EMAIL), org.assertj.core.groups.Tuple.tuple("email_verified", "true"));
+        verify(client, never()).adminGetUser(any(AdminGetUserRequest.class));
+    }
+
+    @Test
+    void anExistingAccountForTheAddressIsNeverAdoptedWhateverItsState() {
+        for (UserStatusType state : List.of(UserStatusType.FORCE_CHANGE_PASSWORD, UserStatusType.CONFIRMED)) {
+            CognitoIdentityProviderClient c = mock(CognitoIdentityProviderClient.class);
+            CognitoInvitationProvider p = new CognitoInvitationProvider(c, POOL);
+            when(c.adminCreateUser(any(AdminCreateUserRequest.class))).thenThrow(UsernameExistsException.builder().message("synthetic").build());
+            when(c.adminGetUser(any(AdminGetUserRequest.class))).thenReturn(existing(state, "sub-unrelated"));
+
+            try {
+                p.invite(EMAIL, "Synthetic Person");
+                throw new AssertionError("expected a failure");
+            } catch (ProviderFailure f) {
+                assertThat(f.failure()).as(state.name()).isEqualTo(Failure.EXISTING_ACCOUNT);
+            }
+            verify(c, times(1)).adminCreateUser(any(AdminCreateUserRequest.class));       // the failed create only: nothing resent
+            verify(c, never()).adminGetUser(any(AdminGetUserRequest.class));              // not even read
+            verify(c, never()).adminDeleteUser(any(AdminDeleteUserRequest.class));
+        }
+    }
+
+    @Test
+    void aResendUsesTheSubjectNeverTheAddressAndRestartsTheInvitation() throws Exception {
+        when(client.adminGetUser(any(AdminGetUserRequest.class))).thenReturn(existing(UserStatusType.FORCE_CHANGE_PASSWORD, "sub-1"));
+        when(client.adminCreateUser(any(AdminCreateUserRequest.class))).thenReturn(createdWith("sub-1"));
+
+        assertThat(provider.resend("sub-1").subject()).isEqualTo("sub-1");
+
+        ArgumentCaptor<AdminGetUserRequest> read = ArgumentCaptor.forClass(AdminGetUserRequest.class);
+        verify(client).adminGetUser(read.capture());
+        assertThat(read.getValue().username()).isEqualTo("sub-1");
+        ArgumentCaptor<AdminCreateUserRequest> sent = ArgumentCaptor.forClass(AdminCreateUserRequest.class);
+        verify(client).adminCreateUser(sent.capture());
+        assertThat(sent.getValue().username()).isEqualTo("sub-1");
+        assertThat(sent.getValue().messageAction()).isEqualTo(MessageActionType.RESEND);
+        assertThat(sent.getValue().userAttributes()).as("no address is sent on a resend").isEmpty();
+    }
+
+    @Test
+    void aResendRefusesAnAccountThatIsMissingInUseOrNotTheOneInvited() {
+        when(client.adminGetUser(any(AdminGetUserRequest.class))).thenThrow(UserNotFoundException.builder().message("synthetic").build());
+        assertThat(resendFailure("sub-1")).isEqualTo(Failure.PROVIDER_ACCOUNT_MISSING);
+
+        when(client.adminGetUser(any(AdminGetUserRequest.class))).thenReturn(existing(UserStatusType.CONFIRMED, "sub-1"));
+        assertThat(resendFailure("sub-1")).isEqualTo(Failure.NOT_PENDING);
+
+        when(client.adminGetUser(any(AdminGetUserRequest.class))).thenReturn(existing(UserStatusType.FORCE_CHANGE_PASSWORD, "sub-other"));
+        assertThat(resendFailure("sub-1")).isEqualTo(Failure.IDENTITY_MISMATCH);
+
+        when(client.adminGetUser(any(AdminGetUserRequest.class))).thenReturn(existing(UserStatusType.FORCE_CHANGE_PASSWORD, "sub-1"));
+        when(client.adminCreateUser(any(AdminCreateUserRequest.class))).thenThrow(UnsupportedUserStateException.builder().message("synthetic").build());
+        assertThat(resendFailure("sub-1")).isEqualTo(Failure.NOT_PENDING);
+        verify(client, never()).adminDeleteUser(any(AdminDeleteUserRequest.class));
+    }
+
+    @Test
+    void discardRemovesOnlyAnAccountStillWaitingForItsFirstSignIn() throws Exception {
+        when(client.adminGetUser(any(AdminGetUserRequest.class))).thenReturn(existing(UserStatusType.FORCE_CHANGE_PASSWORD, "sub-1"));
+        assertThat(provider.discard("sub-1")).isTrue();
+        ArgumentCaptor<AdminDeleteUserRequest> deleted = ArgumentCaptor.forClass(AdminDeleteUserRequest.class);
+        verify(client).adminDeleteUser(deleted.capture());
+        assertThat(deleted.getValue().username()).isEqualTo("sub-1");
+
+        CognitoIdentityProviderClient other = mock(CognitoIdentityProviderClient.class);
+        CognitoInvitationProvider again = new CognitoInvitationProvider(other, POOL);
+        when(other.adminGetUser(any(AdminGetUserRequest.class))).thenReturn(existing(UserStatusType.CONFIRMED, "sub-2"));
+        assertThat(again.discard("sub-2")).as("an account someone already uses is left alone").isFalse();
+        when(other.adminGetUser(any(AdminGetUserRequest.class))).thenThrow(UserNotFoundException.builder().message("synthetic").build());
+        assertThat(again.discard("sub-3")).isFalse();
+        verify(other, never()).adminDeleteUser(any(AdminDeleteUserRequest.class));
+    }
+
+    @Test
+    void providerErrorsBecomeFixedCodesWithoutProviderText() {
+        assertThat(failureWith(CodeDeliveryFailureException.builder().message("mailbox full for someone@example.invalid").build())).isEqualTo(Failure.DELIVERY_FAILED);
+        assertThat(failureWith(InvalidParameterException.builder().message("bad").build())).isEqualTo(Failure.REJECTED);
+        assertThat(failureWith(TooManyRequestsException.builder().message("slow down").build())).isEqualTo(Failure.UNAVAILABLE);
+        assertThat(failureWith(SdkClientException.create("timeout"))).isEqualTo(Failure.UNAVAILABLE);
+        assertThat(failureWith(CognitoIdentityProviderException.builder().statusCode(503).awsErrorDetails(AwsErrorDetails.builder().errorCode("ServiceUnavailable").build()).build()))
+                .isEqualTo(Failure.UNAVAILABLE);
+        assertThat(failureWith(CognitoIdentityProviderException.builder().statusCode(400)
+                .awsErrorDetails(AwsErrorDetails.builder().errorCode("AccessDeniedException").build()).build())).isEqualTo(Failure.ACCESS_DENIED);
+        for (Failure f : Failure.values()) {
+            assertThat(f.message()).doesNotContain("@").doesNotContain("someone");
+        }
+    }
+
+    @Test
+    void aResponseWithoutAUsableSubjectIsRefused() {
+        when(client.adminCreateUser(any(AdminCreateUserRequest.class))).thenReturn(AdminCreateUserResponse.builder().user(UserType.builder().attributes(attr("email", EMAIL)).build()).build());
+        assertThat(failureOf()).isEqualTo(Failure.NO_SUBJECT);
+    }
+
+    private Failure failureWith(RuntimeException thrown) {
+        when(client.adminCreateUser(any(AdminCreateUserRequest.class))).thenThrow(thrown);
+        return failureOf();
+    }
+
+    private Failure resendFailure(String subject) {
+        try {
+            provider.resend(subject);
+            throw new AssertionError("expected a failure");
+        } catch (ProviderFailure f) {
+            return f.failure();
+        }
+    }
+
+    private Failure failureOf() {
+        try {
+            provider.invite(EMAIL, "Synthetic Person");
+            throw new AssertionError("expected a failure");
+        } catch (ProviderFailure f) {
+            return f.failure();
+        }
+    }
+}

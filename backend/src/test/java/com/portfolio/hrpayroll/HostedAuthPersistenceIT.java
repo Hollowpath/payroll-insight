@@ -54,6 +54,7 @@ class HostedAuthPersistenceIT extends IntegrationTestBase {
     SessionStore sessions;
     UUID accountA;
     UUID accountB;
+    UUID officerAccount;
 
     @BeforeEach
     void setUp() {
@@ -66,6 +67,7 @@ class HostedAuthPersistenceIT extends IntegrationTestBase {
         Accounts acc = seedAccounts();
         accountA = identityId(acc.employeeAEmail());
         accountB = identityId(acc.employeeBEmail());
+        officerAccount = identityId(acc.officerEmail());
     }
 
     UUID identityId(String email) {
@@ -297,8 +299,9 @@ class HostedAuthPersistenceIT extends IntegrationTestBase {
 
     @Test
     void revokingALinkMarksItsSessionsAndASupersedingLinkDoesNotRevivethem() {
+        // An Officer account: revoked Employee access is final (V23), so linking again is only possible for the other roles.
         UUID[] old = new UUID[1];
-        String oldCookie = signedIn(accountA, "sub-1", old);
+        String oldCookie = signedIn(officerAccount, "sub-1", old);
         assertThat(links.revoke(old[0], null, "re-link")).isTrue();
         assertThat(links.revoke(old[0], null, "again")).isFalse();
         assertThat(OWNER_JDBC.queryForObject("SELECT revoked_reason FROM auth_session", String.class)).isEqualTo("LINK_REVOKED");
@@ -306,7 +309,7 @@ class HostedAuthPersistenceIT extends IntegrationTestBase {
 
         // The same subject is linked again (a new link id) and signs in: the old session still fails, the new one works.
         UUID[] fresh = new UUID[1];
-        String newCookie = signedIn(accountA, "sub-1", fresh);
+        String newCookie = signedIn(officerAccount, "sub-1", fresh);
         assertThat(fresh[0]).isNotEqualTo(old[0]);
         assertThat(sessions.resolve(newCookie, ISSUER)).isPresent();
         assertThat(sessions.resolve(oldCookie, ISSUER)).isEmpty();

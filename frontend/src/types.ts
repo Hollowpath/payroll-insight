@@ -674,3 +674,25 @@ export interface GlossaryStatus {
   versionId: string | null;
   reviewedAt: string | null;
 }
+
+/** The Admin's view of an Employee's sign-in access (hosted mode). No address, subject or provider text. */
+export type AccessStatus = 'NOT_APPLICABLE' | 'NOT_INVITED' | 'PENDING' | 'ACTIVE' | 'REVOKED';
+
+export interface EmployeeAccess {
+  status: AccessStatus;
+  invitationsEnabled: boolean;
+  canInvite: boolean;
+  canRevoke: boolean;
+  canCancel: boolean;
+  invitationExpired: boolean;
+  sending: boolean;
+  interrupted: boolean;
+  recipientChanged: boolean;
+  needsReconciliation: boolean;
+  lastSendFailed: boolean;
+  failureMessage: string | null;
+  sentAt: string | null;
+  expiresAt: string | null;
+  acceptedAt: string | null;
+  attempts: number;
+}

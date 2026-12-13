@@ -143,6 +143,12 @@ services:
       APP_HOSTED_JWKS_URI: ${APP_HOSTED_JWKS_URI:-}
       APP_HOSTED_PKCE_KEY: ${APP_HOSTED_PKCE_KEY:-}
       APP_HOSTED_CSRF_KEY: ${APP_HOSTED_CSRF_KEY:-}
+      # Admin-sent Employee invitations (docs/hosted-employee-invitations.md). Off unless explicitly enabled; when on, the pool and region
+      # must be the ones behind APP_HOSTED_ISSUER. The AWS credentials come from the instance role, never from this file.
+      APP_HOSTED_INVITATIONS_ENABLED: ${APP_HOSTED_INVITATIONS_ENABLED:-false}
+      APP_HOSTED_INVITATIONS_USER_POOL_ID: ${APP_HOSTED_INVITATIONS_USER_POOL_ID:-}
+      APP_HOSTED_INVITATIONS_REGION: ${APP_HOSTED_INVITATIONS_REGION:-}
+      APP_HOSTED_INVITATIONS_VALIDITY: ${APP_HOSTED_INVITATIONS_VALIDITY:-P7D}
       HRPAYROLL_DOCUMENTS_ROOT: /app/data/documents
       # Off unless explicitly enabled. Payslip generation also needs a Paid month and the released glossary.
       HRPAYROLL_DOCUMENTS_WORKER_ENABLED: ${HRPAYROLL_DOCUMENTS_WORKER_ENABLED:-false}

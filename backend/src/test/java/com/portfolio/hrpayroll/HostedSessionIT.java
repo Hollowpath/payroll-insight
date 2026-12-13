@@ -214,19 +214,19 @@ class HostedSessionIT extends IntegrationTestBase {
 
     @Test
     void aSessionStopsAuthorizingWhenItsLinkAccountOrTimeChanges() throws Exception {
-        Signed revokedLink = signIn(employeeId, "sub-A");
+        Signed revokedLink = signIn(officerId, "sub-A");
         assertThat(status(withCookie(get("/api/auth/me"), revokedLink))).isEqualTo(200);
         links.revoke(revokedLink.linkId(), null, "test");
         MvcResult r = hosted.perform(withCookie(get("/api/auth/me"), revokedLink)).andReturn();
         assertThat(r.getResponse().getStatus()).isEqualTo(401);
         assertThat(r.getResponse().getHeaders(HttpHeaders.SET_COOKIE).get(0)).startsWith("__Host-hrp_session=;").contains("Max-Age=0");   // stale cookie cleared
-        Signed relinked = signIn(employeeId, "sub-A");                                  // the same subject linked again: a new link id
+        Signed relinked = signIn(officerId, "sub-A");                                  // the same subject linked again: a new link id
         assertThat(status(withCookie(get("/api/auth/me"), relinked))).isEqualTo(200);
         assertThat(status(withCookie(get("/api/auth/me"), revokedLink))).isEqualTo(401);
 
-        OWNER_JDBC.update("UPDATE user_identity SET active = false WHERE id = ?", employeeId);
+        OWNER_JDBC.update("UPDATE user_identity SET active = false WHERE id = ?", officerId);
         assertThat(status(withCookie(get("/api/auth/me"), relinked))).isEqualTo(401);
-        OWNER_JDBC.update("UPDATE user_identity SET active = true WHERE id = ?", employeeId);
+        OWNER_JDBC.update("UPDATE user_identity SET active = true WHERE id = ?", officerId);
 
         Signed timed = signIn(employeeBId, "sub-B");
         CLOCK.advance(Duration.ofMinutes(14).plusSeconds(59));

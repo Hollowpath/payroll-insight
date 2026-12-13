@@ -19,12 +19,19 @@ public class HostedSessions {
     private final AuditService audit;
     private final TransactionTemplate tx;
     private final String issuer;
+    private final EmployeeInvitationStore invitations;
 
     public HostedSessions(SessionStore sessions, AuditService audit, TransactionTemplate tx, String issuer) {
+        this(sessions, audit, tx, issuer, null);
+    }
+
+    /** With invitations: the first sign-in through a link an Admin's invitation bound is recorded (and audited) in the same transaction. */
+    public HostedSessions(SessionStore sessions, AuditService audit, TransactionTemplate tx, String issuer, EmployeeInvitationStore invitations) {
         this.sessions = sessions;
         this.audit = audit;
         this.tx = tx;
         this.issuer = issuer;
+        this.invitations = invitations;
     }
 
     /** Issues the session and writes SIGN_IN atomically. Empty if the store refuses (deadline, link, account, duplicate). */
@@ -35,6 +42,10 @@ public class HostedSessions {
             SessionStore.Resolved who = sessions.resolve(cookie.get(), issuer).orElseThrow(() -> new IllegalStateException("session not readable"));
             audit.record(Actor.user(who.userIdentityId(), who.role().name()), "SIGN_IN", "USER_IDENTITY", who.userIdentityId(),
                     Map.<String, Object>of("sessionId", who.sessionId().toString()));
+            if (invitations != null && invitations.markAccepted(who.identityLinkId())) {
+                audit.record(Actor.user(who.userIdentityId(), who.role().name()), "EMPLOYEE_ACCESS_ACCEPTED", "USER_IDENTITY", who.userIdentityId(),
+                        Map.<String, Object>of("linkId", who.identityLinkId().toString()));
+            }
             return Optional.of(new Issued(cookie.get(), who.sessionId()));
         });
     }

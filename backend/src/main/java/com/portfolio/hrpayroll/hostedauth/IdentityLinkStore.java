@@ -35,6 +35,15 @@ public class IdentityLinkStore {
     }
 
     /**
+     * True when the account has a REVOKED link that was not an Admin's cancellation of a pending invitation: revoked Employee access is
+     * final. The database enforces the same rule on insert (V23); this is for a clear refusal first.
+     */
+    public boolean hasFinalRevocation(UUID userIdentityId) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS (SELECT 1 FROM identity_link l WHERE l.user_identity_id = ? AND l.status = 'REVOKED' "
+                + "AND NOT EXISTS (SELECT 1 FROM employee_invitation_cancellation c WHERE c.identity_link_id = l.id))", Boolean.class, userIdentityId));
+    }
+
+    /**
      * Revokes an ACTIVE link and, in the same statement, marks its live sessions LINK_REVOKED. The marking is hygiene; the
      * per-request lookup (SessionStore) is the authority. Returns false if the link was not active.
      */

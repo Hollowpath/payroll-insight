@@ -434,7 +434,8 @@ class HostedLoginFlowIT extends IntegrationTestBase {
         assertThat(r.getResponse().getHeader(HttpHeaders.LOCATION)).startsWith("/signin/not-authorized");
         assertThat(issuedSession(r)).isFalse();
         // A link from another issuer is inert.
-        UUID otherIssuer = links.create(accountB, "https://other.example.invalid/pool", "sub-B", null);
+        UUID officer = OWNER_JDBC.queryForObject("SELECT id FROM user_identity WHERE role = 'PAYROLL_OFFICER'", UUID.class);   // Employee revocation is final (V23)
+        UUID otherIssuer = links.create(officer, "https://other.example.invalid/pool", "sub-B", null);
         assertThat(otherIssuer).isNotNull();
         Login l2 = begin(null);
         stub.idToken = () -> { try { return validToken(l2, "sub-B"); } catch (Exception e) { throw new IllegalStateException(e); } };

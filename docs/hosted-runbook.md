@@ -133,6 +133,8 @@ is not a command**; it stays pending the owner's recovery decision (OQ-H-9).
    **passwordless** in hosted mode (no initial password is returned).
 3. **Operator:** `link-officer` with the Officer's provider subject. The Officer can then sign in.
 4. **Admin:** links Employee accounts in the application (`POST /api/identity-links`); Admin and Officer links are operator-only.
+   Or, with the optional invitation feature, **sends an invitation from the Employee record** and later revokes access there: see
+   [hosted-employee-invitations.md](hosted-employee-invitations.md). It is off by default and needs a Cognito pool set up for it.
 
 ## Cleanup command
 
