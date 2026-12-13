@@ -45,6 +45,7 @@ export function ProfilePage() {
             This is your own record. Contact the Admin to correct anything: profiles cannot be edited here.
           </p>
           <DefinitionList
+            className="details--profile"
             items={[
               ['Employee no.', data.employeeNo],
               ['Name', data.fullName],

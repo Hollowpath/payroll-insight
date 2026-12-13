@@ -81,7 +81,7 @@ export async function runSpike({ browserPath, control, creds, cfg }) {
   const cookieNames = async (req) => ((await req.allHeaders()).cookie ?? '').split(';').map((c) => c.trim().split('=')[0]).filter(Boolean);
   const cookieNamed = async (context, name) => (await context.cookies(APP)).find((c) => c.name === name);
   const nav = (page) => page.getByRole('navigation', { name: 'Main' });
-  const signInButton = (page) => page.getByRole('button', { name: /sign in with your organization account/i });
+  const signInButton = (page) => page.getByRole('button', { name: /continue to sign in/i });
   const apiFetch = (page, p, init = {}) => page.evaluate(async ([u, i]) => {
     const r = await fetch(u, { credentials: 'same-origin', ...i });
     let body = null;

@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -91,12 +91,25 @@ describe('hosted sign-in and restore', () => {
   it('starts sign-in only when the user asks, by navigating to the backend login', async () => {
     const calls = mockApi({ 'GET /api/auth/mode': hostedMode, 'GET /api/auth/me': unauthenticated });
     const user = open('/login');
-    const button = await screen.findByRole('button', { name: /sign in with your organization account/i });
+    const button = await screen.findByRole('button', { name: /continue to sign in/i });
     expect(screen.queryByLabelText('Password')).not.toBeInTheDocument();
     expect(go).not.toHaveBeenCalled();                                // no automatic redirect
     await user.click(button);
     expect(go).toHaveBeenCalledExactlyOnceWith('/api/auth/hosted/login');
     expect(count(calls, 'POST /api/auth/login')).toBe(0);
+  });
+
+  it('keeps the sign-in card and button, with two short lines of help for a first sign-in and a forgotten password', async () => {
+    mockApi({ 'GET /api/auth/mode': hostedMode, 'GET /api/auth/me': unauthenticated });
+    open('/login');
+    expect(await screen.findByRole('heading', { name: 'Sign in' })).toBeInTheDocument();
+    const page = screen.getByRole('main');
+    expect(within(page).getAllByRole('button')).toHaveLength(1);
+    expect(page).toHaveTextContent('First time? Sign in with the temporary password from your invitation email.');
+    expect(page).toHaveTextContent('Forgot your password? Choose that option on the next screen.');
+    expect(page).not.toHaveTextContent(/use the link/i);                       // the invitation carries a temporary password, not a link
+    expect(within(page).queryByLabelText('Email')).not.toBeInTheDocument();
+    expect(within(page).queryByLabelText('Password')).not.toBeInTheDocument();
   });
 
   it('restores the signed-in user after a reload from the session cookie alone', async () => {
@@ -132,7 +145,7 @@ describe('hosted sign-in and restore', () => {
   it('sends a protected route opened without a session to the sign-in screen, without starting a sign-in', async () => {
     mockApi({ 'GET /api/auth/mode': hostedMode, 'GET /api/auth/me': unauthenticated });
     open('/payroll');
-    expect(await screen.findByRole('button', { name: /sign in with your organization account/i })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: /continue to sign in/i })).toBeInTheDocument();
     expect(screen.queryByRole('navigation', { name: 'Main' })).not.toBeInTheDocument();
     expect(go).not.toHaveBeenCalled();
   });
@@ -145,7 +158,7 @@ describe('hosted sign-in and restore', () => {
     });
     const user = open('/employees');
     expect(await screen.findByRole('button', { name: 'Try again' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /sign in with your organization account/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /continue to sign in/i })).not.toBeInTheDocument();
     healthy = true;
     await user.click(screen.getByRole('button', { name: 'Try again' }));
     expect(await screen.findByRole('navigation', { name: 'Main' })).toBeInTheDocument();
@@ -165,7 +178,7 @@ describe('hosted sign-in and restore', () => {
     await user.type(screen.getByLabelText('Search by name or employee number'), 'x');
     await user.click(screen.getByRole('button', { name: 'Search' }));
     expect(await screen.findByText('Your session has ended. Please sign in again.')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /sign in with your organization account/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /continue to sign in/i })).toBeInTheDocument();
     expect(go).not.toHaveBeenCalled();
   });
 });
@@ -275,7 +288,7 @@ describe('hosted logout', () => {
       const user = open('/employees');
       await user.click(await screen.findByRole('button', { name: /account menu/ }));
       await user.click(await screen.findByRole('button', { name: 'Sign out' }));
-      await screen.findByRole('button', { name: /sign in with your organization account/i });
+      await screen.findByRole('button', { name: /continue to sign in/i });
       expect(go).not.toHaveBeenCalled();
       document.body.innerHTML = '';
     }

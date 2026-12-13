@@ -256,7 +256,7 @@ try {
     const context = await browser.newContext({ ignoreHTTPSErrors: true });
     const page = await context.newPage();
     await page.goto(`${APP}/employees`);
-    await page.getByRole('button', { name: /sign in with your organization account/i }).click();
+    await page.getByRole('button', { name: /continue to sign in/i }).click();
     await page.getByRole('navigation', { name: 'Main' }).waitFor({ timeout: 60000 });
     const xsrf = async () => (await context.cookies(APP)).find((c) => c.name === 'XSRF-TOKEN')?.value;
     const api = async (method, url, body) => page.evaluate(async ([m, u, b, t, k]) => {

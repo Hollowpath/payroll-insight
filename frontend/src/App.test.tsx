@@ -144,14 +144,16 @@ describe('the Menu disclosure for narrow screens', () => {
     const user = await signIn();
     const nav = await settledNav();
     const menu = screen.getByRole('button', { name: 'Menu' });
+    await user.click(menu);
+    await user.click(within(nav).getByRole('link', { name: 'My leave' }));            // open a page first, so the next activation is the page already open
     const here = currentPath;
     await user.click(menu);
-    await user.click(within(nav).getByRole('link', { name: 'My profile' }));          // the employee's home page, already open
+    await user.click(within(nav).getByRole('link', { name: 'My leave' }));
     expect(currentPath).toBe(here);
     expect(menu).toHaveAttribute('aria-expanded', 'false');
     expect(menu).toHaveFocus();
     await user.click(menu);
-    within(nav).getByRole('link', { name: 'My profile' }).focus();
+    within(nav).getByRole('link', { name: 'My leave' }).focus();
     await user.keyboard('{Enter}');
     expect(menu).toHaveAttribute('aria-expanded', 'false');
     expect(menu).toHaveFocus();
@@ -207,7 +209,7 @@ describe('role-appropriate navigation', () => {
     const user = await signIn();
     const nav = await screen.findByRole('navigation', { name: 'Main' });
     expect(within(nav).queryByRole('link', { name: 'Add employee' })).not.toBeInTheDocument();
-    expect(within(nav).getByRole('link', { name: 'My profile' })).toBeInTheDocument();
+    expect(within(nav).queryByRole('link', { name: 'My profile' })).not.toBeInTheDocument();      // the profile is reached from the account menu, not a second tab
     expect(screen.queryByRole('columnheader', { name: 'Login email' })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Add employee' })).not.toBeInTheDocument();
 
@@ -233,7 +235,7 @@ describe('role-appropriate navigation', () => {
     });
     await signIn();
     const nav = await screen.findByRole('navigation', { name: 'Main' });
-    expect(within(nav).getAllByRole('link').map((l) => l.textContent)).toEqual(['My leave', 'Substitute days', 'Overtime', 'Payslips', 'My profile']); // Step 14 added Substitute days, Step 15 Payslips
+    expect(within(nav).getAllByRole('link').map((l) => l.textContent)).toEqual(['My leave', 'Substitute days', 'Overtime', 'Payslips']); // Step 14 added Substitute days, Step 15 Payslips; the profile is in the account menu
     expect(await screen.findByRole('heading', { name: 'My profile' })).toBeInTheDocument();
     expect(await screen.findByText('********0002')).toBeInTheDocument();
     expect(screen.getByText(/profiles cannot be edited here/)).toBeInTheDocument();

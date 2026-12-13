@@ -114,9 +114,9 @@ export function Field(props: {
   );
 }
 
-export function DefinitionList({ items }: { items: [string, ReactNode][] }) {
+export function DefinitionList({ items, className }: { items: [string, ReactNode][]; className?: string }) {
   return (
-    <dl className="details">
+    <dl className={className ? `details ${className}` : 'details'}>
       {items.map(([term, value]) => (
         <div key={term}>
           <dt>{term}</dt>

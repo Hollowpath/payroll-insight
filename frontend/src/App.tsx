@@ -52,7 +52,6 @@ function navFor(role: Role): { to: string; label: string }[] {
         { to: '/substitute-days', label: 'Substitute days' },
         { to: '/overtime', label: 'Overtime' },
         { to: '/payslips', label: 'Payslips' },
-        { to: '/profile', label: 'My profile' },
       ];
     case 'EMPLOYEE':
       return [
@@ -60,7 +59,6 @@ function navFor(role: Role): { to: string; label: string }[] {
         { to: '/substitute-days', label: 'Substitute days' },
         { to: '/overtime', label: 'Overtime' },
         { to: '/payslips', label: 'Payslips' },
-        { to: '/profile', label: 'My profile' },
       ];
   }
 }

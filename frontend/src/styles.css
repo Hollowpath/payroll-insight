@@ -131,7 +131,8 @@ input::placeholder { color: var(--ink-2); opacity: 1; }
 .bell #notification-panel { position: absolute; right: 0; top: calc(100% + 0.5rem); width: 26rem; max-width: calc(100vw - 2rem); max-height: min(34rem, calc(100vh - 10rem)); overflow-y: auto; scroll-padding: 0.75rem; z-index: 30; margin: 0;
   color: var(--ink); background: var(--paper); border: 2px solid var(--ink); box-shadow: var(--shadow); text-align: left; }
 .card { background: var(--paper); border: 1px solid var(--rule); border-radius: var(--radius); padding: var(--space-4) var(--space-5); margin: var(--space-4) 0; }
-.card.narrow { max-width: 26rem; margin: 3rem auto; }
+/* the sign-in cards: at most 26rem wide, and never closer to the screen edge than the page gutter */
+.card.narrow { width: min(26rem, calc(100% - 2 * var(--gutter))); margin: 3rem auto; }
 .card > :first-child { margin-top: 0; }
 .page-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: var(--space-2); }
 
@@ -257,6 +258,22 @@ fieldset { border: 1px solid var(--rule); border-radius: var(--radius); margin: 
   /* a long value (a login email) wraps inside its row, as ordinary selectable text; dates and amounts in other rows stay on one line */
   .details dd:has(> .wrap-value) { flex: 1 1 0; min-width: 0; max-width: none; white-space: normal; overflow-wrap: anywhere; }
   .details > div:has(> dd > .wrap-value) dt { flex: 0 0 auto; white-space: nowrap; }
+}
+
+/* My profile only (DefinitionList className="details--profile"): a narrow, left-aligned column with the labels next to their values. Payroll and the
+   other detail views keep the full-width rows above. */
+@media (min-width: 40.01rem) {
+  .details.details--profile { max-width: 34rem; }
+  .details.details--profile > div { justify-content: flex-start; gap: var(--space-1) var(--space-4); }
+  .details.details--profile dt { flex: 0 0 10.5rem; }
+  .details.details--profile dd { min-width: 0; text-align: left; overflow-wrap: anywhere; }
+}
+/* Narrow screens: the login email stays beside its label while it fits and drops beneath the label (left-aligned) when it does not. The label grows
+   to push a value that fits to the right edge, like every other row; a value that wrapped has the line to itself. The text stays ordinary, selectable text. */
+@media (max-width: 40rem) {
+  .details.details--profile > div:has(> dd > .wrap-value) { flex-wrap: wrap; row-gap: 0; }
+  .details.details--profile > div:has(> dd > .wrap-value) dt { flex: 1 1 auto; white-space: nowrap; }
+  .details.details--profile dd:has(> .wrap-value) { flex: 0 1 auto; max-width: 100%; text-align: left; white-space: normal; overflow-wrap: anywhere; }
 }
 
 /* ---- Pay statement: the payslip comparison, the company comparison and the payroll run. A sheet of warm paper with deep-green text, a

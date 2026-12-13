@@ -26,11 +26,11 @@ export function LoginPage() {
             {notice}
           </p>
         )}
-        <button type="button" className="button primary" onClick={startHostedSignIn}>Sign in with your organization account</button>
-        <p className="muted">
-          First time? Use the link in your invitation email to choose your password. Forgot it? Choose “Forgot your password?” on the next
-          page.
-        </p>
+        <button type="button" className="button primary" onClick={startHostedSignIn}>Continue to sign in</button>
+        <div className="muted" style={{ marginTop: 'var(--space-4)' }}>
+          <p><strong>First time?</strong> Sign in with the temporary password from your invitation email.</p>
+          <p><strong>Forgot your password?</strong> Choose that option on the next screen.</p>
+        </div>
       </main>
     );
   }
