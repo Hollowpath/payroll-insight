@@ -82,8 +82,13 @@ case "$a" in
   *"cognito-idp create-user-pool-client"*) echo "t1client0123456789abcdef CLIENTSECRET0123456789ABCDEFGHIJ" ;;
   *"cognito-idp create-user-pool-domain"*) d="$(sed -E 's/.*--domain ([^ ]+).*/\1/' <<<"$a")"; echo "$d" > "$FAKE_DIR/pool_domain" ;;
   *"cognito-idp delete-user-pool-domain"*) [ -s "$FAKE_DIR/pool_domain" ] || { echo "An error occurred (ResourceNotFoundException) when calling the DeleteUserPoolDomain operation: domain does not exist" >&2; exit 254; }; rm -f "$FAKE_DIR/pool_domain" ;;
+  *"cognito-idp describe-user-pool-domain"*)   # the pool id while THAT domain exists, None once it is gone (the real CLI prints None for a domain that is not there)
+      d="$(sed -E 's/.*--domain ([^ ]+).*/\1/' <<<"$a")"; if [ -s "$FAKE_DIR/pool_domain" ] && [ "$(cat "$FAKE_DIR/pool_domain")" = "$d" ]; then echo "ap-southeast-1_Tpool01"; else echo None; fi ;;
+  *"cognito-idp describe-user-pool "*"UserPool.Name"*)   # the pool's name (FAKE_POOL_NAME overrides it: "the id belongs to a different pool"); NotFound once the pool was deleted
+      [ -e "$FAKE_DIR/pool_deleted" ] && { echo "An error occurred (ResourceNotFoundException) when calling the DescribeUserPool operation: User pool does not exist." >&2; exit 254; }
+      echo "${FAKE_POOL_NAME-$(cat "$FAKE_DIR/pool_name" 2>/dev/null)}" ;;
   *"cognito-idp describe-user-pool "*"UserPool.Domain"*) if [ -s "$FAKE_DIR/pool_domain" ]; then cat "$FAKE_DIR/pool_domain"; else echo None; fi ;;
-  *"cognito-idp delete-user-pool "*) [ -s "$FAKE_DIR/pool_domain" ] && { echo "An error occurred (InvalidParameterException) when calling the DeleteUserPool operation: The user pool cannot be deleted while a domain is attached" >&2; exit 254; } ;;
+  *"cognito-idp delete-user-pool "*) [ -s "$FAKE_DIR/pool_domain" ] && { echo "An error occurred (InvalidParameterException) when calling the DeleteUserPool operation: The user pool cannot be deleted while a domain is attached" >&2; exit 254; }; : > "$FAKE_DIR/pool_deleted" ;;
   *"cognito-idp admin-create-user"*)   # in an email pool the response carries the stable identifier (sub); a username pool prints nothing (the scripts read it with admin-get-user)
       if [[ "$a" == *"User.Attributes"* ]] && [ -n "${FAKE_BAD_SUB:-}" ]; then echo None; elif [[ "$a" == *"User.Attributes"* ]]; then case "$a" in *demo-admin*) echo "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee" ;; *demo-officer*) echo "bbbbbbbb-bbbb-cccc-dddd-eeeeeeeeeeee" ;; *) echo "dddddddd-bbbb-cccc-dddd-eeeeeeeeeeee" ;; esac; fi ;;
   *"cognito-idp admin-set-user-password"*)
@@ -98,6 +103,7 @@ case "$a" in
         case "$t" in *" "*) echo "Unknown options: ${t#* }" >&2; exit 252;; esac
         [[ "$t" =~ ^[^=,\ ]+=[^,\ ]*(,[^=,\ ]+=[^,\ ]*)*$ ]] || { echo "Parameter validation failed: Error parsing parameter '--user-pool-tags': Expected: '=', received: ' ' for input: $t" >&2; exit 252; }
       fi
+      sed -E 's/.*--pool-name ([^ ]+).*/\1/' <<<"$a" > "$FAKE_DIR/pool_name"; rm -f "$FAKE_DIR/pool_deleted"
       [[ "$a" == *"--username-attributes email"* ]] && : > "$FAKE_DIR/email_pool"      # remembered: the guards above then require the sub where the email is not accepted
       echo "ap-southeast-1_Tpool01" ;;
   *"cognito-idp create-managed-login-branding"*)   # remembers HOW the style was made: from the repository's own settings and assets, or Cognito's provided (AWS default) values
