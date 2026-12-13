@@ -2,6 +2,10 @@
 # STAND-IN for the AWS CLI, used only by the offline tests: it appends the arguments to $FAKE_LOG, answers from canned values, keeps a tiny amount of state
 # in $FAKE_DIR (the host security group's inbound rules, whether RDS "exists", uploaded keys) and contacts nothing. Scenarios: $FAKE_SCENARIO.
 a="$*"; echo "$a" >> "$FAKE_LOG"
+# FAKE_FAIL_CALL=<text>: any call containing it fails (exit 254, a synthetic error), AFTER being logged: for the partial-failure tests
+if [ -n "${FAKE_FAIL_CALL:-}" ] && [[ "$a" == *"$FAKE_FAIL_CALL"* ]]; then echo "synthetic failure injected by the offline test" >&2; exit 254; fi
+# FAKE_GONE_CALL=<text>: any call containing it answers NoSuchEntity (the resource is already gone)
+if [ -n "${FAKE_GONE_CALL:-}" ] && [[ "$a" == *"$FAKE_GONE_CALL"* ]]; then echo "An error occurred (NoSuchEntity) when calling the operation: The role policy with name does not exist." >&2; exit 254; fi
 nid() { local c; c="$(cat "$FAKE_DIR/ctr" 2>/dev/null || echo 0)"; c=$((c+1)); echo "$c" > "$FAKE_DIR/ctr"; printf '%03d' "$c"; }
 sc="${FAKE_SCENARIO:-ok}"
 kind_of() { sed -E 's#.*ssm-([a-z0-9-]+)\.json.*#\1#' <<<"$a"; }
@@ -76,16 +80,31 @@ case "$a" in
   *"rds delete-db-parameter-group"*|*"rds delete-db-subnet-group"*) [ -f "$FAKE_DIR/rds_created" ] || { echo "DBParameterGroupNotFound / DBSubnetGroupNotFoundFault" >&2; exit 254; } ;;
   *"describe-network-interfaces"*"length("*) echo 0 ;;
   *"cognito-idp create-user-pool-client"*) echo "t1client0123456789abcdef CLIENTSECRET0123456789ABCDEFGHIJ" ;;
-  *"cognito-idp create-user-pool-domain"*|*"cognito-idp admin-create-user"*|*"cognito-idp admin-set-user-password"*) : ;;
+  *"cognito-idp create-user-pool-domain"*) d="$(sed -E 's/.*--domain ([^ ]+).*/\1/' <<<"$a")"; echo "$d" > "$FAKE_DIR/pool_domain" ;;
+  *"cognito-idp delete-user-pool-domain"*) [ -s "$FAKE_DIR/pool_domain" ] || { echo "An error occurred (ResourceNotFoundException) when calling the DeleteUserPoolDomain operation: domain does not exist" >&2; exit 254; }; rm -f "$FAKE_DIR/pool_domain" ;;
+  *"cognito-idp describe-user-pool "*"UserPool.Domain"*) if [ -s "$FAKE_DIR/pool_domain" ]; then cat "$FAKE_DIR/pool_domain"; else echo None; fi ;;
+  *"cognito-idp delete-user-pool "*) [ -s "$FAKE_DIR/pool_domain" ] && { echo "An error occurred (InvalidParameterException) when calling the DeleteUserPool operation: The user pool cannot be deleted while a domain is attached" >&2; exit 254; } ;;
+  *"cognito-idp admin-create-user"*)   # in an email pool the response carries the stable identifier (sub); a username pool prints nothing (the scripts read it with admin-get-user)
+      if [[ "$a" == *"User.Attributes"* ]] && [ -n "${FAKE_BAD_SUB:-}" ]; then echo None; elif [[ "$a" == *"User.Attributes"* ]]; then case "$a" in *demo-admin*) echo "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee" ;; *demo-officer*) echo "bbbbbbbb-bbbb-cccc-dddd-eeeeeeeeeeee" ;; *) echo "dddddddd-bbbb-cccc-dddd-eeeeeeeeeeee" ;; esac; fi ;;
+  *"cognito-idp admin-set-user-password"*)
+      if [ -e "$FAKE_DIR/email_pool" ]; then f="$(sed -E 's#.*--cli-input-json file://([^ ]+).*#\1#' <<<"$a")"; u="$(sed -E 's/.*"Username":"([^"]*)".*/\1/' "$f" 2>/dev/null)"
+        [[ "$u" =~ ^[0-9a-f-]{36}$ ]] || { echo "An error occurred (UserNotFoundException) when calling the AdminSetUserPassword operation: in an email-sign-in pool the stable identifier (sub) is required here, not the email" >&2; exit 254; }; fi ;;
+  *"cognito-idp admin-delete-user"*)
+      if [ -e "$FAKE_DIR/email_pool" ]; then u="$(sed -E 's/.*--username ([^ ]+).*/\1/' <<<"$a")"
+        [[ "$u" =~ ^[0-9a-f-]{36}$ ]] || { echo "An error occurred (UserNotFoundException) when calling the AdminDeleteUser operation: in an email-sign-in pool the stable identifier (sub) is required here, not the email" >&2; exit 254; }; fi ;;
   *"cognito-idp create-user-pool"*)
       # --user-pool-tags is a MAP: the real CLI takes ONE shorthand token (Key=Value,Key=Value). A second space-separated token is "Unknown options" (the first live run).
       if [[ "$a" == *"--user-pool-tags "* ]]; then t="${a#*--user-pool-tags }"; t="${t%% --*}"
         case "$t" in *" "*) echo "Unknown options: ${t#* }" >&2; exit 252;; esac
         [[ "$t" =~ ^[^=,\ ]+=[^,\ ]*(,[^=,\ ]+=[^,\ ]*)*$ ]] || { echo "Parameter validation failed: Error parsing parameter '--user-pool-tags': Expected: '=', received: ' ' for input: $t" >&2; exit 252; }
       fi
+      [[ "$a" == *"--username-attributes email"* ]] && : > "$FAKE_DIR/email_pool"      # remembered: the guards above then require the sub where the email is not accepted
       echo "ap-southeast-1_Tpool01" ;;
   *"create-managed-login-branding"*) echo "11111111-2222-3333-4444-555555555555" ;;
-  *"cognito-idp admin-get-user"*) case "$a" in *demo-officer*) echo "bbbbbbbb-bbbb-cccc-dddd-eeeeeeeeeeee" ;; *demo-employee*) echo "cccccccc-bbbb-cccc-dddd-eeeeeeeeeeee" ;; *) echo "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee" ;; esac ;;
+  *"cognito-idp admin-get-user"*)
+      if [ -e "$FAKE_DIR/email_pool" ]; then u="$(sed -E 's/.*--username ([^ ]+).*/\1/' <<<"$a")"
+        [[ "$u" =~ ^[0-9a-f-]{36}$ ]] || { echo "An error occurred (UserNotFoundException) when calling the AdminGetUser operation: in an email-sign-in pool the stable identifier (sub) is required here, not the email" >&2; exit 254; }; fi
+      case "$a" in *demo-officer*) echo "bbbbbbbb-bbbb-cccc-dddd-eeeeeeeeeeee" ;; *demo-employee*) echo "cccccccc-bbbb-cccc-dddd-eeeeeeeeeeee" ;; *) echo "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee" ;; esac ;;
   *"cognito-idp list-user-pools"*) : ;;
   *"s3api head-object"*)
       if [ "$sc" = tls-lingers ] && [[ "$a" == *"secrets/tls/"* ]]; then echo 100

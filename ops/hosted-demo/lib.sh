@@ -92,6 +92,12 @@ check_inputs() {
       [[ "$BEDROCK_MODEL_ID" =~ ^[A-Za-z0-9._:-]{3,100}$ ]] || die "BEDROCK_MODEL_ID is not a plain model id (for example openai.gpt-oss-20b)" ;;
     *) die "EXPLANATIONS must be bedrock-mantle or unset (SQS delivery is a separate verification item, section 22, and is not wired into the launch)" ;;
   esac
+  case "${EMPLOYEE_INVITATIONS:-}" in   # OPT-IN, off by default: a disposable email-sign-in pool the app invites Employees into (docs/hosted-employee-invitations.md, runbook section 24)
+    ""|no) [ -z "${INVITATION_VALIDITY_DAYS:-}" ] || die "INVITATION_VALIDITY_DAYS only applies with EMPLOYEE_INVITATIONS=yes" ;;
+    yes) INVITATION_DAYS="${INVITATION_VALIDITY_DAYS:-1}"
+         [[ "$INVITATION_DAYS" =~ ^[1-7]$ ]] || die "INVITATION_VALIDITY_DAYS must be a whole number of days from 1 to 7 (it is both the pool's temporary-password validity and the app's invitation expiry, P<days>D)" ;;
+    *) die "EMPLOYEE_INVITATIONS must be yes or unset (yes creates the email-sign-in pool, grants the host role three Cognito actions on that pool only and turns the app's invitation feature on)" ;;
+  esac
   case "${REHEARSAL:-}" in
     ""|no) ;;
     yes) [ "$CERT_METHOD" = local-ca ] || die "REHEARSAL=yes (the synthetic rehearsal clock) needs the domain-free restricted launch: CERT_METHOD=local-ca, a reserved DEMO_HOST name and a /32 ALLOWED_HTTPS_CIDR" ;;
@@ -126,7 +132,14 @@ use_run() {
   [[ "$RUN_ID" =~ ^d[0-9]{10}-[0-9a-f]{6}$ ]] || die "bad run id '$RUN_ID' (expected dYYMMDDHHMM-xxxxxx)"
   RUN_DIR="$RUNS_DIR/$RUN_ID"; STATE="$RUN_DIR/state.env"
   NAME="$PROJECT-$RUN_ID"
+  INVITE_POLICY_NAME="$NAME-invitations"      # the host role's SECOND inline policy: the three invitation actions on the run's own pool (derived, so teardown finds it without state)
   DB_ID="$NAME"; BUCKET="$NAME"; PGROUP="$NAME-pg16"; DBSUBNETGRP="$NAME-subnets"; ROLE_NAME="$NAME-host"; PROFILE_NAME="$NAME-host"
+}
+# The invitation policy document: exactly AdminCreateUser, AdminGetUser and AdminDeleteUser on this run's own pool ARN. Nothing else, no wildcard resource, no other action.
+invitation_policy_json() { # <pool id> -> JSON on stdout
+  [[ "${1:-}" =~ ^ap-southeast-1_[A-Za-z0-9]+$ ]] || die "not a pool id in $REGION: refusing to write an IAM policy"
+  [[ "${ACCOUNT_ID:-}" =~ ^[0-9]{12}$ ]] || die "no account id: refusing to write an IAM policy"
+  printf '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["cognito-idp:AdminCreateUser","cognito-idp:AdminGetUser","cognito-idp:AdminDeleteUser"],"Resource":"arn:aws:cognito-idp:%s:%s:userpool/%s"}]}\n' "$REGION" "$ACCOUNT_ID" "$1"
 }
 pick_run() {
   local r="${1:-}"
@@ -137,6 +150,11 @@ rec() {
   [[ "$1" =~ ^[A-Z0-9_]+$ ]] || die "bad state key"
   [[ "$2" =~ ^[A-Za-z0-9._:/@=-]+$ ]] || die "bad state value for $1"
   printf '%s=%s\n' "$1" "$2" >> "$STATE"; printf -v "$1" '%s' "$2"; echo "   recorded $1=$2"
+}
+rec_quiet() { # like rec, but never prints the value: a provider subject (kept in state.env so teardown can address the user; not shown, not passed to any other script)
+  [[ "$1" =~ ^[A-Z0-9_]+$ ]] || die "bad state key"
+  [[ "$2" =~ ^[0-9a-f-]{36}$ ]] || die "bad subject value for $1"
+  printf '%s=%s\n' "$1" "$2" >> "$STATE"; printf -v "$1" '%s' "$2"; echo "   recorded $1 (value not shown)"
 }
 load_state() { [ -f "$STATE" ] || die "no state file for $RUN_ID ($STATE)"; set +u; . "$STATE"; set -u; }
 tag_spec() { printf 'ResourceType=%s,Tags=[{Key=Name,Value=%s},{Key=Project,Value=%s},{Key=RunId,Value=%s},{Key=ExpiresBy,Value=%s}]' "$1" "$2" "$PROJECT" "$RUN_ID" "$EXPIRES_BY"; }

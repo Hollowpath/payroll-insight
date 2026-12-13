@@ -52,6 +52,13 @@ explanation_kv() { # EXPLANATIONS=bedrock-mantle: Bedrock Mantle over PostgreSQL
     "HRPAYROLL_EXPLANATION_BEDROCK_MODEL_ID=$BEDROCK_MODEL_ID" "HRPAYROLL_EXPLANATION_BEDROCK_API=mantle" "HRPAYROLL_EXPLANATION_DELIVERY_MODE=postgres"
 }
 
+invitation_kv() { # INVITATIONS=yes (run.env): the app's invitation settings for the pool behind THIS run's issuer; nothing at all when off, so the Compose defaults keep the feature off
+  [ "${INVITATIONS:-no}" = yes ] || return 0
+  local pool="${COGNITO_ISSUER##*/}"
+  [[ "${INVITATION_VALIDITY_DAYS:-}" =~ ^[1-7]$ ]] && [[ "$pool" =~ ^ap-southeast-1_[A-Za-z0-9]+$ ]] && [ "$COGNITO_ISSUER" = "https://cognito-idp.$REGION.amazonaws.com/$pool" ] || return 1
+  printf '%s\n' "APP_HOSTED_INVITATIONS_ENABLED=true" "APP_HOSTED_INVITATIONS_USER_POOL_ID=$pool" "APP_HOSTED_INVITATIONS_REGION=$REGION" "APP_HOSTED_INVITATIONS_VALIDITY=P${INVITATION_VALIDITY_DAYS}D"
+}
+
 # proxy.conf is bind-mounted into the NON-ROOT nginx (uid 101). This script runs with umask 077, so a plain download would be mode 600 and unreadable to it:
 # it is installed 644 (it holds no secret). The TLS private key stays 640 root:101 (install_cert) and is never made world-readable.
 install_proxy_conf() { aws s3 cp "s3://$BUCKET/deploy/proxy.conf" "$OPT/hosted/proxy.conf" --region "$REGION" --only-show-errors && chmod 755 "$OPT/hosted" && chmod 644 "$OPT/hosted/proxy.conf"; }
@@ -200,7 +207,10 @@ SQL
   local explain_out explain_kv=() line
   explain_out="$(explanation_kv)" || { fail "the explanation settings are invalid (region or model id)"; finish; }
   while IFS= read -r line; do [ -z "$line" ] || explain_kv+=("$line"); done <<<"$explain_out"
-  mkenv "$E/stack.env" "${common[@]}" ${rehearsal_kv[@]+"${rehearsal_kv[@]}"} ${explain_kv[@]+"${explain_kv[@]}"} "APP_DB_PASSWORD=$(sec app_pw)" "APP_HOSTED_ISSUER=$COGNITO_ISSUER" "APP_HOSTED_CLIENT_ID=$COGNITO_CLIENT_ID" "APP_HOSTED_CLIENT_SECRET=$COGNITO_CLIENT_SECRET" \
+  local invite_out invite_kv=()
+  invite_out="$(invitation_kv)" || { fail "the invitation settings are invalid (pool, region or validity)"; finish; }
+  while IFS= read -r line; do [ -z "$line" ] || invite_kv+=("$line"); done <<<"$invite_out"
+  mkenv "$E/stack.env" "${common[@]}" ${rehearsal_kv[@]+"${rehearsal_kv[@]}"} ${explain_kv[@]+"${explain_kv[@]}"} ${invite_kv[@]+"${invite_kv[@]}"} "APP_DB_PASSWORD=$(sec app_pw)" "APP_HOSTED_ISSUER=$COGNITO_ISSUER" "APP_HOSTED_CLIENT_ID=$COGNITO_CLIENT_ID" "APP_HOSTED_CLIENT_SECRET=$COGNITO_CLIENT_SECRET" \
     "APP_HOSTED_APP_ORIGIN=https://$DEMO_HOST" "APP_HOSTED_REDIRECT_URI=https://$DEMO_HOST/api/auth/hosted/callback" "APP_HOSTED_SIGNED_OUT_URI=https://$DEMO_HOST/login" \
     "APP_HOSTED_AUTHORIZE_ENDPOINT=https://$COGNITO_DOMAIN_HOST/oauth2/authorize" "APP_HOSTED_TOKEN_ENDPOINT=https://$COGNITO_DOMAIN_HOST/oauth2/token" \
     "APP_HOSTED_REVOCATION_ENDPOINT=https://$COGNITO_DOMAIN_HOST/oauth2/revoke" "APP_HOSTED_LOGOUT_ENDPOINT=https://$COGNITO_DOMAIN_HOST/logout" \

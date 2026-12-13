@@ -57,7 +57,7 @@ Create these when the pool is created; two cannot be changed afterwards. Nothing
 
 | Requirement | Why |
 |---|---|
-| `UsernameAttributes = email` (**fixed at creation**) | The application invites by login email; the person signs in with it. The current demo pool (`ops/hosted-demo/20-cognito.sh`: usernames, no email attribute, `admin_only` recovery) does **not** meet this and would need a new pool; that script is not changed here. |
+| `UsernameAttributes = email` (**fixed at creation**) | The application invites by login email; the person signs in with it. The demo's **default** pool (`ops/hosted-demo/20-cognito.sh`: usernames, `admin_only` recovery) does **not** meet this; the opt-in `EMPLOYEE_INVITATIONS=yes` launch mode creates a pool that does (`hosted-demo-runbook.md` section 24, offline-tested only). |
 | `AdminCreateUserConfig.AllowAdminCreateUserOnly = true` | No public self-signup. |
 | `AccountRecoverySetting = verified_email` (priority 1) | "Forgot your password?" sends a code to the verified address. The invitation marks the address verified. |
 | Email delivery: Cognito default sender (small daily limit) or SES | A real, deliverable mailbox is needed to test. The demo's `example.invalid` addresses cannot receive. |
@@ -85,7 +85,7 @@ is asked to choose their own; "Forgot your password?" sends the recovery code. T
 `docker-compose.hosted.yml` passes the first four to the backend only, with invitations off. AWS credentials come from the SDK's default
 chain (the instance role in a deployment). The backend role needs exactly `cognito-idp:AdminCreateUser`, `cognito-idp:AdminGetUser` and `cognito-idp:AdminDeleteUser` (cancelling a pending invitation removes its unused account) on the
 pool's ARN, and in a container the instance-metadata hop limit must allow the role (as for the Bedrock option, `hosted-demo-runbook.md` section 21).
-**The launch scripts do not grant this and do not create such a pool**; deployment is outside this change.
+**The default launch does not grant this and does not create such a pool.** The opt-in demo mode (`EMPLOYEE_INVITATIONS=yes`, `hosted-demo-runbook.md` section 24) creates the pool and grants these three actions on that exact pool ARN; its live behavior is unverified. Any other deployment is outside this change.
 
 ## 5. Limits (deliberate)
 
@@ -105,7 +105,7 @@ Record each with the date and without addresses or subjects.
 1. A real invitation email arrives and carries the temporary password and the application address.
 2. First sign-in prompts for a new password; the new password works; the Admin panel then shows **Active** and a first-signed-in time.
 3. "Forgot your password?" delivers a code to the verified address; after resetting, the person signs in to the **same** account.
-4. A resend after the temporary password expired (or after waiting out the validity) works and the old temporary password stops working.
+4. A resend after the temporary password expired works and the old temporary password stops working. **This is a separate check from any short rehearsal**: Cognito's minimum validity is one day, so it needs a pool kept past a full day (the demo launch's runs live at most 24 hours, `hosted-demo-runbook.md` section 24).
 5. A resend to an unreachable address shows the recorded failure message and a later retry succeeds.
 5a. Cancel a pending invitation: the old email link stops working and the unused Cognito user is gone; a new invitation to a corrected address works. The pool must accept the subject as the admin username for `AdminGetUser`/resend.
 6. Revoke while the person is signed in: their next click returns to the sign-in page; signing in again is refused ("not authorized").
