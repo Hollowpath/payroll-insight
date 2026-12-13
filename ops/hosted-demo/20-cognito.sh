@@ -9,6 +9,7 @@
 # The client secret and the user's password go to files under .local/hosted-demo/<run>/private/ and, for the secret, to the bucket's secrets/ prefix; nothing is
 # printed or put on a command line. Usage: 20-cognito.sh <run id>
 . "$(dirname "$0")/lib.sh"
+. "$(dirname "$0")/branding-lib.sh"
 check_region_env; check_account
 pick_run "${1:-}"; load_state
 [ "$ACCOUNT_ID" = "$EXPECTED_ACCOUNT_ID" ] || die "this run belongs to a different account"
@@ -53,10 +54,11 @@ read -r CID CSECRET <<<"$(awsr cognito-idp create-user-pool-client --user-pool-i
 printf '%s' "$CSECRET" > "$PRIV/client-secret.txt"; unset CSECRET
 rec COGNITO_CLIENT_ID "$CID"
 
-say "domain prefix (managed login v2) and branding"
+say "domain prefix (managed login v2) and Payroll Insight branding"
 awsr cognito-idp create-user-pool-domain --user-pool-id "$COGNITO_POOL_ID" --domain "$PREFIX" --managed-login-version 2 >/dev/null
 rec COGNITO_DOMAIN_PREFIX "$PREFIX"
-rec COGNITO_BRANDING_ID "$(awsr cognito-idp create-managed-login-branding --user-pool-id "$COGNITO_POOL_ID" --client-id "$COGNITO_CLIENT_ID" --use-cognito-provided-values --query ManagedLoginBranding.ManagedLoginBrandingId --output text | tr -d '\r')"
+# Payroll Insight's own managed-login style (sign-in, first-time password change, every recovery step), from ops/hosted-demo/branding/. Never AWS's default theme; read back and checked.
+apply_branding "$COGNITO_POOL_ID" "$COGNITO_CLIENT_ID"
 
 say "one synthetic Admin user (invitation suppressed, no email or phone attribute, permanent password in a private file)"
 USERNAME="demo-admin"; USER_ATTRS=()

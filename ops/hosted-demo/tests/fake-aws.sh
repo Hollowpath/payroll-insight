@@ -100,7 +100,21 @@ case "$a" in
       fi
       [[ "$a" == *"--username-attributes email"* ]] && : > "$FAKE_DIR/email_pool"      # remembered: the guards above then require the sub where the email is not accepted
       echo "ap-southeast-1_Tpool01" ;;
-  *"create-managed-login-branding"*) echo "11111111-2222-3333-4444-555555555555" ;;
+  *"cognito-idp create-managed-login-branding"*)   # remembers HOW the style was made: from the repository's own settings and assets, or Cognito's provided (AWS default) values
+      if [[ "$a" == *"--use-cognito-provided-values"* ]]; then echo provided > "$FAKE_DIR/branding_mode"
+      else sf="$(sed -E 's#.*--settings file://([^ ]+).*#\1#' <<<"$a")"; af="$(sed -E 's#.*--assets file://([^ ]+).*#\1#' <<<"$a")"
+        { [ -s "$sf" ] && [ -s "$af" ] && [ "$(head -c1 "$af")" = "[" ] && [[ "$(cat "$af")" == *'"Category":"FORM_LOGO"'* ]]; } || { echo "Parameter validation failed: unreadable settings or assets" >&2; exit 252; }
+        echo custom > "$FAKE_DIR/branding_mode"; fi
+      echo "11111111-2222-3333-4444-555555555555" ;;
+  *"cognito-idp describe-managed-login-branding-by-client"*)   # UseCognitoProvidedValues, then one value per path in the query; the stand-in reads the repository's checks.tsv for what a faithful Cognito would return
+      [[ "$a" == *"--return-merged-resources"* ]] || { echo "the read-back must ask for the merged resources" >&2; exit 252; }
+      n=$(grep -o "ManagedLoginBranding.Settings" <<<"$a" | wc -l)
+      if [ "$(cat "$FAKE_DIR/branding_mode" 2>/dev/null)" != custom ] || [ -n "${FAKE_BRANDING_DEFAULT:-}" ]; then printf 'True'; for ((k=0;k<n;k++)); do printf '\tNone'; done; echo
+      else printf 'False'; k=0
+        for pp in $(grep -o "ManagedLoginBranding\.Settings\.[A-Za-z0-9.]*" <<<"$a" | sed 's/^ManagedLoginBranding\.Settings\.//'); do k=$((k+1))
+          vv="$(awk -F'\t' -v p="$pp" '$1==p{print $2; exit}' "${FAKE_BRANDING_CHECKS:?FAKE_BRANDING_CHECKS is not set: the stand-in needs the repository checks.tsv}")"; [ -n "$vv" ] || vv=None          # a path Cognito's schema lacks: the CLI prints None
+          [ "${FAKE_BRANDING_OMIT:-}" != "$pp" ] || vv=None
+          if [ "${FAKE_BRANDING_DRIFT:-}" = "$k" ]; then vv="ffffffff"; fi; case "$vv" in true) vv=True;; false) vv=False;; esac; printf '\t%s' "$vv"; done; echo; fi ;;
   *"cognito-idp admin-get-user"*)
       if [ -e "$FAKE_DIR/email_pool" ]; then u="$(sed -E 's/.*--username ([^ ]+).*/\1/' <<<"$a")"
         [[ "$u" =~ ^[0-9a-f-]{36}$ ]] || { echo "An error occurred (UserNotFoundException) when calling the AdminGetUser operation: in an email-sign-in pool the stable identifier (sub) is required here, not the email" >&2; exit 254; }; fi

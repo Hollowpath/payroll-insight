@@ -22,7 +22,7 @@ CD="$TMP/cert"; mkdir -p "$CD/good"; (cd "$CD" && openssl req -x509 -newkey rsa:
   openssl x509 -req -in good.csr -CA ca.pem -CAkey ca.key -CAcreateserial -out good/fullchain.pem -days 10 -extfile good.ext >/dev/null 2>&1)
 new_env() { RUNS="$TMP/runs-$1"; FDIR="$TMP/fake-$1"; LOG="$TMP/calls-$1.log"; mkdir -p "$RUNS/images" "$FDIR"; : > "$LOG"
   for i in migrate backend frontend; do printf '%s-image-stand-in' "$i" > "$RUNS/images/$i.tar.gz"; done; }
-COMMON_ENV() { echo "HOSTED_DEMO_RUNS_DIR=$RUNS RDS_REHEARSAL_RUNS_DIR=$RUNS EXPECTED_ACCOUNT_ID=$ACCT ASSUME_YES=1 FAKE_LOG=$LOG FAKE_DIR=$FDIR FAKE_DBID=hrp-demo-x
+COMMON_ENV() { echo "FAKE_BRANDING_CHECKS=$OPS/branding/checks.tsv HOSTED_DEMO_RUNS_DIR=$RUNS RDS_REHEARSAL_RUNS_DIR=$RUNS EXPECTED_ACCOUNT_ID=$ACCT ASSUME_YES=1 FAKE_LOG=$LOG FAKE_DIR=$FDIR FAKE_DBID=hrp-demo-x
   SSM_ONLINE_ATTEMPTS=2 SSM_POLL_SECONDS=0 READY_POLL_ATTEMPTS=2 READY_POLL_SECONDS=0 SSM_STAGE_POLL_ATTEMPTS=2 SSM_STAGE_POLL_SECONDS=0 PGROUP_SYNC_ATTEMPTS=2 PGROUP_SYNC_SECONDS=0 ENI_WAIT_ATTEMPTS=1 ENI_WAIT_SECONDS=0
   CERT_DNS_ATTEMPTS=2 CERT_DNS_SECONDS=0 DEMO_RESOLVE_CMD=$BIN/resolve-ok"; }
 E() { env $(COMMON_ENV) PATH="$BIN:$PATH" "$@"; }
