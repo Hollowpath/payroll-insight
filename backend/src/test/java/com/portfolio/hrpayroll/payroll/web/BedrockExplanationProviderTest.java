@@ -100,7 +100,15 @@ class BedrockExplanationProviderTest {
     final FakeBedrock bedrock = new FakeBedrock();
     final PayrollManagementService management = mock(PayrollManagementService.class);
     BedrockExplanationProvider provider;
-    final ListAppender<ILoggingEvent> logs = new ListAppender<>();
+    /** Log capture that worker threads may append to while the test thread reads: iteration is always over a stable snapshot. */
+    static final class ThreadSafeLogs extends ListAppender<ILoggingEvent> {
+        ThreadSafeLogs() { list = new java.util.concurrent.CopyOnWriteArrayList<>(); }
+    }
+
+    final ListAppender<ILoggingEvent> logs = new ThreadSafeLogs();
+    /** Every worker thread the providers built by {@link #service} have started, so a case can wait for them to end. */
+    final List<Thread> workers = new java.util.concurrent.CopyOnWriteArrayList<>();
+    final List<BedrockExplanationProvider> providers = new java.util.concurrent.CopyOnWriteArrayList<>();
     final Logger root = (Logger) LoggerFactory.getLogger(Logger.ROOT_LOGGER_NAME);
 
     static BedrockExplanationProperties props(long timeoutMillis, int maxBytes, int concurrent) {
@@ -108,7 +116,13 @@ class BedrockExplanationProviderTest {
     }
 
     SyncExplainer service(BedrockExplanationProperties p) {
-        provider = new BedrockExplanationProvider(bedrock, p);
+        provider = new BedrockExplanationProvider(bedrock, p, java.util.concurrent.Executors.newCachedThreadPool(r -> {      // as production, but recorded
+            Thread t = new Thread(r, "explanation-bedrock");
+            t.setDaemon(true);
+            workers.add(t);
+            return t;
+        }));
+        providers.add(provider);
         DefaultListableBeanFactory f = new DefaultListableBeanFactory();
         f.registerSingleton("provider", provider);
         when(management.ownPayslip(any(), any())).thenReturn(PayslipExplanationServiceTest.slip());
@@ -279,7 +293,7 @@ class BedrockExplanationProviderTest {
     // ---- no request or response bodies in logs
 
     @Test
-    void noRequestOrResponseTextEverReachesTheLogs() {
+    void noRequestOrResponseTextEverReachesTheLogs() throws Exception {
         bedrock.reply = "SECRET-REPLY-MARKER {not json}";
         explain(service(props(2000, 4096, 4)));
         bedrock.reply = VALID.replace("total.net", "SECRET-ID-MARKER");
@@ -289,6 +303,7 @@ class BedrockExplanationProviderTest {
         bedrock.failure = null;
         bedrock.delayMillis = 2000;
         explain(service(props(100, 4096, 4)));                                                            // a timeout too
+        quiesceWorkers();                                                                                 // its worker may still be logging
         assertThat(logs.list).isNotEmpty();                                                               // the fallbacks were logged (as fixed text)...
         for (ILoggingEvent e : logs.list) {
             String all = e.getFormattedMessage() + " " + e.getThrowableProxy();
@@ -606,13 +621,27 @@ class BedrockExplanationProviderTest {
         assertThatThrownBy(() -> provider.suggest(input())).isInstanceOfSatisfying(ProviderException.class, e -> assertThat(e.category()).isEqualTo(FailureCategory.INCOMPLETE_RESPONSE));
     }
 
+    /**
+     * Ends every worker a case started (a timed-out call is still sleeping in one) and waits until none can append another event, so the
+     * log can be read as a stable snapshot and nothing late can be lost or land in the next case.
+     */
+    void quiesceWorkers() throws InterruptedException {
+        for (BedrockExplanationProvider p : providers) p.shutdown();
+        providers.clear();
+        for (Thread t : workers) {
+            t.join(10_000);
+            assertThat(t.isAlive()).as("worker thread ended").isFalse();
+        }
+        workers.clear();
+    }
+
     /** The one service log line per fallback, as the formatted text. */
     List<String> fallbackLines() {
         return logs.list.stream().map(ILoggingEvent::getFormattedMessage).filter(m -> m.startsWith("Explanation provider failed")).toList();
     }
 
     @Test
-    void theServiceLogCarriesOnlyTheFixedCategoryAndNeverAnyMarker() {
+    void theServiceLogCarriesOnlyTheFixedCategoryAndNeverAnyMarker() throws Exception {
         java.util.List<Runnable> runs = new java.util.ArrayList<>();
         java.util.List<FailureCategory> expected = new java.util.ArrayList<>();
         java.util.function.BiConsumer<Runnable, FailureCategory> add = (r, c) -> { runs.add(r); expected.add(c); };
@@ -626,11 +655,13 @@ class BedrockExplanationProviderTest {
         for (int i = 0; i < runs.size(); i++) {
             logs.list.clear();
             runs.get(i).run();
-            List<String> lines = fallbackLines();
+            quiesceWorkers();                                         // the timeout case's worker is still running until now
+            List<ILoggingEvent> events = List.copyOf(logs.list);      // a stable snapshot of this case only
+            List<String> lines = events.stream().map(ILoggingEvent::getFormattedMessage).filter(m -> m.startsWith("Explanation provider failed")).toList();
             assertThat(lines).as(expected.get(i).name()).hasSize(1);
             String metadata = expected.get(i) == FailureCategory.SERVICE_ERROR ? ", httpStatus=500" : "";       // the one case built with a status
             assertThat(lines.get(0)).isEqualTo("Explanation provider failed (category=" + expected.get(i) + metadata + "); using the saved breakdown.");
-            for (ILoggingEvent e : logs.list) {
+            for (ILoggingEvent e : events) {
                 assertThat(e.getThrowableProxy()).as("no exception attached to a log event").isNull();
                 assertThat(e.getFormattedMessage() + " " + e.getArgumentArray() + " " + e.getMDCPropertyMap() + " " + e.getKeyValuePairs())
                         .doesNotContain("SECRET").doesNotContain("3482.35").doesNotContain("Synthetic Person Name").doesNotContain("EMP-7777")
