@@ -40,7 +40,7 @@ export function PayslipExplanationPage() {
       ) : (
         <>
           <p role="alert" className="state state-error">{NOT_AVAILABLE}</p>
-          <p><Link to="/payslips">Back to my payslips</Link></p>
+          <p><Link to="/payslips" className="back-link">Back to my payslips</Link></p>
         </>
       )}
     </section>
@@ -162,7 +162,7 @@ function ExplanationLoader({ runId }: { runId: string }) {
           <p className="mt-5 mb-4"><strong className="block text-[clamp(2.25rem,6.5vw,3.4rem)] leading-[1.05] font-bold tracking-[-0.04em] tabular-nums">Net pay: {rm(view.netPay)}</strong></p>
         </>
       )}
-      <p><Link to={`/payslips?payslip=${encodeURIComponent(runId)}`}>Back to this payslip</Link></p>
+      <p><Link to={`/payslips?payslip=${encodeURIComponent(runId)}`} className="back-link">Back to this payslip</Link></p>
     </>
   );
 }

@@ -329,7 +329,7 @@ export function CompanyCalendarPage() {
                 </tr>
               ) : (
                 <tr key={h.id}>
-                  <td>{h.date}</td>
+                  <td className="nowrap">{h.date}</td>
                   <td>{h.name}</td>
                   <td>
                     {TYPE_LABEL[h.type]}

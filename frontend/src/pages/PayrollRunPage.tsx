@@ -215,7 +215,7 @@ export function PayrollRunPage() {
 
   return (
     <section className="pay-statement">
-      <p><Link to="/payroll">← All payroll runs</Link></p>
+      <p><Link to="/payroll" className="back-link">← All payroll runs</Link></p>
       <div className="page-head"><h1>Payroll {month}</h1></div>
       <PaymentNotice />
       {(readiness.loading || detail.loading) && <Loading />}

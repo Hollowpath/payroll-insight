@@ -135,7 +135,7 @@ function EmployeeChanges({ data }: { data: PayrollCompanyChange }) {
   );
 }
 
-const BACK = <p><Link to="/payroll">← All payroll runs</Link></p>;
+const BACK = <p><Link to="/payroll" className="back-link">← All payroll runs</Link></p>;
 
 /** The page title with, beside it, the actions that apply to it; each action wraps or stacks as a unit on a narrow screen. */
 function PageHead({ children }: { children?: ReactNode }) {

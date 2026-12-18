@@ -33,7 +33,7 @@ function Table({ caption, lines, from, to }: { caption: string; lines: PayslipCh
   );
 }
 
-const BACK_TO_LIST = <p><Link to="/payslips">Back to my payslips</Link></p>;
+const BACK_TO_LIST = <p><Link to="/payslips" className="back-link">Back to my payslips</Link></p>;
 
 /** The page title with, beside it, the actions that apply to it. The actions wrap, and each one stays together as a unit, on a narrow screen. */
 function PageHead({ children }: { children?: ReactNode }) {

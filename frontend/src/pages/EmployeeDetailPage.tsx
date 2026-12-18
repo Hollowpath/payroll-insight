@@ -347,7 +347,7 @@ export function EmployeeDetailPage() {
   return (
     <section>
       <p>
-        <Link to="/employees">← All employees</Link>
+        <Link to="/employees" className="back-link">← All employees</Link>
       </p>
       {loading && <Loading label="Loading employee…" />}
       {!loading && error != null && <ErrorState error={error} onRetry={reload} />}

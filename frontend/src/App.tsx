@@ -134,7 +134,7 @@ function Shell() {
         }
       }}>
         <Link to="/" className="col-start-1 row-start-1 mt-3.5 mb-2.5 text-lg font-bold tracking-tight text-ink no-underline hover:text-ink">
-          HR &amp; Payroll {status === 'local' && <span className="ml-2 text-xs font-medium tracking-wider text-ink2 uppercase">(local demo)</span>}
+          HR &amp; Payroll {status === 'local' && <span className="ml-2 text-xs font-medium tracking-wider whitespace-nowrap text-ink2 uppercase">(local demo)</span>}
         </Link>
         <button type="button" ref={menuButton} className="col-start-2 row-start-1 hidden min-h-10 cursor-pointer items-center rounded-xs border-2 border-ink bg-transparent px-4 font-semibold text-ink aria-expanded:bg-wash max-[56rem]:inline-flex" aria-expanded={menuOpen} aria-controls="main-nav" onClick={() => setMenuOpen((o) => !o)}>
           Menu
