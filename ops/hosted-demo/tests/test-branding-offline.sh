@@ -78,6 +78,22 @@ for f in ('logo-light.svg', 'logo-dark.svg', 'favicon.svg'):
             for a in el.attributes.keys():
                 if a.lower() not in ALLOWED_AT: errs.append('%s: attribute %s on <%s> is not on Cognito\'s SVG allowlist' % (f, a, el.tagName))
     except Exception: pass
+# Cognito rejected a 220x48 logo (4.58:1): a logo may not be wider than 4:1. Width, height and viewBox must agree, and the favicon must be square.
+for f in ('logo-light.svg', 'logo-dark.svg', 'favicon.svg'):
+    try: root = xml.dom.minidom.parse(B + '/' + f).documentElement
+    except Exception: continue
+    try:
+        w, h = float(root.getAttribute('width')), float(root.getAttribute('height')); vb = [float(x) for x in root.getAttribute('viewBox').replace(',', ' ').split()]
+    except ValueError: errs.append(f + ': width, height or viewBox is missing or not a number'); continue
+    if len(vb) != 4 or vb[0] != 0 or vb[1] != 0 or (vb[2], vb[3]) != (w, h): errs.append('%s: viewBox %r does not match width x height %sx%s' % (f, vb, w, h))
+    if f == 'favicon.svg':
+        if w != h: errs.append('favicon.svg must be square, is %sx%s' % (w, h))
+    else:
+        if (w, h) != (220, 64): errs.append('%s must be 220x64, is %sx%s' % (f, w, h))
+        if w / h > 4: errs.append('%s aspect ratio %.2f:1 exceeds the 4:1 Cognito accepts' % (f, w / h))
+        if w / h < 2: errs.append('%s aspect ratio %.2f:1 is too tall for a wordmark' % (f, w / h))
+        ys = [float(e.getAttribute('y')) for e in root.getElementsByTagName('*') if e.tagName in ('rect', 'text') and e.getAttribute('y')]
+        if not ys or min(ys) < 0 or max(ys) > h: errs.append(f + ': artwork positioned outside the canvas')
 lg = open(B + '/logo-light.svg').read(); dk = open(B + '/logo-dark.svg').read()
 if T['light']['--ink'] not in lg or T['dark']['--ink'] not in dk or T['light']['--accent'] not in lg or T['dark']['--accent'] not in dk: errs.append('the logos do not use the app ink/accent tokens')
 print('rows=%d tokens=%d' % (len(rows), n)); print('\n'.join(errs)); sys.exit(1 if errs else 0)
