@@ -41,11 +41,15 @@ verify_branding() { # <pool id> <client id>
 }
 
 apply_branding() { # <pool id> <client id>: create the style from the repository files, record its id, verify it
-  local pool="$1" cid="$2" tmp
+  local pool="$1" cid="$2" tmp bid rc=0
   [ -s "$BRANDING_DIR/settings.json" ] || die "missing $BRANDING_DIR/settings.json"
   tmp="$(mktemp -d)"; branding_assets_json "$tmp/assets.json"
-  rec COGNITO_BRANDING_ID "$(awsr cognito-idp create-managed-login-branding --user-pool-id "$pool" --client-id "$cid" \
-    --settings "$(fileurl "$BRANDING_DIR/settings.json")" --assets "$(fileurl "$tmp/assets.json")" --query ManagedLoginBranding.ManagedLoginBrandingId --output text | tr -d '\r')"
+  # Capture first: a failed create must be reported as itself. Inside rec "$(...)" the failure is swallowed and AWS's error text reaches rec as a "bad state value".
+  bid="$(awsr cognito-idp create-managed-login-branding --user-pool-id "$pool" --client-id "$cid" \
+    --settings "$(fileurl "$BRANDING_DIR/settings.json")" --assets "$(fileurl "$tmp/assets.json")" --query ManagedLoginBranding.ManagedLoginBrandingId --output text)" || rc=$?   # no pipe: its status would be tr's, not aws's
+  bid="${bid//$'\r'/}"
   rm -rf "$tmp"
+  [ "$rc" -eq 0 ] && [ -n "$bid" ] || die "Cognito refused to create the managed-login branding (aws exit $rc): see the AWS error above"
+  rec COGNITO_BRANDING_ID "$bid"
   verify_branding "$pool" "$cid"
 }

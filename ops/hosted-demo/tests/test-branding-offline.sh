@@ -68,6 +68,16 @@ for f in ('logo-light.svg', 'logo-dark.svg', 'favicon.svg'):
     try: xml.dom.minidom.parse(B + '/' + f)
     except Exception as e: errs.append(f + ' is not well-formed: %s' % e)
     if len(open(B + '/' + f, 'rb').read()) > 20000: errs.append(f + ' is large')
+# Cognito's documented SVG allowlist (managed-login-brandingeditor, "Image assets"): role / aria-* / data-* are NOT on it, and the live preview rejected role and aria-label
+ALLOWED_EL = set('svg a defs desc g image line lineargradient radialgradient stop mask clippath marker path pattern polygon polyline rect circle ellipse symbol switch text textpath title tspan metadata style view'.split())
+ALLOWED_AT = set('xmlns width height viewbox x y x1 x2 y1 y2 cx cy r rx ry d points fill fill-opacity fill-rule stroke stroke-width stroke-linecap stroke-linejoin stroke-opacity opacity transform text-anchor font-family font-size font-weight letter-spacing offset stop-color stop-opacity id class style'.split())
+for f in ('logo-light.svg', 'logo-dark.svg', 'favicon.svg'):
+    try:
+        for el in xml.dom.minidom.parse(B + '/' + f).getElementsByTagName('*'):
+            if el.tagName.lower() not in ALLOWED_EL: errs.append('%s: element <%s> is not on Cognito\'s SVG allowlist' % (f, el.tagName))
+            for a in el.attributes.keys():
+                if a.lower() not in ALLOWED_AT: errs.append('%s: attribute %s on <%s> is not on Cognito\'s SVG allowlist' % (f, a, el.tagName))
+    except Exception: pass
 lg = open(B + '/logo-light.svg').read(); dk = open(B + '/logo-dark.svg').read()
 if T['light']['--ink'] not in lg or T['dark']['--ink'] not in dk or T['light']['--accent'] not in lg or T['dark']['--accent'] not in dk: errs.append('the logos do not use the app ink/accent tokens')
 print('rows=%d tokens=%d' % (len(rows), n)); print('\n'.join(errs)); sys.exit(1 if errs else 0)
@@ -76,6 +86,8 @@ cw() { if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf 
 PYOUT="$(python "$(cw "$TMP/files.py")" "$(cw "$B")" "$(cw "$ROOT/frontend/src/styles.css")" 2>&1)"; PYRC=$?
 yes_ "settings.json and checks.tsv agree, every setting has a read-back check, every colour equals the app's CSS token (light and dark): $(printf '%s' "$PYOUT" | head -1)" '[ "$PYRC" -eq 0 ]'
 [ "$PYRC" -eq 0 ] || printf '%s\n' "$PYOUT" | sed 's/^/     /'
+yes_ "the logos carry no role/aria-*/data-* attribute, script, foreignObject or use (the live preview rejected role and aria-label)" '! grep -qiE "(role|aria-[a-z]+|data-[a-z]+)=|<(script|foreignObject|use)" "$B"/*.svg'
+yes_ "the logos keep an accessible name through <title>, which Cognito allows" 'grep -q "<title>Payroll Insight</title>" "$B/logo-light.svg" "$B/logo-dark.svg"'
 yes_ "the style follows the browser's light/dark setting and covers the form, buttons, inputs, links, alerts and page background in both modes" 'grep -q "colorSchemeMode.*DYNAMIC" "$B/checks.tsv" && for k in components.primaryButton components.secondaryButton components.pageBackground components.pageText components.form components.alert componentClasses.input componentClasses.inputLabel componentClasses.link componentClasses.focusState; do grep -q "$k.lightMode" "$B/checks.tsv" && grep -q "$k.darkMode" "$B/checks.tsv" || exit 1; done'
 yes_ "no script asks for Cognito's provided (default AWS) values, anywhere outside the tests" '! grep -n -- "--use-cognito-provided-values" "$OPS"/*.sh | grep -v "^[^:]*:[0-9]*:[[:space:]]*#"'
 
@@ -124,6 +136,11 @@ O2_OUT="$(FAKE_BRANDING_OMIT=components.primaryButton.lightMode.defaults.backgro
 yes_ "a supported setting that Cognito drops from its response (primary button colour) also stops the verifier" 'printf "%s" "$O2_OUT" | grep -q "components.primaryButton.lightMode.defaults.backgroundColor. is missing from Cognito" && ! printf "%s" "$O2_OUT" | grep -q "rc=0"'
 yes_ "the repository no longer contains the unsupported alert defaults, in either mode, in settings.json or checks.tsv" '! grep -q "components.alert.[a-zA-Z]*Mode.defaults" "$B/checks.tsv" && ! tr -d " \n" < "$B/settings.json" | grep -q "\"alert\":{[^}]*\"[a-zA-Z]*Mode\":{\"defaults\""'
 yes_ "every checked path is one that AWS documents in its sample response (branding/aws-documented-paths.txt), so an undocumented setting cannot be added by guesswork" 'cut -f1 "$B/checks.tsv" | while read -r p; do grep -qxF "$p" "$B/aws-documented-paths.txt" || { echo "undocumented: $p"; exit 1; }; done'
+
+echo "=== D2. an AWS failure while creating the style is reported as itself"
+new_env j; launch ok; run ok "FAKE_FAIL_CALL=create-managed-login-branding" "$OPS/20-cognito.sh" "$RID"
+yes_ "create failure: exits non-zero, shows AWS's own error, names the branding creation, and is NOT reported as a bad state value" '[ "$RC" -ne 0 ] && [[ "$OUT" == *"synthetic failure injected"* ]] && [[ "$OUT" == *"refused to create the managed-login branding"* ]] && [[ "$OUT" != *"bad state value"* ]]'
+yes_ "nothing after the failed create ran (no read-back, no user), and no empty branding id was recorded" '! grep -q "describe-managed-login-branding-by-client" "$LOG" && ! grep -q "cognito-idp admin-create-user --user-pool-id" "$LOG" && ! grep -q "^COGNITO_BRANDING_ID=" "$RD/state.env"'
 
 echo "=== E. the authentication behaviour the branding must not touch"
 yes_ "the app client is unchanged: confidential, code flow, scope openid, callback from the host name, revocation on" 'grep "create-user-pool-client" "$A_LOG" | grep -q -- "--generate-secret" && grep "create-user-pool-client" "$A_LOG" | grep -q -- "--allowed-o-auth-flows code" && grep "create-user-pool-client" "$A_LOG" | grep -q -- "--allowed-o-auth-scopes openid" && grep "create-user-pool-client" "$A_LOG" | grep -q "https://$HOSTN/api/auth/hosted/callback" && grep "create-user-pool-client" "$A_LOG" | grep -q -- "--enable-token-revocation"'
