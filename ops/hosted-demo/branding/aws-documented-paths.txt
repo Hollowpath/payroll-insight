@@ -26,6 +26,8 @@ componentClasses.input.lightMode.defaults.borderColor
 componentClasses.input.lightMode.placeholderColor
 componentClasses.inputLabel.darkMode.textColor
 componentClasses.inputLabel.lightMode.textColor
+componentClasses.statusIndicator.darkMode.pending.indicatorColor
+componentClasses.statusIndicator.lightMode.pending.indicatorColor
 componentClasses.link.darkMode.defaults.textColor
 componentClasses.link.darkMode.hover.textColor
 componentClasses.link.lightMode.defaults.textColor

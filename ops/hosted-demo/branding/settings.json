@@ -80,6 +80,18 @@
           "textColor": "083fa8ff"
         }
       }
+    },
+    "statusIndicator": {
+      "darkMode": {
+        "pending": {
+          "indicatorColor": "b4bccbff"
+        }
+      },
+      "lightMode": {
+        "pending": {
+          "indicatorColor": "444b57ff"
+        }
+      }
     }
   },
   "components": {

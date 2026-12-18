@@ -76,3 +76,5 @@ components.secondaryButton.lightMode.defaults.textColor	0a4fd0ff	token:light:--a
 components.secondaryButton.lightMode.hover.backgroundColor	e6eeffff	token:light:--accent-wash
 components.secondaryButton.lightMode.hover.borderColor	083fa8ff	token:light:--accent-hover
 components.secondaryButton.lightMode.hover.textColor	083fa8ff	token:light:--accent-hover
+componentClasses.statusIndicator.darkMode.pending.indicatorColor	b4bccbff	token:dark:--ink-2
+componentClasses.statusIndicator.lightMode.pending.indicatorColor	444b57ff	token:light:--ink-2
