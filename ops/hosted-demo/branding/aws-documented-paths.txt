@@ -2,6 +2,9 @@
 # https://docs.aws.amazon.com/cognito-user-identity-pools/latest/APIReference/API_DescribeManagedLoginBrandingByClient.html , "Sample Response").
 # Every path in branding/checks.tsv must be listed here (tests/test-branding-offline.sh), so a setting AWS does not document cannot be added by guesswork.
 # NOT supported, found by that check: components.alert.lightMode.defaults.* and components.alert.darkMode.defaults.* (the sample has only an "error" state under alert).
+# TALLER CONTROLS (checked 2026-12-19 against the branding-editor page and the Create/UpdateManagedLoginBranding API pages): NO documented setting sets the height, padding or size
+# of inputs or buttons. The only sizing-related keys are borderRadius (buttons, input, form, alert) and categories.global.spacingDensity, whose allowed values AWS does not list
+# (this style keeps REGULAR). Cognito ignores any key outside its runtime schema, so an undocumented height key would be silently dropped and fail the read-back.
 categories.form.displayGraphics
 categories.form.location.horizontal
 categories.form.location.vertical

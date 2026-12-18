@@ -92,6 +92,12 @@ for f in ('logo-light.svg', 'logo-dark.svg', 'favicon.svg'):
         if (w, h) != (220, 64): errs.append('%s must be 220x64, is %sx%s' % (f, w, h))
         if w / h > 4: errs.append('%s aspect ratio %.2f:1 exceeds the 4:1 Cognito accepts' % (f, w / h))
         if w / h < 2: errs.append('%s aspect ratio %.2f:1 is too tall for a wordmark' % (f, w / h))
+        tx = [e for e in root.getElementsByTagName('text')]; rc = [e for e in root.getElementsByTagName('rect')]
+        if len(tx) != 1 or len(rc) != 1: errs.append(f + ': expected one accent rect and one wordmark text')
+        else:
+            if tx[0].getAttribute('text-anchor') != 'middle' or float(tx[0].getAttribute('x')) != w / 2: errs.append(f + ': the wordmark must be centred (text-anchor=middle, x=width/2)')
+            if float(rc[0].getAttribute('x')) != 0 or float(rc[0].getAttribute('width')) != w: errs.append(f + ': the accent line must span the full width so the wordmark is centred beneath it')
+            if float(tx[0].getAttribute('y')) <= float(rc[0].getAttribute('y')): errs.append(f + ': the wordmark must sit beneath the accent line')
         ys = [float(e.getAttribute('y')) for e in root.getElementsByTagName('*') if e.tagName in ('rect', 'text') and e.getAttribute('y')]
         if not ys or min(ys) < 0 or max(ys) > h: errs.append(f + ': artwork positioned outside the canvas')
 lg = open(B + '/logo-light.svg').read(); dk = open(B + '/logo-dark.svg').read()
@@ -103,6 +109,7 @@ PYOUT="$(python "$(cw "$TMP/files.py")" "$(cw "$B")" "$(cw "$ROOT/frontend/src/s
 yes_ "settings.json and checks.tsv agree, every setting has a read-back check, every colour equals the app's CSS token (light and dark): $(printf '%s' "$PYOUT" | head -1)" '[ "$PYRC" -eq 0 ]'
 [ "$PYRC" -eq 0 ] || printf '%s\n' "$PYOUT" | sed 's/^/     /'
 yes_ "the logos carry no role/aria-*/data-* attribute, script, foreignObject or use (the live preview rejected role and aria-label)" '! grep -qiE "(role|aria-[a-z]+|data-[a-z]+)=|<(script|foreignObject|use)" "$B"/*.svg'
+yes_ "no height, padding or size setting is used for any control: Cognito documents none (only borderRadius and spacingDensity), so the style must not guess one" '! tr -d " \n" < "$B/settings.json" | grep -qiE "\"(height|minHeight|padding[a-z]*|lineHeight|fontSize|size)\""'
 yes_ "the logos keep an accessible name through <title>, which Cognito allows" 'grep -q "<title>Payroll Insight</title>" "$B/logo-light.svg" "$B/logo-dark.svg"'
 yes_ "the style follows the browser's light/dark setting and covers the form, buttons, inputs, links, alerts and page background in both modes" 'grep -q "colorSchemeMode.*DYNAMIC" "$B/checks.tsv" && for k in components.primaryButton components.secondaryButton components.pageBackground components.pageText components.form components.alert componentClasses.input componentClasses.inputLabel componentClasses.link componentClasses.focusState; do grep -q "$k.lightMode" "$B/checks.tsv" && grep -q "$k.darkMode" "$B/checks.tsv" || exit 1; done'
 yes_ "no script asks for Cognito's provided (default AWS) values, anywhere outside the tests" '! grep -n -- "--use-cognito-provided-values" "$OPS"/*.sh | grep -v "^[^:]*:[0-9]*:[[:space:]]*#"'
