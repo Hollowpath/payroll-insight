@@ -9,8 +9,9 @@
 # address is verified (--user-attribute-update-settings AttributesRequireVerificationBeforeUpdate=email), and the app client may also request the scope aws.cognito.signin.user.admin, which the account
 # holder's own step-up sign-in needs to confirm that code (VerifyUserAttribute takes the holder's access token). By default the bootstrap Admin is created here, operator-side, with a permanent
 # password and no invitation email.
-# REAL-EMAIL BOOTSTRAP (ADMIN_EMAIL=<real inbox>, given again here; only with the opt-in): the Administrator is created with that address, marked verified, and Cognito itself emails the temporary
-# password: no password is generated, stored or set by this script, and the address goes only into the private cognito.env (for the one provision-admin command), never into state.env or run.env.
+# REAL-EMAIL BOOTSTRAP (invitations mode REQUIRES ADMIN_EMAIL=<real inbox>, given again here): the Administrator is created with that address, marked verified, and Cognito itself emails the temporary
+# password: no password is generated, stored or set by this script. The address is passed to AdminCreateUser in a private JSON input file removed at once (never a command-line argument) and goes only
+# into the private cognito.env (for the one provision-admin command), never into state.env or run.env. Without the opt-in the legacy synthetic username flow is unchanged.
 # The client secret and the user's password go to files under .local/hosted-demo/<run>/private/ and, for the secret, to the bucket's secrets/ prefix; nothing is
 # printed or put on a command line. Usage: 20-cognito.sh <run id>
 . "$(dirname "$0")/lib.sh"
@@ -27,13 +28,14 @@ PREFIX="hrpdemo-$(openssl rand -hex 5)"
 trap 'rc=$?; [ $rc -eq 0 ] || echo "STOPPED (exit $rc). Whatever was created is in $STATE and is removed by: bash ops/hosted-demo/90-teardown.sh $RUN_ID" >&2' EXIT
 
 INV="${INVITATIONS_USED:-no}"
-REAL=no
-if [ -n "${ADMIN_EMAIL:-}" ] || [ "${ADMIN_EMAIL_REAL_USED:-}" = yes ]; then
-  [ "$INV" = yes ] || die "ADMIN_EMAIL belongs to the invitations mode, which this run was not launched with"
-  [ "${ADMIN_EMAIL_REAL_USED:-}" = yes ] || die "this run was launched without ADMIN_EMAIL; the Administrator cannot be switched to a real address now (run teardown to start over)"
+# Invitations mode REQUIRES the real Administrator address (the launch refused to start without it); it is deliberately not stored, so it is given again here.
+if [ "$INV" = yes ]; then
+  [ "${ADMIN_EMAIL_REAL_USED:-}" = yes ] || die "this run records no real Administrator address choice; run teardown and launch again with ADMIN_EMAIL"
   [ -n "${ADMIN_EMAIL:-}" ] || die "this run was launched for a real-email Administrator: give ADMIN_EMAIL again (it is deliberately not stored)"
   valid_real_email "$ADMIN_EMAIL" || die "ADMIN_EMAIL must be one real, deliverable address"
-  REAL=yes
+  CREATE_JSON="$PRIV/create-admin.json"; trap 'rc=$?; rm -f "$CREATE_JSON"; [ $rc -eq 0 ] || echo "STOPPED (exit $rc). Whatever was created is in $STATE and is removed by: bash ops/hosted-demo/90-teardown.sh $RUN_ID" >&2' EXIT
+elif [ -n "${ADMIN_EMAIL:-}" ]; then
+  die "ADMIN_EMAIL belongs to the invitations mode, which this run was not launched with"
 fi
 if [ "$INV" = yes ]; then
   DAYS="${INVITATION_VALIDITY_DAYS_USED:-}"; [[ "$DAYS" =~ ^[1-7]$ ]] || die "the run has no valid invitation validity recorded"
@@ -78,34 +80,27 @@ rec COGNITO_DOMAIN_PREFIX "$PREFIX"
 # Payroll Insight's own managed-login style (sign-in, first-time password change, every recovery step), from ops/hosted-demo/branding/. Never AWS's default theme; read back and checked.
 apply_branding "$COGNITO_POOL_ID" "$COGNITO_CLIENT_ID"
 
-if [ "$REAL" = yes ]; then
+if [ "$INV" = yes ]; then
   say "the Administrator: your real address, marked verified; Cognito emails the temporary password (valid $DAYS day(s)); no password is created or stored here"
-  # The address is the browser sign-in name only. Everything afterwards uses the subject from the create response. The invitation is NOT suppressed: the pool's message names the demo site.
-  SUB="$(awsr cognito-idp admin-create-user --user-pool-id "$COGNITO_POOL_ID" --username "$ADMIN_EMAIL" --user-attributes "Name=email,Value=$ADMIN_EMAIL" Name=email_verified,Value=true \
-    --desired-delivery-mediums EMAIL --query "User.Attributes[?Name=='sub'].Value | [0]" --output text | tr -d '\r')"
-  [[ "$SUB" =~ ^[0-9a-f-]{36}$ ]] || die "AdminCreateUser returned no valid subject for the Administrator; run teardown"
+  # The address is the browser sign-in name only. It is passed in a private JSON input file (never as a command-line argument, which other local processes can read) that is removed at once
+  # and again on any exit. Everything afterwards uses the subject from the create response. The invitation is NOT suppressed: the pool's message names the demo site.
+  # valid_real_email already allowed only [A-Za-z0-9._%+-] and one @ and a dotted domain, so the value needs no JSON escaping.
+  CREATE_JSON="$PRIV/create-admin.json"
+  printf '{"UserPoolId":"%s","Username":"%s","UserAttributes":[{"Name":"email","Value":"%s"},{"Name":"email_verified","Value":"true"}],"DesiredDeliveryMediums":["EMAIL"]}' "$COGNITO_POOL_ID" "$ADMIN_EMAIL" "$ADMIN_EMAIL" > "$CREATE_JSON"
+  SUB="$(awsr cognito-idp admin-create-user --cli-input-json "$(fileurl "$CREATE_JSON")" --query "User.Attributes[?Name=='sub'].Value | [0]" --output text | tr -d '\r')"; rm -f "$CREATE_JSON"
+  [[ "$SUB" =~ ^[0-9a-f-]{36}$ ]] || die "AdminCreateUser returned no valid subject for the Administrator; run teardown (or see the runbook's section 24 recovery notes)"
   rec COGNITO_USER_NAME bootstrap-admin; rec_quiet COGNITO_USER_SUB "$SUB"      # a label only: the address is deliberately not recorded; teardown deletes by the subject
 else
-say "one synthetic Admin user (invitation suppressed, no email or phone attribute, permanent password in a private file)"
-USERNAME="demo-admin"; USER_ATTRS=()
-# An email-sign-in pool takes the email address as the username. The bootstrap Admin keeps its operator-side path: a permanent password, no invitation email (example.invalid never delivers).
-if [ "$INV" = yes ]; then USERNAME="demo-admin@example.invalid"; USER_ATTRS=(--user-attributes "Name=email,Value=$USERNAME" Name=email_verified,Value=true); fi
-USER_ID="$USERNAME"
-if [ "$INV" = yes ]; then
-  # In an email-sign-in pool the email is only the BROWSER sign-in name. Every follow-up admin call and the cleanup use the stable identifier (sub) that AdminCreateUser returns.
-  SUB="$(awsr cognito-idp admin-create-user --user-pool-id "$COGNITO_POOL_ID" --username "$USERNAME" "${USER_ATTRS[@]}" --message-action SUPPRESS \
-    --query "User.Attributes[?Name=='sub'].Value | [0]" --output text | tr -d '\r')"
-  [[ "$SUB" =~ ^[0-9a-f-]{36}$ ]] || die "AdminCreateUser returned no valid subject for the Admin user; run teardown"
-  rec COGNITO_USER_NAME "$USERNAME"; rec_quiet COGNITO_USER_SUB "$SUB"; USER_ID="$SUB"
-else
-  awsr cognito-idp admin-create-user --user-pool-id "$COGNITO_POOL_ID" --username "$USERNAME" ${USER_ATTRS[@]+"${USER_ATTRS[@]}"} --message-action SUPPRESS >/dev/null
+  # Legacy synthetic flow (invitations off): a username pool, one operator-made user with a permanent password and no email.
+  say "one synthetic Admin user (invitation suppressed, no email or phone attribute, permanent password in a private file)"
+  USERNAME="demo-admin"
+  awsr cognito-idp admin-create-user --user-pool-id "$COGNITO_POOL_ID" --username "$USERNAME" --message-action SUPPRESS >/dev/null
   rec COGNITO_USER_NAME "$USERNAME"
+  printf '%s' "$(openssl rand -base64 30 | tr -dc 'A-Za-z0-9' | head -c 20)Aa1#" > "$PRIV/admin-password.txt"
+  printf '{"UserPoolId":"%s","Username":"%s","Password":"%s","Permanent":true}' "$COGNITO_POOL_ID" "$USERNAME" "$(cat "$PRIV/admin-password.txt")" > "$PRIV/set-password.json"
+  awsr cognito-idp admin-set-user-password --cli-input-json "$(fileurl "$PRIV/set-password.json")" >/dev/null; rm -f "$PRIV/set-password.json"
+  SUB="$(awsr cognito-idp admin-get-user --user-pool-id "$COGNITO_POOL_ID" --username "$USERNAME" --query "UserAttributes[?Name=='sub'].Value | [0]" --output text | tr -d '\r')"
 fi
-printf '%s' "$(openssl rand -base64 30 | tr -dc 'A-Za-z0-9' | head -c 20)Aa1#" > "$PRIV/admin-password.txt"
-printf '{"UserPoolId":"%s","Username":"%s","Password":"%s","Permanent":true}' "$COGNITO_POOL_ID" "$USER_ID" "$(cat "$PRIV/admin-password.txt")" > "$PRIV/set-password.json"
-awsr cognito-idp admin-set-user-password --cli-input-json "$(fileurl "$PRIV/set-password.json")" >/dev/null; rm -f "$PRIV/set-password.json"
-fi
-[ "$INV" = yes ] || SUB="$(awsr cognito-idp admin-get-user --user-pool-id "$COGNITO_POOL_ID" --username "$USERNAME" --query "UserAttributes[?Name=='sub'].Value | [0]" --output text | tr -d '\r')"
 
 # What the host needs, in the one object that is removed as soon as the host has read it. Values are format-checked so the file can be sourced safely.
 [[ "$COGNITO_CLIENT_ID" =~ ^[a-z0-9]{10,40}$ ]] || die "unexpected client id format"
@@ -113,13 +108,12 @@ fi
 [[ "$(cat "$PRIV/client-secret.txt")" =~ ^[A-Za-z0-9]{20,80}$ ]] || die "unexpected client secret format"
 { echo "COGNITO_ISSUER=$ISSUER"; echo "COGNITO_CLIENT_ID=$COGNITO_CLIENT_ID"; echo "COGNITO_CLIENT_SECRET=$(cat "$PRIV/client-secret.txt")"
   echo "COGNITO_DOMAIN_HOST=$PREFIX.auth.$REGION.amazoncognito.com"; echo "ADMIN_SUB=$SUB"
-  [ "$REAL" != yes ] || echo "ADMIN_EMAIL=$ADMIN_EMAIL"; } > "$PRIV/cognito.env"
+  [ "$INV" != yes ] || echo "ADMIN_EMAIL=$ADMIN_EMAIL"; } > "$PRIV/cognito.env"
 awsr s3 cp "$(lp "$PRIV/cognito.env")" "s3://$BUCKET/secrets/cognito.env" --only-show-errors
 rec COGNITO_ENV_UPLOADED yes
-if [ "$REAL" = yes ]; then
-  say "Cognito ready. Callback $CALLBACK ; sign-out $SIGNED_OUT ; check your inbox (and spam) for the temporary password; you choose your own at the first sign-in. Nothing was written to a password file."
+if [ "$INV" = yes ]; then
+  say "Cognito ready. Callback $CALLBACK ; sign-out $SIGNED_OUT ; check your inbox (and spam) for the temporary password; you choose your own at the first sign-in. Nothing was written to a password file. If it does not arrive or has expired: docs/hosted-demo-runbook.md section 24, 'Initial Administrator invitation: recovery'."
 else
-  [ "$INV" != yes ] || echo "   email sign-in pool: the Admin signs in as $USERNAME; Employees are invited from the Employee record in the app (runbook section 24)"
   say "Cognito ready. Callback $CALLBACK ; sign-out $SIGNED_OUT ; the Admin's password is in $PRIV/admin-password.txt (local, deleted by teardown)"
 fi
 echo "NEXT: bash ops/hosted-demo/30-certificate.sh $RUN_ID"

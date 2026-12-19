@@ -40,12 +40,12 @@ because it uses the same provider and the same permissions. The reconcile loop a
 
 ## 4. Real-email Administrator bootstrap
 
-`ADMIN_EMAIL=<real inbox>` (only with `EMPLOYEE_INVITATIONS=yes`; validated at launch, refused for reserved or example domains).
+`ADMIN_EMAIL=<real inbox>` is **required** whenever `EMPLOYEE_INVITATIONS=yes` and refused otherwise (validated at launch, refused for reserved or example domains). With invitations off the legacy synthetic flow is unchanged.
 
 | Step | Behaviour |
 |---|---|
-| `10-launch.sh` | Records only `ADMIN_EMAIL_REAL_USED=yes`. The address is **not** written to `state.env`, `run.env`, the bucket's `run.env` or any log. |
-| `20-cognito.sh` | Needs `ADMIN_EMAIL` again. `AdminCreateUser` with the address, `email_verified=true`, **no `--message-action SUPPRESS`**, `--desired-delivery-mediums EMAIL`: Cognito emails the temporary password. No `admin-set-user-password`, no password file. The subject comes from the create response; state records the label `bootstrap-admin` and the subject. The address goes only into the private `cognito.env`. |
+| `10-launch.sh` | Refuses an invitations launch without a valid `ADMIN_EMAIL`. Records only `ADMIN_EMAIL_REAL_USED=yes`. The address is **not** written to `state.env`, `run.env`, the bucket's `run.env` or any log. |
+| `20-cognito.sh` | Needs `ADMIN_EMAIL` again. `AdminCreateUser` from a private JSON input file (`private/create-admin.json`, deleted at once and on any exit; the address is never a command-line argument) with the address, `email_verified=true`, **no `MessageAction=SUPPRESS`**, `DesiredDeliveryMediums=["EMAIL"]`: Cognito emails the temporary password. No `admin-set-user-password`, no password file. The subject comes from the create response; state records the label `bootstrap-admin` and the subject. The address goes only into the private `cognito.env`. |
 | `40-stages.sh provision` (host) | Reads `ADMIN_EMAIL` from the one-shot `cognito.env` and passes it as `APP_HOSTED_OPERATOR_ADMIN_EMAIL` to `provision-admin`. The default stays `admin@example.invalid`. The file is deleted with the other private files. |
 | `25-accounts.sh` | Creates no user. The Officer and Employees are invited by the Admin in the application; there is no `officer.env` and no `link-officer` stage. |
 | `90-teardown.sh` | Unchanged: deletes the Admin by the recorded subject, then the domain, app client and pool (which removes every invited user). |
@@ -56,3 +56,5 @@ because it uses the same provider and the same permissions. The reconcile loop a
   `docker-compose.hosted.yml`, `.env.hosted.example`, `invitation_kv` and the "the names written are names Compose passes" offline check.
 - The scripts assume the operator command `provision-admin` accepts any syntactically valid address in `APP_HOSTED_OPERATOR_ADMIN_EMAIL` and that the
   address stored for the Admin must equal the pool user's address (otherwise the first email change would compare against a stale value).
+
+Recovery of an expired or undelivered initial invitation is in `docs/hosted-demo-runbook.md`, section 24 ("Initial Administrator invitation: recovery").

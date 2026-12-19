@@ -89,6 +89,10 @@ case "$a" in
       echo "${FAKE_POOL_NAME-$(cat "$FAKE_DIR/pool_name" 2>/dev/null)}" ;;
   *"cognito-idp describe-user-pool "*"UserPool.Domain"*) if [ -s "$FAKE_DIR/pool_domain" ]; then cat "$FAKE_DIR/pool_domain"; else echo None; fi ;;
   *"cognito-idp delete-user-pool "*) [ -s "$FAKE_DIR/pool_domain" ] && { echo "An error occurred (InvalidParameterException) when calling the DeleteUserPool operation: The user pool cannot be deleted while a domain is attached" >&2; exit 254; }; : > "$FAKE_DIR/pool_deleted" ;;
+  *"cognito-idp admin-create-user"*"--cli-input-json"*)   # input from a private JSON file: keep a copy for the test (it is deleted by the script), answer by what the file names
+      f="$(sed -E 's#.*--cli-input-json file://([^ ]+).*#\1#' <<<"$a")"; [ -s "$f" ] || { echo "the input file is missing or empty" >&2; exit 252; }
+      cp "$f" "$FAKE_DIR/create-input.json"; ls "$f" >/dev/null 2>&1 && echo "present" > "$FAKE_DIR/create-input.seen"
+      if [ -n "${FAKE_BAD_SUB:-}" ]; then echo None; else case "$(cat "$f")" in *real-admin*) echo "99999999-bbbb-cccc-dddd-eeeeeeeeeeee" ;; *) echo "dddddddd-bbbb-cccc-dddd-eeeeeeeeeeee" ;; esac; fi ;;
   *"cognito-idp admin-create-user"*)   # in an email pool the response carries the stable identifier (sub); a username pool prints nothing (the scripts read it with admin-get-user)
       if [[ "$a" == *"User.Attributes"* ]] && [ -n "${FAKE_BAD_SUB:-}" ]; then echo None; elif [[ "$a" == *"User.Attributes"* ]]; then case "$a" in *real-admin*) echo "99999999-bbbb-cccc-dddd-eeeeeeeeeeee" ;; *demo-admin*) echo "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee" ;; *demo-officer*) echo "bbbbbbbb-bbbb-cccc-dddd-eeeeeeeeeeee" ;; *) echo "dddddddd-bbbb-cccc-dddd-eeeeeeeeeeee" ;; esac; fi ;;
   *"cognito-idp admin-set-user-password"*)

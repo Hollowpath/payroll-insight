@@ -98,11 +98,14 @@ check_inputs() {
          [[ "$INVITATION_DAYS" =~ ^[1-7]$ ]] || die "INVITATION_VALIDITY_DAYS must be a whole number of days from 1 to 7 (it is both the pool's temporary-password validity and the app's invitation expiry, P<days>D)" ;;
     *) die "EMPLOYEE_INVITATIONS must be yes or unset (yes creates the email-sign-in pool, grants the host role the account-lifecycle Cognito actions on that pool only and turns the app's invitation feature on)" ;;
   esac
-  # OPT-IN real-email Administrator bootstrap (only with EMPLOYEE_INVITATIONS=yes): the Administrator is a real inbox, invited by Cognito itself, so no password is ever made or stored by the scripts.
-  # The address is NEVER recorded in state or run.env (they go to the bucket); it is given again to 20-cognito.sh, and reaches the host only inside the private secrets/cognito.env.
-  if [ -n "${ADMIN_EMAIL:-}" ]; then
-    [ "${EMPLOYEE_INVITATIONS:-}" = yes ] || die "ADMIN_EMAIL only applies with EMPLOYEE_INVITATIONS=yes (the default pool signs in by username and cannot take an email address)"
+  # Real-email Administrator bootstrap: REQUIRED whenever invitations are on (the email-sign-in pool has no usable synthetic address), refused otherwise (the legacy username pool cannot take one).
+  # The Administrator is a real inbox, invited by Cognito itself, so no password is ever made or stored by the scripts. The address is NEVER recorded in state or run.env (they go to the bucket);
+  # it is given again to 20-cognito.sh, and reaches the host only inside the private secrets/cognito.env.
+  if [ "${EMPLOYEE_INVITATIONS:-}" = yes ]; then
+    [ -n "${ADMIN_EMAIL:-}" ] || die "EMPLOYEE_INVITATIONS=yes needs ADMIN_EMAIL=<a real inbox you control>: Cognito emails the Administrator's temporary password there (the demo no longer makes a synthetic Administrator in this mode)"
     valid_real_email "$ADMIN_EMAIL" || die "ADMIN_EMAIL must be one real, deliverable address (name@domain.tld; no reserved or example domains, no spaces, quotes or separators)"
+  elif [ -n "${ADMIN_EMAIL:-}" ]; then
+    die "ADMIN_EMAIL only applies with EMPLOYEE_INVITATIONS=yes (the default pool signs in by username and cannot take an email address)"
   fi
   case "${REHEARSAL:-}" in
     ""|no) ;;

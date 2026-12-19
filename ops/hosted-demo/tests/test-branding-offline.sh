@@ -125,7 +125,7 @@ yes_ "the read-back asks for UseCognitoProvidedValues and every checked path (on
 yes_ "the branding id is recorded for teardown, and the script says it verified the settings" 'grep -q "^COGNITO_BRANDING_ID=" "$A_RD/state.env" && printf "%s" "$A_OUT" | grep -q "branding verified"'
 
 echo "=== C. the invitation opt-in pool gets the same style"
-new_env i; launch ok "EMPLOYEE_INVITATIONS=yes"; run ok "" "$OPS/20-cognito.sh" "$RID"
+new_env i; launch ok "EMPLOYEE_INVITATIONS=yes ADMIN_EMAIL=real-admin@inbox.admin-mail.net"; run ok "ADMIN_EMAIL=real-admin@inbox.admin-mail.net" "$OPS/20-cognito.sh" "$RID"
 yes_ "opt-in: one branded create (settings and assets, no provided values) and one read-back" '[ "$RC" -eq 0 ] && [ "$(count_of "create-managed-login-branding")" -eq 1 ] && ! grep "managed-login-branding" "$LOG" | grep -q -- "--use-cognito-provided-values" && grep "create-managed-login-branding" "$LOG" | grep -q -- "--settings file://" && [ "$(count_of "describe-managed-login-branding-by-client")" -eq 1 ]'
 
 echo "=== D. a fallback to AWS's default theme, or any drift from the repository, STOPS the launch"
