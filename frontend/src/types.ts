@@ -718,3 +718,18 @@ export interface ContributionEntry { id: string; effectiveFrom: string; firstCon
 export interface ContributionActView { act: ContributionAct; status: 'DECLARED' | 'NOT_DECLARED'; current: ContributionEntry | null; history: ContributionEntry[] }
 export interface ContributionHistoryView { employeeId: string; acts: ContributionActView[] }
 
+
+export type EmailChangeState = 'NONE' | 'REQUESTING' | 'AWAITING_CODE' | 'COMMITTED' | 'CANCELLED' | 'EXPIRED' | 'FAILED';
+export interface EmailChange {
+  state: EmailChangeState;
+  expiresAt: string | null;
+  /** The new address with most of it hidden (first character and domain initial only). */
+  maskedNewEmail: string | null;
+  startedByAdmin: boolean;
+  /** The provider has a different address than this application and no change is open: needs the owner. */
+  diverged: boolean;
+  failureMessage: string | null;
+  canStart: boolean;
+  canConfirm: boolean;
+  canCancel: boolean;
+}

@@ -9,6 +9,7 @@ import { EmployeeListPage } from './pages/EmployeeListPage';
 import { LoginPage } from './pages/LoginPage';
 import { AuthLoading, AuthUnavailable, SignInRefused } from './pages/SignInScreens';
 import { ProfilePage } from './pages/ProfilePage';
+import { AccountEmailPage } from './pages/EmailChange';
 import { AllocationsPage } from './pages/AllocationsPage';
 import { ApprovalsPage } from './pages/ApprovalsPage';
 import { CompanyCalendarPage } from './pages/CompanyCalendarPage';
@@ -152,7 +153,7 @@ function Shell() {
         <div className="col-start-2 row-start-1 flex flex-wrap items-center justify-end gap-x-3 gap-y-2 py-1.5 text-sm text-ink2 max-[56rem]:col-span-2 max-[56rem]:col-start-1 max-[56rem]:row-start-2 max-[56rem]:justify-start max-[56rem]:pt-0 max-[56rem]:pb-2.5">
           <ThemeToggle />
           <NotificationBell />
-          <AccountMenu name={user.displayName} roleName={roleLabel[user.role]} hasProfile={user.role !== 'ADMIN'} onSignOut={logout} signingOut={loggingOut} />
+          <AccountMenu name={user.displayName} roleName={roleLabel[user.role]} hasProfile={user.role !== 'ADMIN'} hasLoginEmail={status === 'hosted'} onSignOut={logout} signingOut={loggingOut} />
         </div>
       </header>
       {logoutError && (
@@ -184,6 +185,13 @@ function OnlyFor({ roles, children }: { roles: Role[]; children: ReactNode }) {
   return <>{children}</>;
 }
 
+/** Pages that exist only against the hosted identity provider. */
+function HostedOnly({ children }: { children: ReactNode }) {
+  const { status } = useAuth();
+  if (status !== 'hosted') return <p role="alert" className="state state-error">This page is available only when signing in through the identity provider.</p>;
+  return <>{children}</>;
+}
+
 function Landing() {
   const { user } = useAuth();
   return <Navigate to={user ? home(user.role) : '/login'} replace />;
@@ -201,6 +209,7 @@ export function App() {
         <Route path="/employees/new" element={<OnlyFor roles={['ADMIN']}><EmployeeCreatePage /></OnlyFor>} />
         <Route path="/employees/:id" element={<OnlyFor roles={['ADMIN', 'PAYROLL_OFFICER']}><EmployeeDetailPage /></OnlyFor>} />
         <Route path="/employees/:id/edit" element={<OnlyFor roles={['ADMIN']}><EmployeeEditPage /></OnlyFor>} />
+        <Route path="/account/email" element={<HostedOnly><AccountEmailPage /></HostedOnly>} />
         <Route path="/profile" element={<OnlyFor roles={['EMPLOYEE', 'PAYROLL_OFFICER']}><ProfilePage /></OnlyFor>} />
         <Route path="/leave" element={<OnlyFor roles={['EMPLOYEE', 'PAYROLL_OFFICER']}><LeavePage /></OnlyFor>} />
         <Route path="/overtime" element={<OnlyFor roles={['EMPLOYEE', 'PAYROLL_OFFICER']}><OvertimePage /></OnlyFor>} />

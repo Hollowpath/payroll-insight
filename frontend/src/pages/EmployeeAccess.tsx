@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { ApiError, api } from '../api';
 import { ErrorState, Loading, useLoad } from '../components';
+import { AdminEmailChange } from './EmailChange';
 import type { AccessStatus, EmployeeAccess } from '../types';
 
 const statusText: Record<AccessStatus, string> = {
@@ -256,6 +257,8 @@ export function EmployeeAccessSection({ employeeId }: { employeeId: string }) {
               </div>
             </form>
           )}
+
+          {view.status === 'ACTIVE' && !mode && <AdminEmailChange employeeId={employeeId} />}
         </>
       )}
     </section>

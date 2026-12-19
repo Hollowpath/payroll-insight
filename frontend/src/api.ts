@@ -1,4 +1,5 @@
 import type {
+  EmailChange,
   AllocationHistoryEntry,
   AllocationRow,
   ApprovalsView,
@@ -104,6 +105,15 @@ export const api = {
   reinstateEmployeeAccess: (id: string, reason: string) => request<EmployeeAccess>(`/employees/${id}/access/reinstate`, { method: 'POST', ...json({ reason }) }),
   resetEmployeePassword: (id: string) => request<EmployeeAccess>(`/employees/${id}/access/reset-password`, { method: 'POST', ...json({}) }),
   reconcileEmployeeAccess: (id: string) => request<EmployeeAccess>(`/employees/${id}/access/reconcile`, { method: 'POST', ...json({}) }),
+  myEmailChange: () => request<EmailChange>('/account/email-change'),
+  startMyEmailChange: (newEmail: string) => request<EmailChange>('/account/email-change', { method: 'POST', ...json({ newEmail }) }),
+  confirmMyEmailChange: (code: string) => request<EmailChange>('/account/email-change/confirm', { method: 'POST', ...json({ code }) }),
+  cancelMyEmailChange: () => request<EmailChange>('/account/email-change/cancel', { method: 'POST', ...json({}) }),
+  reconcileMyEmailChange: () => request<EmailChange>('/account/email-change/reconcile', { method: 'POST', ...json({}) }),
+  employeeEmailChange: (id: string) => request<EmailChange>(`/employees/${id}/access/email-change`),
+  startEmployeeEmailChange: (id: string, newEmail: string) => request<EmailChange>(`/employees/${id}/access/email-change`, { method: 'POST', ...json({ newEmail }) }),
+  cancelEmployeeEmailChange: (id: string) => request<EmailChange>(`/employees/${id}/access/email-change/cancel`, { method: 'POST', ...json({}) }),
+  reconcileEmployeeEmailChange: (id: string) => request<EmailChange>(`/employees/${id}/access/email-change/reconcile`, { method: 'POST', ...json({}) }),
   myClassification: () => request<ClassificationView>('/me/classification'),
   classification: (id: string) => request<ClassificationView>(`/employees/${id}/classification`),
   declareClassification: (id: string, body: Record<string, unknown>) =>

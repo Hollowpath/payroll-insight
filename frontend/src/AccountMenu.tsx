@@ -15,10 +15,12 @@ import { Link, useLocation } from 'react-router-dom';
  * bottom of the panel and, in a short window, sit side by side; the "Signed in as" text above them is what shrinks and scrolls, so My profile
  * and Sign out are visible the moment the panel opens.
  */
-export function AccountMenu({ name, roleName, hasProfile, onSignOut, signingOut }: {
+export function AccountMenu({ name, roleName, hasProfile, hasLoginEmail = false, onSignOut, signingOut }: {
   name: string;
   roleName: string;
   hasProfile: boolean;
+  /** Hosted mode only: the page for changing the login email. */
+  hasLoginEmail?: boolean;
   onSignOut: () => void;
   signingOut: boolean;
 }) {
@@ -119,6 +121,7 @@ export function AccountMenu({ name, roleName, hasProfile, onSignOut, signingOut 
           </p>
           <div className="flex shrink-0 flex-col gap-2 [@media(max-height:30rem)]:flex-row">
             {hasProfile && <Link to="/profile" className="button min-h-10 justify-start no-underline [@media(max-height:30rem)]:flex-1">My profile</Link>}
+            {hasLoginEmail && <Link to="/account/email" className="button min-h-10 justify-start no-underline [@media(max-height:30rem)]:flex-1">Login email</Link>}
             <button type="button" className="button min-h-10 justify-start [@media(max-height:30rem)]:flex-1" onClick={onSignOut} disabled={signingOut}>
               Sign out
             </button>

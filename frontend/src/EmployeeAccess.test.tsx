@@ -7,7 +7,7 @@ import { AuthProvider } from './auth';
 import { setAccessToken, setHostedMode } from './http';
 import { browser } from './navigation';
 import { admin, count, mockApi, only, type Handler } from './test-harness';
-import type { EmployeeAccess } from './types';
+import type { EmailChange, EmployeeAccess } from './types';
 
 const decl = { taxResidency: 'RESIDENT', maritalStatus: 'SINGLE', dependants: 'NONE' };
 const employeeView = {
@@ -225,6 +225,24 @@ describe('Employee sign-in access (hosted, Admin)', () => {
     await user.click(panel.getByRole('button', { name: 'Confirm reinstate access' }));
     await waitFor(() => expect(panel.getByTestId('access-status')).toHaveTextContent('Active'));
     expect(JSON.parse(only(calls, 'POST /api/employees/e2/access/reinstate')[0].body ?? '{}')).toEqual({ reason: 'Cleared' });
+  });
+
+  it('lets the Admin start a login email change for an active person, and says only the holder can finish it', async () => {
+    let state: EmailChange = { state: 'NONE', expiresAt: null, maskedNewEmail: null, startedByAdmin: false, diverged: false, failureMessage: null, canStart: true, canConfirm: false, canCancel: false };
+    const calls = base(() => ({ status: 200, body: access({ status: 'ACTIVE', canRevoke: true, canSuspend: true, canInvite: false, acceptedAt: '2026-12-02T01:00:00Z' }) }), {
+      'GET /api/employees/e2/access/email-change': () => ({ status: 200, body: state }),
+      'POST /api/employees/e2/access/email-change': () => { state = { ...state, state: 'AWAITING_CODE', maskedNewEmail: 'n***@e***', startedByAdmin: true, canStart: false, canCancel: true }; return { status: 200, body: state }; },
+    });
+    const user = open();
+    const panel = await section();
+    expect(count(calls, 'GET /api/employees/e2/access/email-change')).toBe(0);
+    await user.click(await panel.findByRole('button', { name: 'Change login email' }));
+    expect(await panel.findByText(/Only the account holder can finish the change/)).toBeInTheDocument();
+    await user.type(panel.getByLabelText('New login email for this person'), 'moved@example.invalid');
+    await user.click(panel.getByRole('button', { name: 'Send verification code' }));
+    expect(await panel.findByText('n***@e***')).toBeInTheDocument();
+    expect(panel.queryByLabelText('Verification code')).not.toBeInTheDocument();
+    expect(JSON.parse(only(calls, 'POST /api/employees/e2/access/email-change')[0].body ?? '{}')).toEqual({ newEmail: 'moved@example.invalid' });
   });
 
   it('says the application already enforces a decision when the provider is behind, and re-checks on request', async () => {
