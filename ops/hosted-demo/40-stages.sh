@@ -58,7 +58,7 @@ interrupted_link_officer() { # signal name -> report, attempt the cleanup, say w
 }
 link_officer() { # restages the Officer subject from the private local file for THIS attempt only, runs the stage, then always removes the object and confirms it
   local f="$RUN_DIR/private/officer.env" rc=0
-  { [ "${OFFICER_SUB_SAVED:-}" = yes ] && [ -s "$f" ]; } || die "the Officer's private subject file is missing (run 25-accounts.sh first; if the user already exists, recover the file as in docs/hosted-demo-runbook.md section 18)"
+  { [ "${OFFICER_SUB_SAVED:-}" = yes ] && [ -s "$f" ]; } || die "the Officer's private subject file is missing (run 25-accounts.sh first; if the user already exists, recover the file as in docs/hosted-demo-runbook.md section 18). A run launched with ADMIN_EMAIL has no operator-made Officer: invite the Officer from the Employees screen instead (runbook section 24)"
   grep -qE '^OFFICER_SUB=[0-9a-f-]{36}$' "$f" || die "the private Officer subject file is not in the expected format"
   say "staging the Officer subject for this attempt only (secrets/officer.env)"
   HOST_CMD_STATE=none; HOST_CMD_ID=""

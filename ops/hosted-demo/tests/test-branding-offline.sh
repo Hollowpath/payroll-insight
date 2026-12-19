@@ -113,7 +113,7 @@ yes_ "no height, padding or size setting is used for any control: Cognito docume
 yes_ "the pending status indicator (unmet password requirements) is the readable secondary text colour --ink-2 in both themes, in settings and in the read-back checks (the live light mode showed it pale grey)" 'grep -qP "^componentClasses\.statusIndicator\.lightMode\.pending\.indicatorColor\t444b57ff\ttoken:light:--ink-2$" "$B/checks.tsv" && grep -qP "^componentClasses\.statusIndicator\.darkMode\.pending\.indicatorColor\tb4bccbff\ttoken:dark:--ink-2$" "$B/checks.tsv" && python -c "import json,sys; d=json.load(open(sys.argv[1]))[\"componentClasses\"][\"statusIndicator\"]; assert d[\"lightMode\"][\"pending\"][\"indicatorColor\"]==\"444b57ff\" and d[\"darkMode\"][\"pending\"][\"indicatorColor\"]==\"b4bccbff\"" "$(cw "$B/settings.json")"'
 yes_ "the logos keep an accessible name through <title>, which Cognito allows" 'grep -q "<title>Payroll Insight</title>" "$B/logo-light.svg" "$B/logo-dark.svg"'
 yes_ "the style follows the browser's light/dark setting and covers the form, buttons, inputs, links, alerts and page background in both modes" 'grep -q "colorSchemeMode.*DYNAMIC" "$B/checks.tsv" && for k in components.primaryButton components.secondaryButton components.pageBackground components.pageText components.form components.alert componentClasses.input componentClasses.inputLabel componentClasses.link componentClasses.focusState; do grep -q "$k.lightMode" "$B/checks.tsv" && grep -q "$k.darkMode" "$B/checks.tsv" || exit 1; done'
-yes_ "no script asks for Cognito's provided (default AWS) values, anywhere outside the tests" '! grep -n -- "--use-cognito-provided-values" "$OPS"/*.sh | grep -v "^[^:]*:[0-9]*:[[:space:]]*#"'
+yes_ "no launch or preview script asks for Cognito's provided (default AWS) values; the ONLY exception is verify-accounts.sh (a disposable pool whose behaviour, not its look, is verified)" '! grep -n -- "--use-cognito-provided-values" "$OPS"/*.sh | grep -v "verify-accounts.sh:" | grep -v "^[^:]*:[0-9]*:[[:space:]]*#" && grep -q "use-cognito-provided-values" "$OPS/verify-accounts.sh"'
 
 echo "=== B. a default launch: the pool gets the style from the repository, in order, and it is read back"
 new_env a; launch ok; run ok "" "$OPS/20-cognito.sh" "$RID"; A_RD="$RD"; A_LOG="$LOG"; A_OUT="$OUT"
@@ -125,7 +125,7 @@ yes_ "the read-back asks for UseCognitoProvidedValues and every checked path (on
 yes_ "the branding id is recorded for teardown, and the script says it verified the settings" 'grep -q "^COGNITO_BRANDING_ID=" "$A_RD/state.env" && printf "%s" "$A_OUT" | grep -q "branding verified"'
 
 echo "=== C. the invitation opt-in pool gets the same style"
-new_env i; launch ok "EMPLOYEE_INVITATIONS=yes"; run ok "" "$OPS/20-cognito.sh" "$RID"
+new_env i; launch ok "EMPLOYEE_INVITATIONS=yes ADMIN_EMAIL=real-admin@inbox.admin-mail.net"; run ok "ADMIN_EMAIL=real-admin@inbox.admin-mail.net" "$OPS/20-cognito.sh" "$RID"
 yes_ "opt-in: one branded create (settings and assets, no provided values) and one read-back" '[ "$RC" -eq 0 ] && [ "$(count_of "create-managed-login-branding")" -eq 1 ] && ! grep "managed-login-branding" "$LOG" | grep -q -- "--use-cognito-provided-values" && grep "create-managed-login-branding" "$LOG" | grep -q -- "--settings file://" && [ "$(count_of "describe-managed-login-branding-by-client")" -eq 1 ]'
 
 echo "=== D. a fallback to AWS's default theme, or any drift from the repository, STOPS the launch"

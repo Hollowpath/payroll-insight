@@ -63,7 +63,9 @@ Create these when the pool is created; two cannot be changed afterwards. Nothing
 | Email delivery: Cognito default sender (small daily limit) or SES | A real, deliverable mailbox is needed to test. The demo's `example.invalid` addresses cannot receive. |
 | Invitation message template containing `{username}` and `{####}`, and the sign-in address of the application | The person needs the temporary password and where to use it. |
 | Temporary-password validity equal to `app.hosted.invitations.validity` (default 7 days) | The panel's "expired" must match what Cognito enforces. |
-| MFA off (as the spike), app client unchanged, `prevent-user-existence-errors` enabled | Unchanged from `hosted-cognito-spike.md`. |
+| `UserAttributeUpdateSettings.AttributesRequireVerificationBeforeUpdate = [email]` | The account lifecycle's login-email change: Cognito keeps the old address in force and sends the code to the new one. The application never sets `email_verified` itself. |
+| App client may request the scope `aws.cognito.signin.user.admin` (in addition to `openid`) | The holder's own step-up sign-in confirms the code with `VerifyUserAttribute`, which takes the holder's access token and needs that scope. The application asks for it only on the email-change page and keeps the token in memory. |
+| MFA off (as the spike), app client otherwise unchanged, `prevent-user-existence-errors` enabled | Unchanged from `hosted-cognito-spike.md`. |
 
 Illustrative creation flags (verify against the current AWS CLI reference before use):
 `--username-attributes email --auto-verified-attributes email --admin-create-user-config AllowAdminCreateUserOnly=true,InviteMessageTemplate={...}
@@ -83,9 +85,8 @@ is asked to choose their own; "Forgot your password?" sends the recovery code. T
 | `app.hosted.invitations.timeout` | One provider call, default `PT5S`, at most `PT10S`; one attempt, no SDK retries. |
 
 `docker-compose.hosted.yml` passes the first four to the backend only, with invitations off. AWS credentials come from the SDK's default
-chain (the instance role in a deployment). The backend role needs exactly `cognito-idp:AdminCreateUser`, `cognito-idp:AdminGetUser` and `cognito-idp:AdminDeleteUser` (cancelling a pending invitation removes its unused account) on the
-pool's ARN, and in a container the instance-metadata hop limit must allow the role (as for the Bedrock option, `hosted-demo-runbook.md` section 21).
-**The default launch does not grant this and does not create such a pool.** The opt-in demo mode (`EMPLOYEE_INVITATIONS=yes`, `hosted-demo-runbook.md` section 24) creates the pool and grants these three actions on that exact pool ARN; its live behavior is unverified. Any other deployment is outside this change.
+chain (the instance role in a deployment). The backend role needs exactly these eight actions on the pool's ARN and nothing else: `cognito-idp:AdminCreateUser`, `AdminGetUser`, `AdminDeleteUser` (cancelling a pending invitation removes its unused account), `AdminDisableUser` and `AdminEnableUser` (suspend and reinstate), `AdminUserGlobalSignOut` (end tokens), `AdminResetUserPassword` (reset) and `AdminUpdateUserAttributes` (login-email change). `VerifyUserAttribute` needs no IAM right (the holder's own token), and `AdminSetUserPassword` is deliberately absent. The resource is that one pool's ARN (never a wildcard), and in a container the instance-metadata hop limit must allow the role (as for the Bedrock option, `hosted-demo-runbook.md` section 21).
+**The default launch does not grant this and does not create such a pool.** The opt-in demo mode (`EMPLOYEE_INVITATIONS=yes`, `hosted-demo-runbook.md` section 24) creates the pool and grants these eight actions on that exact pool ARN; its live behavior is unverified. Any other deployment is outside this change.
 
 ## 5. Limits (deliberate)
 

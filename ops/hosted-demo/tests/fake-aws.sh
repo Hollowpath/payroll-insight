@@ -6,6 +6,8 @@ a="$*"; echo "$a" >> "$FAKE_LOG"
 if [ -n "${FAKE_FAIL_CALL:-}" ] && [[ "$a" == *"$FAKE_FAIL_CALL"* ]]; then echo "synthetic failure injected by the offline test" >&2; exit 254; fi
 # FAKE_GONE_CALL=<text>: any call containing it answers NoSuchEntity (the resource is already gone)
 if [ -n "${FAKE_GONE_CALL:-}" ] && [[ "$a" == *"$FAKE_GONE_CALL"* ]]; then echo "An error occurred (NoSuchEntity) when calling the operation: The role policy with name does not exist." >&2; exit 254; fi
+# FAKE_COGNITO=1: the stateful Cognito model of fake-cognito.sh answers the cognito-idp commands it knows (exit 99 = not its command: the cases below apply)
+if [ -n "${FAKE_COGNITO:-}" ] && [[ "$a" == *"cognito-idp "* ]]; then bash "$(dirname "$0")/fake-cognito.sh" "$@"; rc=$?; [ "$rc" -ne 99 ] && exit "$rc"; fi
 nid() { local c; c="$(cat "$FAKE_DIR/ctr" 2>/dev/null || echo 0)"; c=$((c+1)); echo "$c" > "$FAKE_DIR/ctr"; printf '%03d' "$c"; }
 sc="${FAKE_SCENARIO:-ok}"
 kind_of() { sed -E 's#.*ssm-([a-z0-9-]+)\.json.*#\1#' <<<"$a"; }
@@ -89,8 +91,12 @@ case "$a" in
       echo "${FAKE_POOL_NAME-$(cat "$FAKE_DIR/pool_name" 2>/dev/null)}" ;;
   *"cognito-idp describe-user-pool "*"UserPool.Domain"*) if [ -s "$FAKE_DIR/pool_domain" ]; then cat "$FAKE_DIR/pool_domain"; else echo None; fi ;;
   *"cognito-idp delete-user-pool "*) [ -s "$FAKE_DIR/pool_domain" ] && { echo "An error occurred (InvalidParameterException) when calling the DeleteUserPool operation: The user pool cannot be deleted while a domain is attached" >&2; exit 254; }; : > "$FAKE_DIR/pool_deleted" ;;
+  *"cognito-idp admin-create-user"*"--cli-input-json"*)   # input from a private JSON file: keep a copy for the test (it is deleted by the script), answer by what the file names
+      f="$(sed -E 's#.*--cli-input-json file://([^ ]+).*#\1#' <<<"$a")"; [ -s "$f" ] || { echo "the input file is missing or empty" >&2; exit 252; }
+      cp "$f" "$FAKE_DIR/create-input.json"; ls "$f" >/dev/null 2>&1 && echo "present" > "$FAKE_DIR/create-input.seen"
+      if [ -n "${FAKE_BAD_SUB:-}" ]; then echo None; else case "$(cat "$f")" in *real-admin*) echo "99999999-bbbb-cccc-dddd-eeeeeeeeeeee" ;; *) echo "dddddddd-bbbb-cccc-dddd-eeeeeeeeeeee" ;; esac; fi ;;
   *"cognito-idp admin-create-user"*)   # in an email pool the response carries the stable identifier (sub); a username pool prints nothing (the scripts read it with admin-get-user)
-      if [[ "$a" == *"User.Attributes"* ]] && [ -n "${FAKE_BAD_SUB:-}" ]; then echo None; elif [[ "$a" == *"User.Attributes"* ]]; then case "$a" in *demo-admin*) echo "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee" ;; *demo-officer*) echo "bbbbbbbb-bbbb-cccc-dddd-eeeeeeeeeeee" ;; *) echo "dddddddd-bbbb-cccc-dddd-eeeeeeeeeeee" ;; esac; fi ;;
+      if [[ "$a" == *"User.Attributes"* ]] && [ -n "${FAKE_BAD_SUB:-}" ]; then echo None; elif [[ "$a" == *"User.Attributes"* ]]; then case "$a" in *real-admin*) echo "99999999-bbbb-cccc-dddd-eeeeeeeeeeee" ;; *demo-admin*) echo "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee" ;; *demo-officer*) echo "bbbbbbbb-bbbb-cccc-dddd-eeeeeeeeeeee" ;; *) echo "dddddddd-bbbb-cccc-dddd-eeeeeeeeeeee" ;; esac; fi ;;
   *"cognito-idp admin-set-user-password"*)
       if [ -e "$FAKE_DIR/email_pool" ]; then f="$(sed -E 's#.*--cli-input-json file://([^ ]+).*#\1#' <<<"$a")"; u="$(sed -E 's/.*"Username":"([^"]*)".*/\1/' "$f" 2>/dev/null)"
         [[ "$u" =~ ^[0-9a-f-]{36}$ ]] || { echo "An error occurred (UserNotFoundException) when calling the AdminSetUserPassword operation: in an email-sign-in pool the stable identifier (sub) is required here, not the email" >&2; exit 254; }; fi ;;
