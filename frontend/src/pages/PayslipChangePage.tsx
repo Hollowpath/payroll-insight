@@ -10,25 +10,25 @@ import { NOT_AVAILABLE, UUID } from './PayslipsPage';
 /** Saved amounts and signed changes are shown exactly as the server sent them; nothing is parsed, rounded or recomputed here. */
 const rm = (saved: string | null) => (saved === null ? 'not in this month' : `RM ${saved}`);
 
-function Row({ line }: { line: PayslipChangeLine }) {
+function Row({ line, from, to }: { line: PayslipChangeLine; from: string; to: string }) {
   return (
     <tr>
       <th scope="row">{line.label}</th>
-      <td>{rm(line.previous)}</td>
-      <td>{rm(line.selected)}</td>
-      <td>{line.change}{line.changed ? ' (changed)' : ' (no change)'}</td>
+      <td data-label={`Comparison (${from})`}><span className="nowrap">{rm(line.previous)}</span></td>
+      <td data-label={`Selected (${to})`}><span className="nowrap">{rm(line.selected)}</span></td>
+      <td data-label="Change (selected minus comparison)"><span className="nowrap">{line.change}</span>{line.changed ? ' (changed)' : ' (no change)'}</td>
     </tr>
   );
 }
 
 function Table({ caption, lines, from, to }: { caption: string; lines: PayslipChangeLine[]; from: string; to: string }) {
   return (
-    <table className="table">
+    <table className="table table--stacked">
       <caption>{caption}</caption>
       <thead>
         <tr><th scope="col">Component</th><th scope="col">Comparison ({from})</th><th scope="col">Selected ({to})</th><th scope="col">Change (selected minus comparison)</th></tr>
       </thead>
-      <tbody>{lines.map((l) => <Row key={l.code} line={l} />)}</tbody>
+      <tbody>{lines.map((l) => <Row key={l.code} line={l} from={from} to={to} />)}</tbody>
     </table>
   );
 }

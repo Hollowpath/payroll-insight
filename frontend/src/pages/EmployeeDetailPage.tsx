@@ -4,6 +4,7 @@ import { ApiError, api } from '../api';
 import { useAuth } from '../auth';
 import { EmployeeAccessSection } from './EmployeeAccess';
 import {
+  BreakableText,
   DefinitionList,
   Empty,
   ErrorState,
@@ -303,7 +304,7 @@ function AdminDetail({ initial }: { initial: AdminEmployeeView }) {
           ['Identity number', view.identityNumber],
           ['Date of birth', view.dateOfBirth],
           ['Citizenship', 'Malaysian'],
-          ['Login email', view.loginEmail],
+          ['Login email', <BreakableText key="email" value={view.loginEmail} />],
           ['Phone', view.phone],
           ['Join date', view.joinDate],
           ['Last working day', view.lastWorkingDay],

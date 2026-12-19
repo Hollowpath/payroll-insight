@@ -39,7 +39,7 @@ export function EmployeeListPage() {
         <label htmlFor="q" className="visually-hidden">
           Search by name or employee number
         </label>
-        <input id="q" type="search" placeholder="Search by name or employee number" value={query}
+        <input id="q" type="search" placeholder="Name or employee number" value={query}
                maxLength={60} onChange={(e) => setQuery(e.target.value)} />
         <button type="submit" className="button">
           Search

@@ -26,13 +26,13 @@ const OUTCOME: Record<PayrollEmployeeChange['outcome'], string> = {
 function Totals({ data }: { data: PayrollCompanyChange }) {
   const rows: [string, PayrollAmountChange][] = [['Gross pay', data.gross!], ['Total deductions', data.totalDeductions!], ['Net pay', data.netPay!]];
   return (
-    <table className="table table--totals">
+    <table className="table table--totals table--stacked">
       <caption>Company totals (included employees)</caption>
       <thead>
         <tr><th scope="col">Figure</th><th scope="col">Comparison ({data.comparison.wageMonth})</th><th scope="col">Selected ({data.selected.wageMonth})</th><th scope="col">Change (selected minus comparison)</th></tr>
       </thead>
       <tbody>
-        {rows.map(([label, a]) => <tr key={label} className={label === 'Net pay' ? 'row-net' : undefined}><th scope="row">{label}</th><td>{rm(a.previous)}</td><td>{rm(a.selected)}</td><td>{delta(a)}</td></tr>)}
+        {rows.map(([label, a]) => <tr key={label} className={label === 'Net pay' ? 'row-net' : undefined}><th scope="row">{label}</th><td data-label={`Comparison (${data.comparison.wageMonth})`}><span className="nowrap">{rm(a.previous)}</span></td><td data-label={`Selected (${data.selected.wageMonth})`}><span className="nowrap">{rm(a.selected)}</span></td><td data-label="Change (selected minus comparison)"><span className="nowrap">{delta(a)}</span></td></tr>)}
       </tbody>
     </table>
   );
@@ -207,16 +207,16 @@ function ChangeLoader({ month, comparisonMonth }: { month: string; comparisonMon
               <span className="mt-1 block text-[clamp(2.75rem,9vw,5.25rem)] leading-none font-bold tracking-[-0.045em] text-accent tabular-nums">{headline(data.netPay.change)}</span>
             </p>
           )}
-          <table className="table table--runs">
+          <table className="table table--runs table--stacked">
             <caption>The two runs</caption>
             <thead><tr><th scope="col">Role</th><th scope="col">Month</th><th scope="col">Run status</th><th scope="col">Revision</th></tr></thead>
             <tbody>
               {([['Selected month', data.selected], ['Comparison month', data.comparison]] as const).map(([role, s]) => (
                 <tr key={role}>
                   <th scope="row">{role}</th>
-                  <td><Link to={`/payroll/${s.wageMonth}`}>{s.wageMonth}</Link></td>
-                  <td>{statusText(s.status)}</td>
-                  <td>{s.revisionNo ?? 'None saved'}</td>
+                  <td data-label="Month"><Link to={`/payroll/${s.wageMonth}`}>{s.wageMonth}</Link></td>
+                  <td data-label="Run status">{statusText(s.status)}</td>
+                  <td data-label="Revision">{s.revisionNo ?? 'None saved'}</td>
                 </tr>
               ))}
             </tbody>

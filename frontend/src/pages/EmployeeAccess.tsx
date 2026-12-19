@@ -149,7 +149,7 @@ export function EmployeeAccessSection({ employeeId }: { employeeId: string }) {
           )}
 
           {!revoking && !cancelling && (
-            <p>
+            <div className="actions">
               {view.invitationsEnabled && (view.status === 'NOT_INVITED' || view.status === 'PENDING') && (
                 <button type="button" className="button primary" disabled={!view.canInvite || busy} onClick={send}>
                   {busy ? 'Sending…' : view.status === 'PENDING' ? 'Resend invitation' : view.lastSendFailed ? 'Try sending again' : 'Send invitation'}
@@ -161,7 +161,7 @@ export function EmployeeAccessSection({ employeeId }: { employeeId: string }) {
               {view.canRevoke && !view.canCancel && (
                 <button type="button" className="button" disabled={busy} onClick={() => setRevoking(true)}>Revoke access</button>
               )}
-            </p>
+            </div>
           )}
 
           {cancelling && (
@@ -170,8 +170,10 @@ export function EmployeeAccessSection({ employeeId }: { employeeId: string }) {
                 This ends the pending invitation. The person has not signed in; the unused sign-in account is removed and its link in the
                 email stops working. Nothing else changes, and you can send a new invitation afterwards.
               </p>
-              <button type="button" className="button primary" disabled={busy} onClick={cancelInvitation}>{busy ? 'Cancelling…' : 'Confirm cancel invitation'}</button>{' '}
-              <button type="button" className="button" disabled={busy} onClick={() => setCancelling(false)}>Keep invitation</button>
+              <div className="actions">
+                <button type="button" className="button primary" disabled={busy} onClick={cancelInvitation}>{busy ? 'Cancelling…' : 'Confirm cancel invitation'}</button>
+                <button type="button" className="button" disabled={busy} onClick={() => setCancelling(false)}>Keep invitation</button>
+              </div>
             </div>
           )}
 
@@ -186,8 +188,10 @@ export function EmployeeAccessSection({ employeeId }: { employeeId: string }) {
                 <input id="revoke-reason" maxLength={200} value={reason} onChange={(e) => setReason(e.target.value)} />
                 {reasonError && <small role="alert" className="field-error">{reasonError}</small>}
               </div>
-              <button type="submit" className="button primary" disabled={busy}>{busy ? 'Revoking…' : 'Confirm revoke access'}</button>{' '}
-              <button type="button" className="button" disabled={busy} onClick={() => { setRevoking(false); setReason(''); setReasonError(null); }}>Cancel</button>
+              <div className="actions">
+                <button type="submit" className="button primary" disabled={busy}>{busy ? 'Revoking…' : 'Confirm revoke access'}</button>
+                <button type="button" className="button" disabled={busy} onClick={() => { setRevoking(false); setReason(''); setReasonError(null); }}>Cancel</button>
+              </div>
             </form>
           )}
         </>

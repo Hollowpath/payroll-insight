@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useState, type ReactNode } from 'react';
 import { ApiError } from './api';
 import type { Dependants, MaritalStatus, PayrollSupport, Role, TaxResidency } from './types';
 
@@ -112,6 +112,11 @@ export function Field(props: {
       )}
     </div>
   );
+}
+
+/** A value with natural break points (after @ and .) so a long email wraps at a boundary, never one letter short of fitting. */
+export function BreakableText({ value }: { value: string }) {
+  return <>{value.split(/(?<=[@.])/).map((part, i) => <Fragment key={i}>{i > 0 && <wbr />}{part}</Fragment>)}</>;
 }
 
 export function DefinitionList({ items, className }: { items: [string, ReactNode][]; className?: string }) {

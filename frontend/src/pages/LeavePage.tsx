@@ -113,13 +113,13 @@ export function LeavePage() {
         {!balance.loading && !balance.error && b && (
           <>
             {!b.allocated && <p className="warning">No annual entitlement has been assigned for {b.year} yet.</p>}
-            <table className="table" aria-label="Annual leave balance">
+            <table className="table table--stacked" aria-label="Annual leave balance">
               <thead>
                 <tr><th>Entitlement</th><th>Approved / used</th><th>Pending / reserved</th><th>Available</th></tr>
               </thead>
               <tbody>
                 <tr>
-                  <td>{b.entitlement}</td><td>{b.used}</td><td>{b.reserved}</td><td><strong>{b.available}</strong></td>
+                  <td data-label="Entitlement">{b.entitlement}</td><td data-label="Approved / used">{b.used}</td><td data-label="Pending / reserved">{b.reserved}</td><td data-label="Available"><strong>{b.available}</strong></td>
                 </tr>
               </tbody>
             </table>
