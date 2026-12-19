@@ -696,3 +696,19 @@ export interface EmployeeAccess {
   acceptedAt: string | null;
   attempts: number;
 }
+
+// Effective-dated payroll declarations per employee (append-only; "NOT_DECLARED" is a stated unknown, never a value).
+export type TriState = 'YES' | 'NO' | 'NOT_DECLARED';
+export interface JurisdictionEntry { id: string; effectiveFrom: string; jurisdiction: CompanyJurisdiction; reason: string; createdAt: string }
+export interface JurisdictionView { employeeId: string; status: 'DECLARED' | 'NOT_DECLARED'; current: JurisdictionEntry | null; history: JurisdictionEntry[] }
+export interface TaxProfileEntry {
+  id: string; effectiveFrom: string; taxResidency: TaxResidency; category1: TriState; priorEmployerIncome: TriState; tp1OptionalClaims: TriState;
+  zakat: TriState; disability: TriState; dependants: TriState; benefitsInKind: TriState; livingAccommodation: TriState;
+  additionalRemuneration: TriState; specialTaxRegime: TriState; reason: string; createdAt: string;
+}
+export interface TaxProfileView { employeeId: string; status: 'DECLARED' | 'NOT_DECLARED'; current: TaxProfileEntry | null; history: TaxProfileEntry[] }
+export type ContributionAct = 'ACT_4' | 'ACT_800';
+export interface ContributionEntry { id: string; effectiveFrom: string; firstContributionDate: string | null; noPriorContribution: boolean; reason: string; createdAt: string }
+export interface ContributionActView { act: ContributionAct; status: 'DECLARED' | 'NOT_DECLARED'; current: ContributionEntry | null; history: ContributionEntry[] }
+export interface ContributionHistoryView { employeeId: string; acts: ContributionActView[] }
+

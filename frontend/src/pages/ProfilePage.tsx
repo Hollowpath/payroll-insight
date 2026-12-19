@@ -1,4 +1,5 @@
 import { api } from '../api';
+import { OwnPayrollDeclarations } from './PayrollDeclarations';
 import type { OccupationalClassification } from '../types';
 import { DefinitionList, ErrorState, Loading, dependantsLabel, maritalLabel, residencyLabel, roleLabel, useLoad } from '../components';
 
@@ -61,6 +62,7 @@ export function ProfilePage() {
               ['Dependants', dependantsLabel[data.declarations.dependants]],
             ]}
           />
+          <OwnPayrollDeclarations />
           <OwnClassification />
         </>
       )}

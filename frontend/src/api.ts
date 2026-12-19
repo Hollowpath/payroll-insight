@@ -26,6 +26,9 @@ import type {
   PageView,
   BindingResult,
   CompanyJurisdiction,
+  ContributionHistoryView,
+  JurisdictionView,
+  TaxProfileView,
   ForfeiturePolicy,
   GlossaryStatus,
   PayrollEmployeeBreakdown,
@@ -86,6 +89,16 @@ export const api = {
   /** Ends the Employee's sign-in access and every live session. Employment and payroll records are not changed. */
   revokeEmployeeAccess: (id: string, reason: string) =>
     request<EmployeeAccess>(`/employees/${id}/access/revoke`, { method: 'POST', ...json({ reason }) }),
+  jurisdiction: (id: string) => request<JurisdictionView>(`/employees/${id}/jurisdiction`),
+  myJurisdiction: () => request<JurisdictionView>('/me/jurisdiction'),
+  declareJurisdiction: (id: string, body: Record<string, unknown>) => request<JurisdictionView>(`/employees/${id}/jurisdiction`, { method: 'POST', ...json(body) }),
+  taxProfile: (id: string) => request<TaxProfileView>(`/employees/${id}/tax-declaration`),
+  myTaxProfile: () => request<TaxProfileView>('/me/tax-declaration'),
+  declareTaxProfile: (id: string, body: Record<string, unknown>) => request<TaxProfileView>(`/employees/${id}/tax-declaration`, { method: 'POST', ...json(body) }),
+  contributionHistory: (id: string) => request<ContributionHistoryView>(`/employees/${id}/contribution-history`),
+  myContributionHistory: () => request<ContributionHistoryView>('/me/contribution-history'),
+  declareContributionHistory: (id: string, body: Record<string, unknown>) =>
+    request<ContributionHistoryView>(`/employees/${id}/contribution-history`, { method: 'POST', ...json(body) }),
   myClassification: () => request<ClassificationView>('/me/classification'),
   classification: (id: string) => request<ClassificationView>(`/employees/${id}/classification`),
   declareClassification: (id: string, body: Record<string, unknown>) =>

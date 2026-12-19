@@ -3,6 +3,7 @@ import { Link, useParams } from 'react-router-dom';
 import { ApiError, api } from '../api';
 import { useAuth } from '../auth';
 import { EmployeeAccessSection } from './EmployeeAccess';
+import { PayrollDeclarationsSection } from './PayrollDeclarations';
 import {
   BreakableText,
   DefinitionList,
@@ -314,6 +315,7 @@ function AdminDetail({ initial }: { initial: AdminEmployeeView }) {
       <SalaryHistory rows={view.salaryHistory} />
       <AddSalaryForm employeeId={view.id} onAdded={setView} />
       {hosted && view.role === 'EMPLOYEE' && <EmployeeAccessSection employeeId={view.id} />}
+      <PayrollDeclarationsSection employeeId={view.id} canEdit />
       <ClassificationSection employeeId={view.id} canEdit />
       <AuditList employeeId={view.id} refreshKey={`${view.version}-${view.salaryHistory.length}`} />
     </>
@@ -336,6 +338,7 @@ function OfficerDetail({ view }: { view: OfficerEmployeeView }) {
       />
       <Declarations d={view.declarations} support={view.payrollSupport} />
       <SalaryHistory rows={view.salaryHistory} />
+      <PayrollDeclarationsSection employeeId={view.id} canEdit={false} />
       <ClassificationSection employeeId={view.id} canEdit={false} />
     </>
   );
