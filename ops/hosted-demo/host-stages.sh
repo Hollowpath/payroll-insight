@@ -116,7 +116,7 @@ stage_provision() {
   aws s3 cp "s3://$BUCKET/secrets/cognito.env" "$H/cognito.env" --region "$REGION" --only-show-errors && . "$H/cognito.env"
   : "${COGNITO_ISSUER:?}" "${COGNITO_CLIENT_ID:?}" "${COGNITO_CLIENT_SECRET:?}" "${COGNITO_DOMAIN_HOST:?}" "${ADMIN_SUB:?}"
   # ADMIN_EMAIL is present only for a real-email Administrator run (from the private cognito.env, never from run.env). It was sourced from a file and reaches an env file, so it is shape-checked here.
-  [ -z "${ADMIN_EMAIL:-}" ] || [[ "$ADMIN_EMAIL" =~ ^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{3,190}$ ]] || { fail "the Administrator address in cognito.env is not a plain address"; finish; }
+  [ -z "${ADMIN_EMAIL:-}" ] || [[ "$ADMIN_EMAIL" =~ ^[a-z0-9._%+-]{1,64}@[a-z0-9.-]{1,185}$ ]] || { fail "the Administrator address in cognito.env is not a plain address"; finish; }
 
   # GATES BEFORE ANY PASSWORD-BEARING SQL. Each prints the exact value the server returned, never just 'not on'.
   [ "$(probe_setting log_statement probe_sql; printf '%s' "$PROBE_VALUE")" = none ] && [ "$(probe_setting log_min_error_statement probe_sql; printf '%s' "$PROBE_VALUE")" = panic ] \

@@ -58,3 +58,10 @@ because it uses the same provider and the same permissions. The reconcile loop a
   address stored for the Admin must equal the pool user's address (otherwise the first email change would compare against a stale value).
 
 Recovery of an expired or undelivered initial invitation is in `docs/hosted-demo-runbook.md`, section 24 ("Initial Administrator invitation: recovery").
+
+## 6. Cognito-only verification harness (deployment side)
+
+- `ops/hosted-demo/verify-accounts.sh`, `verify-checks.sh` and `verify-accounts-teardown.sh` check the plan's eight questions in `docs/hosted-account-management.md` against a throwaway pool (runbook, "Cognito-only account verification"). They make Cognito calls only and have run offline against stand-ins only.
+- The pool and the client are created by the **same functions** the hosted launch uses (`ops/hosted-demo/pool-lib.sh`: `invitation_pool_create`, `app_client_create`, `LIFECYCLE_SCOPES`), and are read back. If the application needs a different pool or client setting, change `pool-lib.sh` once: the launch and the verification follow, and the offline suites compare them.
+- Address validation (`valid_real_email`/`norm_email` in `ops/hosted-demo/lib.sh`, and the shape check in `host-stages.sh`) now follows the backend: lower-case, at most 254 characters, local part 1 to 64 and domain 1 to 185 characters from `[a-z0-9._%+-]` and `[a-z0-9.-]`. If the backend regex changes, change these together.
+- The harness exercises exactly the eight actions of section 2 plus `VerifyUserAttribute` (holder's own access token with `aws.cognito.signin.user.admin`), `GetUser` (access-token liveness) and the token endpoint's refresh and revoke calls. It needs credentials that can create and delete a pool in the account; that is the owner's own, not the host role.

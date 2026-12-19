@@ -34,7 +34,7 @@ launch() { run "$1" "$LAUNCH_ENV ${2:-}" "$OPS/10-launch.sh"; RD="$(ls -d "$RUNS
 line_of() { grep -n -m1 -- "$1" "$LOG" | cut -d: -f1; }
 
 echo "=== A. the address validator"
-VF="$(awk '/^valid_real_email\(\)/{f=1} f{print} f&&/^}/{exit}' "$OPS/lib.sh")"
+VF="$(awk '/^(norm_email|valid_real_email)\(\)/{f=1} f{print} f&&/^}/{f=0}' "$OPS/lib.sh")"
 okmail()  { ( eval "$VF"; valid_real_email "$1" ); }
 yes_ "accepts ordinary real-looking addresses" 'okmail "a.b+c@mail.example-corp.io" && okmail "name@gmail.com" && okmail "x_y@sub.domain.co.uk"'
 yes_ "refuses reserved, example and documentation domains" '! okmail "a@example.invalid" && ! okmail "a@x.invalid" && ! okmail "a@example.com" && ! okmail "a@mail.example.org" && ! okmail "a@host.test" && ! okmail "a@x.example" && ! okmail "a@localhost" && ! okmail "a@box.local"'
@@ -101,7 +101,7 @@ yes_ "95-verify-gone.sh passes" '[ "$RC" -eq 0 ] && ! printf "%s" "$OUT" | grep 
 echo "=== G. static checks"
 yes_ "the lifecycle action list is exactly the eight actions the contract page documents" 'for a in AdminCreateUser AdminGetUser AdminDeleteUser AdminDisableUser AdminEnableUser AdminResetUserPassword AdminUpdateUserAttributes AdminUserGlobalSignOut; do grep -q "cognito-idp:$a" "$ROOT/docs/hosted-account-lifecycle-contract.md" && grep -q "$a" "$OPS/lib.sh" || exit 1; done; [ "$(sed -n "s/^LIFECYCLE_ACTIONS=(\(.*\))/\1/p" "$OPS/lib.sh" | wc -w)" = 8 ]'
 yes_ "every action the backend provider calls is in the grant (a new provider call must extend LIFECYCLE_ACTIONS)" 'f="$ROOT/backend/src/main/java/com/portfolio/hrpayroll/hostedauth/CognitoInvitationProvider.java"; [ -f "$f" ] || exit 0; for c in $(grep -o "client\.admin[A-Za-z]*" "$f" | sort -u | sed "s/client\.a/A/"); do grep -q "$c" "$OPS/lib.sh" || { echo "missing $c"; exit 1; }; done'
-yes_ "no script writes the real address to a state or run file (the only writer is the private cognito.env)" '! grep -nE "rec(_quiet)? [A-Z_]*(ADMIN_EMAIL|EMAIL)[A-Z_]* \"?\$" "$OPS"/*.sh && [ "$(grep -l "ADMIN_EMAIL" "$OPS"/*.sh | xargs -n1 basename | sort | tr "\n" " ")" = "10-launch.sh 20-cognito.sh 25-accounts.sh 40-stages.sh host-stages.sh lib.sh " ]'
+yes_ "no script writes the real address to a state or run file (the only writer is the private cognito.env)" '! grep -nE "rec(_quiet)? [A-Z_]*(ADMIN_EMAIL|EMAIL)[A-Z_]* \"?\$" "$OPS"/*.sh && [ "$(grep -l "ADMIN_EMAIL" "$OPS"/*.sh | xargs -n1 basename | sort | tr "\n" " ")" = "10-launch.sh 20-cognito.sh 25-accounts.sh 40-stages.sh host-stages.sh lib.sh verify-accounts.sh verify-checks.sh " ]'
 
 yes_ "the runbook has the initial-Administrator recovery section: resend, lost password, wrong address by teardown, no hand-made Administrator, no input file left behind" 'R="$ROOT/docs/hosted-demo-runbook.md"; grep -q "^### Initial Administrator invitation: recovery" "$R" && grep -q "MessageAction.:.RESEND" "$R" && grep -q "Forgot your password" "$R" && grep -q "90-teardown.sh <run id>" "$R" && grep -q "admin-set-user-password" "$R" && grep -q "delete the file" "$R"'
 yes_ "the scripts point an operator at that recovery section" 'grep -q "Initial Administrator invitation: recovery" "$OPS/20-cognito.sh" && grep -q "Initial Administrator invitation: recovery" "$OPS/25-accounts.sh"'

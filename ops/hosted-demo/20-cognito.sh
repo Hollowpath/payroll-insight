@@ -16,6 +16,7 @@
 # printed or put on a command line. Usage: 20-cognito.sh <run id>
 . "$(dirname "$0")/lib.sh"
 . "$(dirname "$0")/branding-lib.sh"
+. "$(dirname "$0")/pool-lib.sh"
 check_region_env; check_account
 pick_run "${1:-}"; load_state
 [ "$ACCOUNT_ID" = "$EXPECTED_ACCOUNT_ID" ] || die "this run belongs to a different account"
@@ -33,6 +34,7 @@ if [ "$INV" = yes ]; then
   [ "${ADMIN_EMAIL_REAL_USED:-}" = yes ] || die "this run records no real Administrator address choice; run teardown and launch again with ADMIN_EMAIL"
   [ -n "${ADMIN_EMAIL:-}" ] || die "this run was launched for a real-email Administrator: give ADMIN_EMAIL again (it is deliberately not stored)"
   valid_real_email "$ADMIN_EMAIL" || die "ADMIN_EMAIL must be one real, deliverable address"
+  ADMIN_EMAIL="$(norm_email "$ADMIN_EMAIL")"      # the application stores addresses in lower case; the pool user and the application must hold the same one
   CREATE_JSON="$PRIV/create-admin.json"; trap 'rc=$?; rm -f "$CREATE_JSON"; [ $rc -eq 0 ] || echo "STOPPED (exit $rc). Whatever was created is in $STATE and is removed by: bash ops/hosted-demo/90-teardown.sh $RUN_ID" >&2' EXIT
 elif [ -n "${ADMIN_EMAIL:-}" ]; then
   die "ADMIN_EMAIL belongs to the invitations mode, which this run was not launched with"
@@ -41,13 +43,7 @@ if [ "$INV" = yes ]; then
   DAYS="${INVITATION_VALIDITY_DAYS_USED:-}"; [[ "$DAYS" =~ ^[1-7]$ ]] || die "the run has no valid invitation validity recorded"
   [ -n "${ROLE_CREATED:-}" ] || die "the host role does not exist (the launch did not finish creating it): nothing to grant"
   say "user pool (Essentials, MFA off, EMAIL sign-in, admin-create-only, verified-email recovery, temporary password valid $DAYS day(s), invitation points to $APP_ORIGIN/)"
-  INVITE_CFG="$(printf '{"AllowAdminCreateUserOnly":true,"InviteMessageTemplate":{"EmailSubject":"Your Payroll Insight demo sign-in","EmailMessage":"You have been invited to the Payroll Insight demo at %s/ . Sign in with this email address ({username}) and the temporary password {####} . You will choose your own password the first time you sign in. The temporary password works for %s day(s); if it has expired, ask the administrator to send the invitation again."}}' "$APP_ORIGIN" "$DAYS")"
-  rec COGNITO_POOL_ID "$(awsr cognito-idp create-user-pool --pool-name "$NAME" --user-pool-tier ESSENTIALS --mfa-configuration OFF --deletion-protection INACTIVE \
-    --username-attributes email --auto-verified-attributes email --email-configuration EmailSendingAccount=COGNITO_DEFAULT \
-    --admin-create-user-config "$INVITE_CFG" --account-recovery-setting '{"RecoveryMechanisms":[{"Priority":1,"Name":"verified_email"}]}' \
-    --policies "{\"PasswordPolicy\":{\"MinimumLength\":12,\"RequireUppercase\":true,\"RequireLowercase\":true,\"RequireNumbers\":true,\"RequireSymbols\":false,\"TemporaryPasswordValidityDays\":$DAYS}}" \
-    --user-attribute-update-settings AttributesRequireVerificationBeforeUpdate=email \
-    --user-pool-tags "Project=$PROJECT,RunId=$RUN_ID" --query UserPool.Id --output text | tr -d '\r')"
+  rec COGNITO_POOL_ID "$(invitation_pool_create "$NAME" "$DAYS" "$APP_ORIGIN" "$RUN_ID")"
   say "host role: the eight account-lifecycle Cognito actions on this pool only (second inline policy $INVITE_POLICY_NAME; the S3 and optional Bedrock statements are untouched)"
   invitation_policy_json "$COGNITO_POOL_ID" > "$RUN_DIR/invitations.json"
   awsr iam put-role-policy --role-name "$ROLE_NAME" --policy-name "$INVITE_POLICY_NAME" --policy-document "$(fileurl "$RUN_DIR/invitations.json")"
@@ -65,12 +61,8 @@ say "confidential app client (callback $CALLBACK, sign-out $SIGNED_OUT)"
 # The sign-in scope: openid only, as the spike. In the lifecycle mode the holder's own step-up sign-in (the app asks for it only on /account/email) also needs aws.cognito.signin.user.admin, because
 # VerifyUserAttribute takes the holder's access token and Cognito accepts it only with that scope. It lets a signed-in person act on their OWN account through Cognito's self-service API; the pool's
 # verify-before-update setting still keeps a changed address unverified until its code is confirmed, and no custom or other attribute exists.
-SCOPES="openid"; [ "$INV" != yes ] || SCOPES="openid aws.cognito.signin.user.admin"
-read -r CID CSECRET <<<"$(awsr cognito-idp create-user-pool-client --user-pool-id "$COGNITO_POOL_ID" --client-name "$NAME-client" --generate-secret \
-  --allowed-o-auth-flows code --allowed-o-auth-flows-user-pool-client --allowed-o-auth-scopes $SCOPES --callback-urls "$CALLBACK" --logout-urls "$SIGNED_OUT" \
-  --supported-identity-providers COGNITO --refresh-token-validity 60 --access-token-validity 5 --id-token-validity 5 \
-  --token-validity-units '{"AccessToken":"minutes","IdToken":"minutes","RefreshToken":"minutes"}' --prevent-user-existence-errors ENABLED --enable-token-revocation \
-  --query '[UserPoolClient.ClientId,UserPoolClient.ClientSecret]' --output text | tr -d '\r')"
+SCOPES="openid"; [ "$INV" != yes ] || SCOPES="$LIFECYCLE_SCOPES"
+read -r CID CSECRET <<<"$(app_client_create "$COGNITO_POOL_ID" "$NAME-client" "$CALLBACK" "$SIGNED_OUT" "$SCOPES")"
 printf '%s' "$CSECRET" > "$PRIV/client-secret.txt"; unset CSECRET
 rec COGNITO_CLIENT_ID "$CID"
 

@@ -6,6 +6,8 @@ a="$*"; echo "$a" >> "$FAKE_LOG"
 if [ -n "${FAKE_FAIL_CALL:-}" ] && [[ "$a" == *"$FAKE_FAIL_CALL"* ]]; then echo "synthetic failure injected by the offline test" >&2; exit 254; fi
 # FAKE_GONE_CALL=<text>: any call containing it answers NoSuchEntity (the resource is already gone)
 if [ -n "${FAKE_GONE_CALL:-}" ] && [[ "$a" == *"$FAKE_GONE_CALL"* ]]; then echo "An error occurred (NoSuchEntity) when calling the operation: The role policy with name does not exist." >&2; exit 254; fi
+# FAKE_COGNITO=1: the stateful Cognito model of fake-cognito.sh answers the cognito-idp commands it knows (exit 99 = not its command: the cases below apply)
+if [ -n "${FAKE_COGNITO:-}" ] && [[ "$a" == *"cognito-idp "* ]]; then bash "$(dirname "$0")/fake-cognito.sh" "$@"; rc=$?; [ "$rc" -ne 99 ] && exit "$rc"; fi
 nid() { local c; c="$(cat "$FAKE_DIR/ctr" 2>/dev/null || echo 0)"; c=$((c+1)); echo "$c" > "$FAKE_DIR/ctr"; printf '%03d' "$c"; }
 sc="${FAKE_SCENARIO:-ok}"
 kind_of() { sed -E 's#.*ssm-([a-z0-9-]+)\.json.*#\1#' <<<"$a"; }

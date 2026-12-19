@@ -155,12 +155,20 @@ invitation_policy_json() { # <pool id> -> JSON on stdout
   local a acts=""; for a in "${LIFECYCLE_ACTIONS[@]}"; do acts="$acts${acts:+,}\"cognito-idp:$a\""; done
   printf '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":[%s],"Resource":"arn:aws:cognito-idp:%s:%s:userpool/%s"}]}\n' "$acts" "$REGION" "$ACCOUNT_ID" "$1"
 }
-# One real mailbox address: a plain local part, a dotted domain, and not a reserved or documentation domain (.invalid, .test, .example, .localhost, .local, example.com/net/org, localhost).
+# The address rules are the BACKEND's (HostedProvisioning and AccountEmailChangeService: the address is trimmed and lower-cased, at most 254 characters, and must match
+# [a-z0-9._%+-]{1,64}@[a-z0-9.-]{1,185}), so an address the launch accepts is one the application accepts and stores unchanged. On top of that: a dotted domain ending in a 2 to 24 letter label,
+# no empty, leading or trailing dot-or-hyphen label, and not a reserved or documentation domain (.invalid, .test, .example, .local, example.com/net/org, localhost).
+norm_email() { printf '%s' "${1:-}" | tr 'A-Z' 'a-z'; }           # what the backend stores: lower case (the caller has already refused spaces and other bytes)
 valid_real_email() {
-  local e="${1:-}" dom
-  [[ "$e" =~ ^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,24}$ ]] || return 1
+  local e loc dom label
+  e="$(norm_email "${1:-}")"
   [ "${#e}" -le 254 ] || return 1
-  dom="$(printf '%s' "${e##*@}" | tr 'A-Z' 'a-z')"
+  [[ "$e" =~ ^[a-z0-9._%+-]{1,64}@[a-z0-9.-]{1,185}$ ]] || return 1           # the backend's own pattern, exactly (64-character local part, 185-character domain)
+  loc="${e%@*}"; dom="${e#*@}"
+  [ "${#loc}" -le 64 ] && [ "${#dom}" -le 185 ] || return 1
+  [[ "$dom" == *.* ]] || return 1
+  [[ "${dom##*.}" =~ ^[a-z]{2,24}$ ]] || return 1
+  local IFS=.; for label in $dom; do [[ "$label" =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?$ ]] || return 1; done
   case "$dom" in localhost|*.localhost|*.invalid|*.test|*.example|*.local|example.com|example.net|example.org|*.example.com|*.example.net|*.example.org) return 1 ;; esac
   return 0
 }
