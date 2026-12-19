@@ -55,7 +55,7 @@ function StartForm({ onStart, busy, label }: { onStart: (email: string) => Promi
         <input id="new-login-email" type="email" autoComplete="off" value={email} onChange={(e) => setEmail(e.target.value)} aria-invalid={error ? true : undefined} aria-describedby="new-login-email-hint" />
       </Field>
       <div className="actions">
-        <button type="submit" className="button" disabled={busy}>Send verification code</button>
+        <button type="submit" className="button primary" disabled={busy}>Send verification code</button>
       </div>
     </form>
   );
@@ -119,7 +119,7 @@ export function AccountEmailPage() {
             <div>
               <p>To enter the code, confirm it is you by signing in again. You come straight back here.</p>
               <div className="actions">
-                <button type="button" className="button" onClick={() => browser.go(STEP_UP_URL)}>Verify it is you</button>
+                <button type="button" className="button primary" onClick={() => browser.go(STEP_UP_URL)}>Verify it is you</button>
               </div>
             </div>
           )}
@@ -129,7 +129,7 @@ export function AccountEmailPage() {
                 <input id="email-code" inputMode="numeric" autoComplete="one-time-code" value={code} onChange={(e) => setCode(e.target.value)} aria-invalid={codeError ? true : undefined} aria-describedby="email-code-hint" />
               </Field>
               <div className="actions">
-                <button type="submit" className="button" disabled={busy}>Confirm new login email</button>
+                <button type="submit" className="button primary" disabled={busy}>Confirm new login email</button>
               </div>
             </form>
           )}
@@ -150,7 +150,7 @@ export function AdminEmailChange({ employeeId }: { employeeId: string }) {
   const [open, setOpen] = useState(false);
   return (
     <div className="mt-4">
-      {!open && <button type="button" className="button" onClick={() => setOpen(true)}>Change login email</button>}
+      {!open && <div className="actions"><button type="button" className="button" onClick={() => setOpen(true)}>Change login email</button></div>}
       {open && <AdminEmailChangeBody employeeId={employeeId} />}
     </div>
   );
