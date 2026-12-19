@@ -95,6 +95,7 @@ describe('Login email page (hosted)', () => {
     await user.type(await p.findByLabelText('Verification code'), '000000');
     await user.click(p.getByRole('button', { name: 'Confirm new login email' }));
     expect(await p.findByRole('alert')).toHaveTextContent(/not correct or has expired/);
+    expect(p.getByLabelText('Verification code')).toHaveValue('000000');   // a wrong code is kept so it can be corrected
     expect(p.getByRole('button', { name: 'Re-check status' })).toBeEnabled();
     await user.click(p.getByRole('button', { name: 'Cancel change' }));
     expect(await p.findByRole("button", { name: "Send verification code" })).toBeInTheDocument();

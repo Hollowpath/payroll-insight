@@ -36,7 +36,7 @@ function Progress({ change }: { change: EmailChange }) {
   );
 }
 
-function StartForm({ onStart, busy, label }: { onStart: (email: string) => Promise<void>; busy: boolean; label: string }) {
+function StartForm({ onStart, busy, label }: { onStart: (email: string) => Promise<unknown>; busy: boolean; label: string }) {
   const [email, setEmail] = useState('');
   const [error, setError] = useState<string | undefined>();
   const submit = (e: FormEvent) => {
@@ -64,13 +64,15 @@ function StartForm({ onStart, busy, label }: { onStart: (email: string) => Promi
 function useAction(apply: (c: EmailChange) => void) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const run = useCallback(async (call: () => Promise<EmailChange>) => {
+  const run = useCallback(async (call: () => Promise<EmailChange>): Promise<boolean> => {
     setBusy(true);
     setError(null);
     try {
       apply(await call());
+      return true;
     } catch (e) {
       setError(failure(e));
+      return false;
     } finally {
       setBusy(false);
     }
@@ -94,7 +96,7 @@ export function AccountEmailPage() {
       return;
     }
     setCodeError(undefined);
-    void run(() => api.confirmMyEmailChange(code.trim())).then(() => setCode(''));
+    void run(() => api.confirmMyEmailChange(code.trim())).then((ok) => { if (ok) setCode(''); });
   };
 
   return (
