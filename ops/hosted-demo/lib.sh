@@ -96,8 +96,14 @@ check_inputs() {
     ""|no) [ -z "${INVITATION_VALIDITY_DAYS:-}" ] || die "INVITATION_VALIDITY_DAYS only applies with EMPLOYEE_INVITATIONS=yes" ;;
     yes) INVITATION_DAYS="${INVITATION_VALIDITY_DAYS:-1}"
          [[ "$INVITATION_DAYS" =~ ^[1-7]$ ]] || die "INVITATION_VALIDITY_DAYS must be a whole number of days from 1 to 7 (it is both the pool's temporary-password validity and the app's invitation expiry, P<days>D)" ;;
-    *) die "EMPLOYEE_INVITATIONS must be yes or unset (yes creates the email-sign-in pool, grants the host role three Cognito actions on that pool only and turns the app's invitation feature on)" ;;
+    *) die "EMPLOYEE_INVITATIONS must be yes or unset (yes creates the email-sign-in pool, grants the host role the account-lifecycle Cognito actions on that pool only and turns the app's invitation feature on)" ;;
   esac
+  # OPT-IN real-email Administrator bootstrap (only with EMPLOYEE_INVITATIONS=yes): the Administrator is a real inbox, invited by Cognito itself, so no password is ever made or stored by the scripts.
+  # The address is NEVER recorded in state or run.env (they go to the bucket); it is given again to 20-cognito.sh, and reaches the host only inside the private secrets/cognito.env.
+  if [ -n "${ADMIN_EMAIL:-}" ]; then
+    [ "${EMPLOYEE_INVITATIONS:-}" = yes ] || die "ADMIN_EMAIL only applies with EMPLOYEE_INVITATIONS=yes (the default pool signs in by username and cannot take an email address)"
+    valid_real_email "$ADMIN_EMAIL" || die "ADMIN_EMAIL must be one real, deliverable address (name@domain.tld; no reserved or example domains, no spaces, quotes or separators)"
+  fi
   case "${REHEARSAL:-}" in
     ""|no) ;;
     yes) [ "$CERT_METHOD" = local-ca ] || die "REHEARSAL=yes (the synthetic rehearsal clock) needs the domain-free restricted launch: CERT_METHOD=local-ca, a reserved DEMO_HOST name and a /32 ALLOWED_HTTPS_CIDR" ;;
@@ -132,14 +138,28 @@ use_run() {
   [[ "$RUN_ID" =~ ^d[0-9]{10}-[0-9a-f]{6}$ ]] || die "bad run id '$RUN_ID' (expected dYYMMDDHHMM-xxxxxx)"
   RUN_DIR="$RUNS_DIR/$RUN_ID"; STATE="$RUN_DIR/state.env"
   NAME="$PROJECT-$RUN_ID"
-  INVITE_POLICY_NAME="$NAME-invitations"      # the host role's SECOND inline policy: the three invitation actions on the run's own pool (derived, so teardown finds it without state)
+  INVITE_POLICY_NAME="$NAME-invitations"      # the host role's SECOND inline policy: the eight account-lifecycle actions on the run's own pool (derived, so teardown finds it without state)
   DB_ID="$NAME"; BUCKET="$NAME"; PGROUP="$NAME-pg16"; DBSUBNETGRP="$NAME-subnets"; ROLE_NAME="$NAME-host"; PROFILE_NAME="$NAME-host"
 }
-# The invitation policy document: exactly AdminCreateUser, AdminGetUser and AdminDeleteUser on this run's own pool ARN. Nothing else, no wildcard resource, no other action.
+# The account-lifecycle policy document: exactly the eight Cognito admin actions the application's account provider calls, on this run's own pool ARN. Nothing else, no wildcard resource, no other action.
+#   invite / cancel / read: AdminCreateUser, AdminGetUser, AdminDeleteUser   suspend / reinstate: AdminDisableUser, AdminEnableUser   end tokens: AdminUserGlobalSignOut
+#   reset password: AdminResetUserPassword   login-email change (held by the pool until the new address is verified): AdminUpdateUserAttributes
+# VerifyUserAttribute is NOT here: the account holder calls it with their own access token, which needs no IAM permission. No AdminSetUserPassword, no AdminConfirmSignUp, no pool-level action.
+LIFECYCLE_ACTIONS=(AdminCreateUser AdminGetUser AdminDeleteUser AdminDisableUser AdminEnableUser AdminResetUserPassword AdminUpdateUserAttributes AdminUserGlobalSignOut)
 invitation_policy_json() { # <pool id> -> JSON on stdout
   [[ "${1:-}" =~ ^ap-southeast-1_[A-Za-z0-9]+$ ]] || die "not a pool id in $REGION: refusing to write an IAM policy"
   [[ "${ACCOUNT_ID:-}" =~ ^[0-9]{12}$ ]] || die "no account id: refusing to write an IAM policy"
-  printf '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["cognito-idp:AdminCreateUser","cognito-idp:AdminGetUser","cognito-idp:AdminDeleteUser"],"Resource":"arn:aws:cognito-idp:%s:%s:userpool/%s"}]}\n' "$REGION" "$ACCOUNT_ID" "$1"
+  local a acts=""; for a in "${LIFECYCLE_ACTIONS[@]}"; do acts="$acts${acts:+,}\"cognito-idp:$a\""; done
+  printf '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":[%s],"Resource":"arn:aws:cognito-idp:%s:%s:userpool/%s"}]}\n' "$acts" "$REGION" "$ACCOUNT_ID" "$1"
+}
+# One real mailbox address: a plain local part, a dotted domain, and not a reserved or documentation domain (.invalid, .test, .example, .localhost, .local, example.com/net/org, localhost).
+valid_real_email() {
+  local e="${1:-}" dom
+  [[ "$e" =~ ^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,24}$ ]] || return 1
+  [ "${#e}" -le 254 ] || return 1
+  dom="$(printf '%s' "${e##*@}" | tr 'A-Z' 'a-z')"
+  case "$dom" in localhost|*.localhost|*.invalid|*.test|*.example|*.local|example.com|example.net|example.org|*.example.com|*.example.net|*.example.org) return 1 ;; esac
+  return 0
 }
 pick_run() {
   local r="${1:-}"

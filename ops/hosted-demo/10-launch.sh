@@ -6,7 +6,8 @@
 # EXPLICIT INPUTS (all required, none has a default; see lib.sh check_inputs):
 #   EXPECTED_ACCOUNT_ID  DEMO_HOST  ALLOWED_HTTPS_CIDR  DEMO_DEADLINE_UTC  CERT_METHOD (+ CERT_DIR | ACME_EMAIL, CERTBOT_IMAGE, ALLOW_PORT80_WINDOW)
 #   COMPOSE_VERSION  COMPOSE_SHA256
-# OPTIONAL, off by default: EMPLOYEE_INVITATIONS=yes [INVITATION_VALIDITY_DAYS=1..7] (an email-sign-in pool and the app's Employee invitations; docs/hosted-demo-runbook.md section 24)
+# OPTIONAL, off by default: EMPLOYEE_INVITATIONS=yes [INVITATION_VALIDITY_DAYS=1..7] (an email-sign-in pool and the app's account lifecycle: invitations, suspension, reset, verified login-email change; docs/hosted-demo-runbook.md section 24)
+#   and, only with it, ADMIN_EMAIL=<a real inbox you control> (real-email Administrator bootstrap, section 24; the address is not stored in state, run.env or any log)
 # ORDER (the rehearsal's, after its third run): network and groups, bucket and staged artifacts (no password), IAM, host + data volume + Elastic IP, THEN
 # ready_gate (Session Manager + a harmless readiness command: Docker, Compose, staged artifacts), and ONLY THEN the DB subnet group, parameter group, RDS
 # and the first database password upload. A host that never gets ready stops the script before RDS and before any password exists.
@@ -120,8 +121,10 @@ if [ "${EXPLANATIONS:-}" = bedrock-mantle ]; then
 fi
 [ "${DOCUMENTS_WORKER:-}" != yes ] || rec DOCUMENTS_WORKER_USED yes
 # OPT-IN employee invitations (runbook section 24): the backend container calls Cognito with the instance role, so IMDSv2 stays required and the hop limit is 2 (one hop would not
-# reach the role from a container). The three Cognito actions are NOT in the inline policy above: they are granted by 20-cognito.sh on the pool's exact ARN once it exists.
+# reach the role from a container). The Cognito actions are NOT in the inline policy above: they are granted by 20-cognito.sh on the pool's exact ARN once it exists.
 if [ "${EMPLOYEE_INVITATIONS:-}" = yes ]; then IMDS_HOPS=",HttpPutResponseHopLimit=2"; rec INVITATIONS_USED yes; rec INVITATION_VALIDITY_DAYS_USED "$INVITATION_DAYS"; fi
+# The real-email Administrator choice is recorded as a flag only (never the address): 20-cognito.sh needs the address given again and refuses a mismatch with this flag.
+[ -z "${ADMIN_EMAIL:-}" ] || rec ADMIN_EMAIL_REAL_USED yes
 cat > "$RUN_DIR/inline.json" <<EOF
 {"Version":"2012-10-17","Statement":[
  {"Effect":"Allow","Action":["s3:GetObject"],"Resource":"arn:aws:s3:::$BUCKET/*"},

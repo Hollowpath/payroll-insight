@@ -6,6 +6,8 @@
 #   - the Employee's subject stays in the private directory for the Admin to paste into the authenticated link call (section 18).
 # OPT-IN invitations run (INVITATIONS_USED=yes): the pool signs in by email, so the Officer's user is demo-officer@example.invalid (still operator-made, permanent password, no email),
 # and NO Employee user is made here: the Admin adds the rehearsal Employee in the app (a real inbox you control) and sends the invitation from the Employee record.
+# REAL-EMAIL ADMINISTRATOR RUN (launched with ADMIN_EMAIL): this script makes NO user at all. The Administrator, the Payroll Officer and every Employee are real inboxes invited through the
+# application (Employees screen), so there is no operator-made Officer, no officer.env, no link-officer stage and no password file.
 # Usage: 25-accounts.sh <run id>   (after 20-cognito.sh; once per run)
 . "$(dirname "$0")/lib.sh"
 check_region_env; check_account
@@ -19,6 +21,11 @@ PRIV="$RUN_DIR/private"; mkdir -p "$PRIV"
 trap 'rc=$?; [ $rc -eq 0 ] || echo "STOPPED (exit $rc). Whatever was created is in $STATE and is removed by: bash ops/hosted-demo/90-teardown.sh $RUN_ID" >&2' EXIT
 
 INV="${INVITATIONS_USED:-no}"
+if [ "${ADMIN_EMAIL_REAL_USED:-}" = yes ]; then
+  say "real-email Administrator run: no synthetic user is created. Nothing to do here."
+  echo "NEXT: sign in as the Administrator (the temporary password was emailed by Cognito), then invite the Payroll Officer and the rehearsal Employee from the Employees screen. Runbook section 24."
+  exit 0
+fi
 create_user() { # username state-key file-stem  -> sets SUB_OUT to the user's subject (not printed: rec and say write to stdout)
   local user="$1" key="$2" stem="$3" sub uid attrs=()
   if [ "$INV" = yes ]; then

@@ -115,6 +115,8 @@ stage_provision() {
   [ -s "$H/sec/master_pw" ] && [ -f "$H/master.env" ] || { fail "prep has not run on this host (no master credential in /run/hrp)"; finish; }
   aws s3 cp "s3://$BUCKET/secrets/cognito.env" "$H/cognito.env" --region "$REGION" --only-show-errors && . "$H/cognito.env"
   : "${COGNITO_ISSUER:?}" "${COGNITO_CLIENT_ID:?}" "${COGNITO_CLIENT_SECRET:?}" "${COGNITO_DOMAIN_HOST:?}" "${ADMIN_SUB:?}"
+  # ADMIN_EMAIL is present only for a real-email Administrator run (from the private cognito.env, never from run.env). It was sourced from a file and reaches an env file, so it is shape-checked here.
+  [ -z "${ADMIN_EMAIL:-}" ] || [[ "$ADMIN_EMAIL" =~ ^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{3,190}$ ]] || { fail "the Administrator address in cognito.env is not a plain address"; finish; }
 
   # GATES BEFORE ANY PASSWORD-BEARING SQL. Each prints the exact value the server returned, never just 'not on'.
   [ "$(probe_setting log_statement probe_sql; printf '%s' "$PROBE_VALUE")" = none ] && [ "$(probe_setting log_min_error_statement probe_sql; printf '%s' "$PROBE_VALUE")" = panic ] \
@@ -185,7 +187,7 @@ SQL
   dpsql "$H/maint.env" -Atq -d postgres -c "select 1" >/dev/null 2>&1 && info "DECISION hrpayroll_maint CAN connect to the default postgres database (inherited PUBLIC CONNECT); accepted or revoked per the owner's recorded choice" || info "hrpayroll_maint cannot connect to the default postgres database"
 
   mkenv "$H/operator.env" "${common[@]}" "APP_DB_PASSWORD=$(sec app_pw)" "APP_HOSTED_ISSUER=$COGNITO_ISSUER" "APP_HOSTED_OPERATOR_EVIDENCE_CODES=EVD_DEMO" "APP_HOSTED_OPERATOR_COMMAND=provision-admin" \
-    "APP_HOSTED_OPERATOR_SUBJECT=$ADMIN_SUB" "APP_HOSTED_OPERATOR_ADMIN_EMAIL=admin@example.invalid" "APP_HOSTED_OPERATOR_DISPLAY_NAME=Administrator" "APP_HOSTED_OPERATOR_LABEL=hosted-demo" \
+    "APP_HOSTED_OPERATOR_SUBJECT=$ADMIN_SUB" "APP_HOSTED_OPERATOR_ADMIN_EMAIL=${ADMIN_EMAIL:-admin@example.invalid}" "APP_HOSTED_OPERATOR_DISPLAY_NAME=Administrator" "APP_HOSTED_OPERATOR_LABEL=hosted-demo" \
     "APP_HOSTED_OPERATOR_EVIDENCE_CODE=EVD_DEMO" "APP_HOSTED_OPERATOR_ATTESTATION_REFERENCE=DEMO-RUN" "APP_HOSTED_OPERATOR_CONFIRMED=true"
   dc --env-file "$H/operator.env" --profile ops run --rm operator > "$H/out/operator1.log" 2>&1
   dc --env-file "$H/operator.env" --profile ops run --rm operator > "$H/out/operator2.log" 2>&1
