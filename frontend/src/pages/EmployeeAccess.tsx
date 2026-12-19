@@ -45,7 +45,7 @@ export function EmployeeAccessSection({ employeeId }: { employeeId: string }) {
     setProblem(null);
     try {
       setOverride(await api.inviteEmployee(employeeId));
-      setMessage('Invitation sent. The person chooses their own password from the email.');
+      setMessage('Invitation sent. The person signs in with the temporary password in the email, then chooses their own password.');
     } catch (e) {
       setProblem(e instanceof ApiError ? e.message : 'The invitation could not be sent.');
       reload();                       // the server records a failed attempt; show its state
@@ -143,8 +143,9 @@ export function EmployeeAccessSection({ employeeId }: { employeeId: string }) {
           )}
           {view.status === 'PENDING' && (
             <p className="muted">
-              The person sets their own password from the invitation email. If it has expired or was lost, send it again. Someone who forgot
-              their password uses “Forgot your password?” on the sign-in page.
+              The person signs in with the temporary password from the invitation email, then chooses their own password. If the temporary
+              password has expired or was lost, send the invitation again. Someone who forgot their password uses “Forgot your password?” on
+              the sign-in page.
             </p>
           )}
 
@@ -167,8 +168,8 @@ export function EmployeeAccessSection({ employeeId }: { employeeId: string }) {
           {cancelling && (
             <div>
               <p className="warning">
-                This ends the pending invitation. The person has not signed in; the unused sign-in account is removed and its link in the
-                email stops working. Nothing else changes, and you can send a new invitation afterwards.
+                This cancels the person’s access to the app. The person has not signed in; the unused Cognito account is removed on a
+                best-effort basis. The generic sign-in URL remains valid. Nothing else changes, and you can send a new invitation afterwards.
               </p>
               <div className="actions">
                 <button type="button" className="button primary" disabled={busy} onClick={cancelInvitation}>{busy ? 'Cancelling…' : 'Confirm cancel invitation'}</button>

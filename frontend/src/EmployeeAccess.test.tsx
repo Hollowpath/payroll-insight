@@ -72,11 +72,11 @@ describe('Employee sign-in access (hosted, Admin)', () => {
     await user.click(panel.getByRole('button', { name: 'Send invitation' }));
     await waitFor(() => expect(panel.getByTestId('access-status')).toHaveTextContent('Invitation pending'));
     expect(panel.getByText(/^Invitation sent\./)).toBeInTheDocument();
-    expect(panel.getByText(/chooses their own password/i)).toBeInTheDocument();
+    expect(panel.getByText(/temporary password in the email, then chooses their own password/i)).toBeInTheDocument();
     expect(panel.getByRole('button', { name: 'Resend invitation' })).toBeEnabled();
     expect(only(calls, 'POST /api/employees/e2/access/invitation')).toHaveLength(1);
     expect(only(calls, 'POST /api/employees/e2/access/invitation')[0].headers.get('X-XSRF-TOKEN')).toBe('csrf-one');
-    expect(document.body.textContent).not.toMatch(/subject|temporary password/i);
+    expect(document.body.textContent).not.toMatch(/subject|password:/i); // explains the flow, never shows a password or the email subject
   });
 
   it('shows a failed send with the server\'s fixed message and offers a retry that does not need a new record', async () => {
