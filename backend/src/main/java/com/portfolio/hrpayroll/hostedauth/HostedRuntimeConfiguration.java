@@ -86,16 +86,28 @@ class HostedRuntimeConfiguration {
     EmployeeAccessService employeeAccessService(JdbcTemplate jdbc, PlatformTransactionManager tm, AuditService audit, IdentityLinkStore links,
                                                 OperationalClock clock, HostedAuthSettings auth, InvitationSettings settings,
                                                 ObjectProvider<CognitoInvitationProvider> provider) {
-        return new EmployeeAccessService(jdbc, new TransactionTemplate(tm), audit, links, clock, auth.issuer(), settings, provider.getIfAvailable());
+        CognitoInvitationProvider cognito = provider.getIfAvailable();
+        return new EmployeeAccessService(jdbc, new TransactionTemplate(tm), audit, links, clock, auth.issuer(), settings, cognito, cognito);
+    }
+
+    @Bean
+    StepUpTokens stepUpTokens(OperationalClock clock) {
+        return new StepUpTokens(clock.clock());
+    }
+
+    @Bean
+    AccountEmailChangeService accountEmailChangeService(JdbcTemplate jdbc, PlatformTransactionManager tm, AuditService audit, OperationalClock clock,
+                                                        HostedAuthSettings auth, ObjectProvider<CognitoInvitationProvider> provider, StepUpTokens stepUp) {
+        return new AccountEmailChangeService(jdbc, new TransactionTemplate(tm), audit, clock, auth.issuer(), provider.getIfAvailable(), stepUp);
     }
 
     @Bean
     HostedLoginService hostedLoginService(HostedRuntimeSettings runtime, LoginTransactionStore transactions, HostedSessions sessions,
-                                          IdentityLinkStore links, OperationalClock clock) {
+                                          IdentityLinkStore links, OperationalClock clock, StepUpTokens stepUp) {
         HostedAuthSettings s = runtime.auth();
         RemoteKeySource keys = new RemoteKeySource(runtime.keys(), clock.clock());
         return new HostedLoginService(s, transactions, sessions, links, new HttpProviderTokenClient(s), new IdTokenValidator(s, keys, clock.clock()),
-                new HttpRefreshTokenRevoker(s, runtime.revocationEndpoint(), runtime.revocationTimeout()));
+                new HttpRefreshTokenRevoker(s, runtime.revocationEndpoint(), runtime.revocationTimeout())).withStepUp(stepUp);
     }
 
     @Bean
@@ -144,6 +156,14 @@ class HostedRuntimeConfiguration {
     static class RuntimeAccessEndpoints extends EmployeeAccessEndpoints {
         RuntimeAccessEndpoints(EmployeeAccessService access) {
             super(access);
+        }
+    }
+
+    @RestController
+    @Profile("hosted & !operator & !maintenance")
+    static class RuntimeEmailEndpoints extends AccountEmailEndpoints {
+        RuntimeEmailEndpoints(AccountEmailChangeService service, SessionStore sessions, HostedAuthSettings settings) {
+            super(service, sessions, settings.issuer());
         }
     }
 

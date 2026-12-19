@@ -40,6 +40,7 @@ public class SessionStore {
                 SELECT ?, ?, l.user_identity_id, l.id, ?, ?, ?
                 FROM identity_link l JOIN user_identity u ON u.id = l.user_identity_id
                 WHERE l.id = ? AND l.status = 'ACTIVE' AND u.active
+                  AND NOT EXISTS (SELECT 1 FROM account_suspension sp WHERE sp.user_identity_id = u.id AND sp.reinstated_at IS NULL)
                   AND NOT EXISTS (SELECT 1 FROM auth_login_transaction t
                                   WHERE t.id = ? AND t.consumed_at IS NOT NULL AND ? > t.consumed_at + make_interval(secs => ?))
                 ON CONFLICT (login_transaction_id) DO NOTHING""",
@@ -49,7 +50,7 @@ public class SessionStore {
 
     /**
      * The per-request lookup. The request is authenticated only if the session is unrevoked and unexpired, its link is ACTIVE,
-     * belongs to the session's account and was issued by the configured issuer, and the account is active. Role and employee
+     * belongs to the session's account and was issued by the configured issuer, and the account is active and not suspended. Role and employee
      * id come from the account row, never from the cookie.
      */
     public Optional<Resolved> resolve(String rawCookie, String configuredIssuer) {
@@ -59,7 +60,8 @@ public class SessionStore {
                 JOIN identity_link l ON l.id = s.identity_link_id AND l.user_identity_id = s.user_identity_id
                 JOIN user_identity u ON u.id = s.user_identity_id
                 WHERE s.token_hash = ? AND s.revoked_at IS NULL AND s.expires_at > ?
-                  AND l.status = 'ACTIVE' AND l.issuer = ? AND u.active""",
+                  AND l.status = 'ACTIVE' AND l.issuer = ? AND u.active
+                  AND NOT EXISTS (SELECT 1 FROM account_suspension sp WHERE sp.user_identity_id = u.id AND sp.reinstated_at IS NULL)""",
                 (rs, n) -> new Resolved(rs.getObject("id", UUID.class), rs.getObject("user_identity_id", UUID.class),
                         rs.getObject("identity_link_id", UUID.class), Role.valueOf(rs.getString("role")),
                         rs.getObject("employee_id", UUID.class)),

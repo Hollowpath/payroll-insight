@@ -65,7 +65,7 @@ public class EmployeeAccessService {
     private static final String DEFAULT_CANCEL_REASON = "Invitation cancelled";
 
     public enum Refusal { NOT_ADMIN, TARGET_NOT_EMPLOYEE }
-    public enum Status { NOT_APPLICABLE, NOT_INVITED, PENDING, ACTIVE, REVOKED }
+    public enum Status { NOT_APPLICABLE, NOT_INVITED, PENDING, ACTIVE, SUSPENDED, REVOKED }
 
     /** Thrown after the refusal has been audited (in its own committed transaction); the endpoint maps it to 403. */
     public static class Refused extends RuntimeException {
@@ -90,7 +90,8 @@ public class EmployeeAccessService {
     /** What the Admin sees. No address, subject or provider text. */
     public record AccessView(Status status, boolean invitationsEnabled, boolean canInvite, boolean canRevoke, boolean canCancel, boolean invitationExpired,
                              boolean sending, boolean interrupted, boolean recipientChanged, boolean needsReconciliation, boolean lastSendFailed, String failureMessage,
-                             Instant sentAt, Instant expiresAt, Instant acceptedAt, int attempts) {}
+                             Instant sentAt, Instant expiresAt, Instant acceptedAt, int attempts,
+                             boolean canSuspend, boolean canReinstate, boolean canResetPassword, String providerSync) {}
 
     private record Account(UUID id, UUID employeeId, Role role, boolean active, String email, String name) {}
     private record Link(UUID id, String subject, String status) {}
@@ -107,9 +108,15 @@ public class EmployeeAccessService {
     private final String issuer;
     private final InvitationSettings settings;
     private final EmployeeInvitationProvider provider;   // null unless invitations are enabled
+    private final AccountProvider accounts;               // null unless the provider connection exists
 
     public EmployeeAccessService(JdbcTemplate jdbc, TransactionTemplate tx, AuditService audit, IdentityLinkStore links, OperationalClock clock,
                                  String issuer, InvitationSettings settings, EmployeeInvitationProvider provider) {
+        this(jdbc, tx, audit, links, clock, issuer, settings, provider, null);
+    }
+
+    public EmployeeAccessService(JdbcTemplate jdbc, TransactionTemplate tx, AuditService audit, IdentityLinkStore links, OperationalClock clock,
+                                 String issuer, InvitationSettings settings, EmployeeInvitationProvider provider, AccountProvider accounts) {
         this.jdbc = jdbc;
         this.tx = tx;
         this.audit = audit;
@@ -118,6 +125,12 @@ public class EmployeeAccessService {
         this.issuer = issuer;
         this.settings = settings;
         this.provider = settings.enabled() ? provider : null;
+        this.accounts = settings.enabled() ? accounts : null;
+    }
+
+    /** Employees and the Payroll Officer are invited, suspended and revoked here; the Administrator never is (operator-provisioned, protected). */
+    private static boolean invitable(Role role) {
+        return role == Role.EMPLOYEE || role == Role.PAYROLL_OFFICER;
     }
 
     // ---- reading ------------------------------------------------------------------------------------------------------
@@ -128,24 +141,30 @@ public class EmployeeAccessService {
     }
 
     private AccessView viewOf(Account account) {
-        if (account.role() != Role.EMPLOYEE) {
-            return new AccessView(Status.NOT_APPLICABLE, provider != null, false, false, false, false, false, false, false, false, false, null, null, null, null, 0);
+        if (!invitable(account.role())) {
+            return new AccessView(Status.NOT_APPLICABLE, provider != null, false, false, false, false, false, false, false, false, false, null, null, null, null, 0,
+                    false, false, false, null);
         }
         Link link = effectiveLink(account.id());
         Invitation inv = invitation(account.id());
         Instant now = clock.clock().instant();
+        boolean suspended = openSuspension(account.id());
         Status status = statusOf(link, inv);
+        if (status == Status.ACTIVE && suspended) status = Status.SUSPENDED;
         boolean leaseLive = inv != null && "SENDING".equals(inv.state()) && inv.startedAt().toInstant().isAfter(now.minus(SEND_LEASE));
         boolean interrupted = inv != null && "SENDING".equals(inv.state()) && !leaseLive;
         boolean expired = status == Status.PENDING && inv != null && inv.expiresAt() != null && !inv.expiresAt().toInstant().isAfter(now);
         boolean changed = status == Status.PENDING && inv != null && !recipientHash(account.email()).equals(inv.recipientHash());
         boolean failed = inv != null && "FAILED".equals(inv.state()) && status != Status.ACTIVE;
         boolean canInvite = provider != null && account.active() && !leaseLive && !changed && (status == Status.NOT_INVITED || status == Status.PENDING);
-        boolean showInvitation = status != Status.NOT_INVITED && status != Status.NOT_APPLICABLE;
-        return new AccessView(status, provider != null, canInvite, status == Status.PENDING || status == Status.ACTIVE, status == Status.PENDING,
+        boolean showInvitation = inv != null && status != Status.NOT_INVITED && status != Status.NOT_APPLICABLE;   // a person linked before invitations existed has no invitation row
+        boolean live = status == Status.ACTIVE || status == Status.SUSPENDED;
+        return new AccessView(status, provider != null, canInvite, status == Status.PENDING || live, status == Status.PENDING,
                 expired, leaseLive, interrupted, changed, failed && Failure.EXISTING_ACCOUNT.name().equals(inv.failureCode()), failed, failed ? messageOf(inv.failureCode()) : null,
                 showInvitation && inv.sentAt() != null ? inv.sentAt().toInstant() : null, showInvitation && inv.expiresAt() != null ? inv.expiresAt().toInstant() : null,
-                showInvitation && inv.acceptedAt() != null ? inv.acceptedAt().toInstant() : null, inv == null ? 0 : inv.attempts());
+                showInvitation && inv.acceptedAt() != null ? inv.acceptedAt().toInstant() : null, inv == null ? 0 : inv.attempts(),
+                status == Status.ACTIVE && account.active(), status == Status.SUSPENDED, status == Status.ACTIVE && accounts != null && account.active(),
+                live ? providerSyncState(account.id()) : null);
     }
 
     private static Status statusOf(Link link, Invitation inv) {
@@ -363,14 +382,14 @@ public class EmployeeAccessService {
         return viewOf(account);
     }
 
-    /** Revokes the link and ends its sessions. Final: no invitation or link can follow. Employment and payroll records are untouched. */
+    /** Revokes the link and ends its sessions. Final: no invitation, suspension lift or link can follow. Employment and payroll records are untouched. */
     public AccessView revoke(AppPrincipal caller, UUID employeeId, String reason) {
         Account account = requireAdminAndEmployeeTarget(caller, employeeId, "REVOKE", true);
         String trimmed = reason == null ? "" : reason.trim();
         if (trimmed.isEmpty() || trimmed.length() > 200) {
             throw new ValidationFailedException("reason", "Enter a reason of at most 200 characters.");
         }
-        return tx.execute(s -> {
+        AccessView revoked = tx.execute(s -> {
             lockAccount(account.id());
             Map<String, Object> active = jdbc.queryForList("SELECT id, subject FROM identity_link WHERE user_identity_id = ? AND status = 'ACTIVE' FOR UPDATE", account.id())
                     .stream().findFirst().orElse(null);
@@ -386,6 +405,204 @@ public class EmployeeAccessService {
             audit.record(caller.asActor(), "EMPLOYEE_ACCESS_REVOKED", TARGET, employeeId, summary);
             return viewOf(account);
         });
+        if (accounts != null) reconcileQuietly(caller, account.id(), employeeId);        // best effort: disable the provider account too; the database already refuses the person
+        return viewOf(account);
+    }
+
+    // ---- suspension, reinstatement and provider reconciliation -----------------------------------------------------------
+
+    /** A provider step the Admin asked for did not complete (and was recorded). The endpoint maps it to 502 with the fixed message. */
+    public static class ProviderStepFailed extends RuntimeException {
+        private final Failure failure;
+        ProviderStepFailed(Failure failure) {
+            super(failure.name());
+            this.failure = failure;
+        }
+        public Failure failure() { return failure; }
+    }
+
+    /**
+     * Suspends a person who has signed in: reversible, and separate from revocation. The database decides first, in one transaction: the
+     * suspension is recorded and every live application session of the person is ended, so the very next request is refused. The
+     * provider is brought into line afterwards (disabled, tokens ended) and tracked; if that fails the suspension still holds and the
+     * Admin can retry or reconcile. The link, the employment record and all payroll history are untouched.
+     */
+    public AccessView suspend(AppPrincipal caller, UUID employeeId, String reason) {
+        Account account = requireAdminAndEmployeeTarget(caller, employeeId, "SUSPEND", true);
+        String trimmed = requiredReason(reason);
+        tx.executeWithoutResult(s -> {
+            lockAccount(account.id());
+            Link link = effectiveLink(account.id());
+            Invitation inv = invitation(account.id());
+            if (statusOf(link, inv) != Status.ACTIVE) throw new ConflictException("Only a person who has signed in can be suspended.");
+            if (openSuspension(account.id())) throw new ConflictException("Access is already suspended.");
+            OffsetDateTime now = now();
+            jdbc.update("INSERT INTO account_suspension (id, user_identity_id, suspended_at, suspended_by, reason) VALUES (?, ?, ?, ?, ?)",
+                    UUID.randomUUID(), account.id(), now, caller.userId(), trimmed);
+            jdbc.update("UPDATE auth_session SET revoked_at = ?, revoked_reason = 'ACCOUNT_SUSPENDED' WHERE user_identity_id = ? AND revoked_at IS NULL", now, account.id());
+            upsertSync(account.id(), false, "PENDING", null, now);
+            Map<String, Object> summary = new LinkedHashMap<>();
+            summary.put("linkId", link.id().toString());
+            summary.put("subjectFingerprint", SubjectFingerprint.of(issuer, link.subject()));
+            audit.record(caller.asActor(), "EMPLOYEE_ACCESS_SUSPENDED", TARGET, employeeId, summary);
+        });
+        reconcileQuietly(caller, account.id(), employeeId);
+        return viewOf(account);
+    }
+
+    /**
+     * Lifts a suspension. The provider is enabled FIRST and the database second, so a failure at either point leaves the person blocked,
+     * never unprotected: if the provider step fails nothing changes here; if the database step fails the provider is enabled while the
+     * database still says suspended, which blocks every application sign-in, and reconciliation disables the provider again.
+     */
+    public AccessView reinstate(AppPrincipal caller, UUID employeeId, String reason) {
+        Account account = requireAdminAndEmployeeTarget(caller, employeeId, "REINSTATE", true);
+        String trimmed = requiredReason(reason);
+        String subject = tx.execute(s -> {
+            lockAccount(account.id());
+            Link link = effectiveLink(account.id());
+            if (link == null || !"ACTIVE".equals(link.status())) throw new ConflictException("Access was revoked. Revocation is final; it cannot be reinstated.");
+            if (!openSuspension(account.id())) throw new ConflictException("Access is not suspended.");
+            return link.subject();
+        });
+        if (accounts != null) {
+            try {
+                accounts.setEnabled(subject, true);
+            } catch (ProviderFailure f) {
+                throw providerStepFailed(caller, employeeId, "REINSTATE", f.failure());
+            } catch (RuntimeException e) {
+                throw providerStepFailed(caller, employeeId, "REINSTATE", Failure.UNAVAILABLE);
+            }
+        }
+        tx.executeWithoutResult(s -> {
+            lockAccount(account.id());
+            Link link = effectiveLink(account.id());
+            if (link == null || !"ACTIVE".equals(link.status())) throw new ConflictException("Access was revoked. Revocation is final; it cannot be reinstated.");
+            OffsetDateTime now = now();
+            int rows = jdbc.update("UPDATE account_suspension SET reinstated_at = ?, reinstated_by = ?, reinstate_reason = ? WHERE user_identity_id = ? AND reinstated_at IS NULL",
+                    now, caller.userId(), trimmed, account.id());
+            if (rows != 1) throw new ConflictException("Access is not suspended.");
+            upsertSync(account.id(), true, accounts == null ? "PENDING" : "IN_SYNC", null, now);
+            Map<String, Object> summary = new LinkedHashMap<>();
+            summary.put("linkId", link.id().toString());
+            summary.put("subjectFingerprint", SubjectFingerprint.of(issuer, link.subject()));
+            audit.record(caller.asActor(), "EMPLOYEE_ACCESS_REINSTATED", TARGET, employeeId, summary);
+        });
+        return viewOf(account);
+    }
+
+    /** Starts the provider's own password recovery for a person who has signed in (a code to their verified address). Needs no database change. */
+    public AccessView resetPassword(AppPrincipal caller, UUID employeeId) {
+        Account account = requireAdminAndEmployeeTarget(caller, employeeId, "RESET_PASSWORD", true);
+        if (accounts == null) throw new ConflictException("Password reset is not available in this environment.");
+        Link link = effectiveLink(account.id());
+        if (statusOf(link, invitation(account.id())) != Status.ACTIVE || openSuspension(account.id())) {
+            throw new ConflictException("A password reset can be started only for a person with active access.");
+        }
+        try {
+            accounts.resetPassword(link.subject());
+        } catch (ProviderFailure f) {
+            throw providerStepFailed(caller, employeeId, "RESET_PASSWORD", f.failure());
+        } catch (RuntimeException e) {
+            throw providerStepFailed(caller, employeeId, "RESET_PASSWORD", Failure.UNAVAILABLE);
+        }
+        tx.executeWithoutResult(s -> audit.record(caller.asActor(), "EMPLOYEE_ACCESS_PASSWORD_RESET_STARTED", TARGET, employeeId,
+                Map.of("subjectFingerprint", SubjectFingerprint.of(issuer, link.subject()))));
+        return viewOf(account);
+    }
+
+    /** Re-reads the provider and makes it match the database again (after a timeout, a partial failure, or a manual change at the provider). */
+    public AccessView reconcile(AppPrincipal caller, UUID employeeId) {
+        Account account = requireAdminAndEmployeeTarget(caller, employeeId, "RECONCILE", true);
+        if (accounts == null) throw new ConflictException("The sign-in provider is not configured here.");
+        Failure failure = reconcileProvider(account.id());
+        if (failure != null) throw providerStepFailed(caller, employeeId, "RECONCILE", failure);
+        return viewOf(account);
+    }
+
+    /**
+     * Brings the provider to the state the DATABASE wants: enabled only while the link is active and no suspension is open. The desired
+     * state is re-read after every provider call and the loop runs again if it moved, so a suspend and a reinstate racing each other
+     * converge on the database's final answer. Returns null when in sync, otherwise the failure (recorded on the sync row).
+     */
+    private Failure reconcileProvider(UUID accountId) {
+        if (accounts == null) {
+            tx.executeWithoutResult(s -> upsertSync(accountId, desiredEnabled(accountId), "FAILED", Failure.NOT_CONFIGURED.name(), now()));
+            return Failure.NOT_CONFIGURED;
+        }
+        for (int pass = 0; pass < 3; pass++) {
+            boolean want = desiredEnabled(accountId);
+            String subject = anySubject(accountId);
+            if (subject == null) return null;                                   // never linked: nothing at the provider to sync
+            try {
+                AccountProvider.Account seen = accounts.describe(subject);
+                if (!seen.exists()) throw new ProviderFailure(Failure.PROVIDER_ACCOUNT_MISSING);
+                if (seen.enabled() != want) accounts.setEnabled(subject, want);
+                if (!want) accounts.signOutEverywhere(subject);
+            } catch (ProviderFailure f) {
+                recordSyncFailure(accountId, want, f.failure());
+                return f.failure();
+            } catch (RuntimeException e) {
+                recordSyncFailure(accountId, want, Failure.UNAVAILABLE);
+                return Failure.UNAVAILABLE;
+            }
+            if (desiredEnabled(accountId) == want) {
+                tx.executeWithoutResult(s -> upsertSync(accountId, want, "IN_SYNC", null, now()));
+                return null;
+            }
+        }
+        recordSyncFailure(accountId, desiredEnabled(accountId), Failure.UNAVAILABLE);
+        return Failure.UNAVAILABLE;
+    }
+
+    private void reconcileQuietly(AppPrincipal caller, UUID accountId, UUID employeeId) {
+        Failure failure = reconcileProvider(accountId);
+        tx.executeWithoutResult(s -> audit.record(caller.asActor(), "EMPLOYEE_ACCESS_PROVIDER_SYNC", TARGET, employeeId,
+                Map.of("outcome", failure == null ? "IN_SYNC" : "FAILED_" + failure.name())));
+    }
+
+    private RuntimeException providerStepFailed(AppPrincipal caller, UUID employeeId, String action, Failure failure) {
+        tx.executeWithoutResult(s -> audit.record(caller.asActor(), "EMPLOYEE_ACCESS_PROVIDER_STEP_FAILED", TARGET, employeeId,
+                Map.of("action", action, "failure", failure.name())));
+        return new ProviderStepFailed(failure);
+    }
+
+    private void recordSyncFailure(UUID accountId, boolean want, Failure failure) {
+        tx.executeWithoutResult(s -> upsertSync(accountId, want, "FAILED", failure.name(), now()));
+    }
+
+    private void upsertSync(UUID accountId, boolean desired, String state, String failureCode, OffsetDateTime now) {
+        jdbc.update("INSERT INTO account_provider_sync (user_identity_id, desired_enabled, state, failure_code, attempts, updated_at) VALUES (?, ?, ?, ?, ?, ?) "
+                + "ON CONFLICT (user_identity_id) DO UPDATE SET desired_enabled = EXCLUDED.desired_enabled, state = EXCLUDED.state, failure_code = EXCLUDED.failure_code, "
+                + "attempts = CASE WHEN EXCLUDED.state = 'FAILED' THEN account_provider_sync.attempts + 1 ELSE 0 END, updated_at = EXCLUDED.updated_at",
+                accountId, desired, state, failureCode, "FAILED".equals(state) ? 1 : 0, now);
+    }
+
+    private String providerSyncState(UUID accountId) {
+        List<String> rows = jdbc.queryForList("SELECT state FROM account_provider_sync WHERE user_identity_id = ?", String.class, accountId);
+        return rows.isEmpty() ? null : rows.get(0);
+    }
+
+    private boolean openSuspension(UUID accountId) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS (SELECT 1 FROM account_suspension WHERE user_identity_id = ? AND reinstated_at IS NULL)", Boolean.class, accountId));
+    }
+
+    /** Enabled at the provider only while the account's link is ACTIVE and no suspension is open. Computed from the database, never from memory. */
+    private boolean desiredEnabled(UUID accountId) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS (SELECT 1 FROM identity_link WHERE user_identity_id = ? AND status = 'ACTIVE') "
+                + "AND NOT EXISTS (SELECT 1 FROM account_suspension WHERE user_identity_id = ? AND reinstated_at IS NULL)", Boolean.class, accountId, accountId));
+    }
+
+    /** The subject of the account's latest link of any status (a revoked person's provider account is still addressed by it, to disable it). */
+    private String anySubject(UUID accountId) {
+        List<String> rows = jdbc.queryForList("SELECT subject FROM identity_link WHERE user_identity_id = ? ORDER BY (status = 'ACTIVE') DESC, created_at DESC LIMIT 1", String.class, accountId);
+        return rows.isEmpty() ? null : rows.get(0);
+    }
+
+    private static String requiredReason(String reason) {
+        String trimmed = reason == null ? "" : reason.trim();
+        if (trimmed.isEmpty() || trimmed.length() > 200) throw new ValidationFailedException("reason", "Enter a reason of at most 200 characters.");
+        return trimmed;
     }
 
     // ---- shared -------------------------------------------------------------------------------------------------------
@@ -395,7 +612,7 @@ public class EmployeeAccessService {
         if (caller.role() != Role.ADMIN) refuse(caller, employeeId, action, Refusal.NOT_ADMIN);    // before any lookup: nothing about the target leaks
         Account account = jdbc.query(ACCOUNT_SQL, (rs, n) -> account(rs), employeeId).stream().findFirst()
                 .orElseThrow(() -> new NotFoundException("Employee not found."));
-        if (account.role() != Role.EMPLOYEE && mustBeEmployee) refuse(caller, employeeId, action, Refusal.TARGET_NOT_EMPLOYEE);
+        if (!invitable(account.role()) && mustBeEmployee) refuse(caller, employeeId, action, Refusal.TARGET_NOT_EMPLOYEE);
         return account;
     }
 

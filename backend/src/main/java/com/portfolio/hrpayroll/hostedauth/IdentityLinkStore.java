@@ -27,10 +27,11 @@ public class IdentityLinkStore {
         return id;
     }
 
-    /** The ACTIVE link for a provider identity, only if its account is active. Empty for an unknown, revoked or inactive identity. */
+    /** The ACTIVE link for a provider identity, only if its account is active and not suspended. Empty for an unknown, revoked, suspended or inactive identity. */
     public java.util.Optional<UUID> findActive(String issuer, String subject) {
         return jdbc.query("SELECT l.id FROM identity_link l JOIN user_identity u ON u.id = l.user_identity_id "
-                + "WHERE l.issuer = ? AND l.subject = ? AND l.status = 'ACTIVE' AND u.active",
+                + "WHERE l.issuer = ? AND l.subject = ? AND l.status = 'ACTIVE' AND u.active"
+                + " AND NOT EXISTS (SELECT 1 FROM account_suspension sp WHERE sp.user_identity_id = u.id AND sp.reinstated_at IS NULL)",
                 (rs, n) -> rs.getObject("id", UUID.class), issuer, subject).stream().findFirst();
     }
 

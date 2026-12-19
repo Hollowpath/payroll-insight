@@ -99,6 +99,11 @@ export const api = {
   myContributionHistory: () => request<ContributionHistoryView>('/me/contribution-history'),
   declareContributionHistory: (id: string, body: Record<string, unknown>) =>
     request<ContributionHistoryView>(`/employees/${id}/contribution-history`, { method: 'POST', ...json(body) }),
+  /** Reversible: ends every application session at once and blocks sign-in until reinstated. Employment and payroll records are not changed. */
+  suspendEmployeeAccess: (id: string, reason: string) => request<EmployeeAccess>(`/employees/${id}/access/suspend`, { method: 'POST', ...json({ reason }) }),
+  reinstateEmployeeAccess: (id: string, reason: string) => request<EmployeeAccess>(`/employees/${id}/access/reinstate`, { method: 'POST', ...json({ reason }) }),
+  resetEmployeePassword: (id: string) => request<EmployeeAccess>(`/employees/${id}/access/reset-password`, { method: 'POST', ...json({}) }),
+  reconcileEmployeeAccess: (id: string) => request<EmployeeAccess>(`/employees/${id}/access/reconcile`, { method: 'POST', ...json({}) }),
   myClassification: () => request<ClassificationView>('/me/classification'),
   classification: (id: string) => request<ClassificationView>(`/employees/${id}/classification`),
   declareClassification: (id: string, body: Record<string, unknown>) =>

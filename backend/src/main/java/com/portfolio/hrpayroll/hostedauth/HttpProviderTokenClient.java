@@ -48,7 +48,8 @@ public class HttpProviderTokenClient implements ProviderTokenClient {
             if (body == null) throw new ProviderException("token-endpoint-refused");
             Map<String, Object> json = JSONObjectUtils.parse(new String(body, StandardCharsets.UTF_8));
             String refresh = json.get("refresh_token") instanceof String r && !r.isBlank() ? r : null;
-            if (json.get("id_token") instanceof String idToken && !idToken.isBlank()) return new ProviderTokens(idToken, refresh);   // the access token is dropped here
+            String access = json.get("access_token") instanceof String a && !a.isBlank() ? a : null;
+            if (json.get("id_token") instanceof String idToken && !idToken.isBlank()) return new ProviderTokens(idToken, refresh, access);   // the caller drops the access token unless this was a step-up
             throw new ProviderException("no-id-token");
         } catch (ProviderException e) {
             throw e;

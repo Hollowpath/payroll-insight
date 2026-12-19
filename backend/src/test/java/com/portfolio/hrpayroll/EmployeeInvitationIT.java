@@ -547,14 +547,10 @@ class EmployeeInvitationIT extends IntegrationTestBase {
         assertThat(PROVIDER.sentTo).hasSize((int) sentBefore);
         assertThat(roleOf(employeeA)).as("nothing was revoked").isEqualTo("EMPLOYEE");
 
-        // The Admin cannot manage the Payroll Officer's access here: that stays an operator step. The refusal is audited.
-        assertThat(accessOf(admin, officerEmployee).get("status").asText()).isEqualTo("NOT_APPLICABLE");
-        assertThat(status(unsafe("/api/employees/" + officerEmployee + "/access/invitation", admin, Map.of()))).isEqualTo(403);
-        assertThat(status(unsafe("/api/employees/" + officerEmployee + "/access/revoke", admin, Map.of("reason", "not allowed")))).isEqualTo(403);
+        // The Payroll Officer is managed here like an Employee (an operator-linked Officer shows as Active, with no invitation row); the caller checks above still hold.
+        assertThat(accessOf(admin, officerEmployee).get("status").asText()).isEqualTo("ACTIVE");
         assertThat(PROVIDER.sentTo).hasSize((int) sentBefore);
         assertThat(roleOf(officer)).isEqualTo("PAYROLL_OFFICER");
-        assertThat(OWNER_JDBC.queryForList("SELECT summary::text FROM audit_event WHERE action = 'EMPLOYEE_ACCESS_REFUSED'", String.class))
-                .anyMatch(s -> s.contains("TARGET_NOT_EMPLOYEE"));
 
         // Disabled invitations: the service refuses before touching anything.
         EmployeeAccessService off = new EmployeeAccessService(jdbc, new TransactionTemplate(txManager), auditService, new IdentityLinkStore(jdbc, new OperationalClock(CLOCK)),

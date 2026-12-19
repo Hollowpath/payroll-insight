@@ -178,12 +178,78 @@ describe('Employee sign-in access (hosted, Admin)', () => {
     expect(panel.queryByRole('button', { name: 'Send invitation' })).not.toBeInTheDocument();
   });
 
-  it('is not shown for an Officer record', async () => {
+  it('is shown for a Payroll Officer record too, and never for the Admin (who has no employee record)', async () => {
     const calls = base(() => ({ status: 200, body: access() }), { 'GET /api/employees/e2': () => ({ status: 200, body: { ...employeeView, role: 'PAYROLL_OFFICER' } }) });
     open();
-    await screen.findByRole('heading', { name: 'Synthetic Employee' });
-    expect(screen.queryByRole('region', { name: 'Sign-in access' })).not.toBeInTheDocument();
-    expect(count(calls, 'GET /api/employees/e2/access')).toBe(0);
+    const panel = await section();
+    expect(await panel.findByTestId('access-status')).toHaveTextContent('Not invited');
+    expect(panel.getByRole('button', { name: 'Send invitation' })).toBeEnabled();
+    expect(count(calls, 'GET /api/employees/e2/access')).toBe(1);
+  });
+
+  it('suspends only after a reason, calls it reversible, and then offers reinstatement and revocation', async () => {
+    let state = access({ status: 'ACTIVE', canRevoke: true, canSuspend: true, canResetPassword: true, canInvite: false, acceptedAt: '2026-12-02T01:00:00Z', sentAt: '2026-12-01T01:00:00Z', providerSync: 'IN_SYNC' });
+    const calls = base(() => ({ status: 200, body: state }), {
+      'POST /api/employees/e2/access/suspend': () => { state = { ...state, status: 'SUSPENDED', canSuspend: false, canReinstate: true, canResetPassword: false }; return { status: 200, body: state }; },
+    });
+    const user = open();
+    const panel = await section();
+    expect(await panel.findByTestId('access-status')).toHaveTextContent('Active');
+    await user.click(panel.getByRole('button', { name: 'Suspend access' }));
+    expect(panel.getByText(/blocks sign-in until you reinstate access/i)).toBeInTheDocument();
+    await user.click(panel.getByRole('button', { name: 'Confirm suspend access' }));
+    expect(await panel.findByText('A reason is required.')).toBeInTheDocument();
+    expect(count(calls, 'POST /api/employees/e2/access/suspend')).toBe(0);
+    await user.type(panel.getByLabelText('Reason for suspending access'), 'Under investigation');
+    await user.click(panel.getByRole('button', { name: 'Confirm suspend access' }));
+    await waitFor(() => expect(panel.getByTestId('access-status')).toHaveTextContent('Suspended'));
+    expect(JSON.parse(only(calls, 'POST /api/employees/e2/access/suspend')[0].body ?? '{}')).toEqual({ reason: 'Under investigation' });
+    expect(panel.getByText(/you can reinstate access later/i)).toBeInTheDocument();
+    expect(panel.getByRole('button', { name: 'Reinstate access' })).toBeEnabled();
+    expect(panel.getByRole('button', { name: 'Revoke access' })).toBeEnabled();
+    expect(panel.queryByRole('button', { name: 'Suspend access' })).not.toBeInTheDocument();
+    expect(panel.queryByRole('button', { name: 'Send password reset' })).not.toBeInTheDocument();
+  });
+
+  it('reinstates with a reason and returns to Active, with no restored sessions promised', async () => {
+    let state = access({ status: 'SUSPENDED', canRevoke: true, canReinstate: true, canInvite: false, acceptedAt: '2026-12-02T01:00:00Z', sentAt: '2026-12-01T01:00:00Z' });
+    const calls = base(() => ({ status: 200, body: state }), {
+      'POST /api/employees/e2/access/reinstate': () => { state = { ...state, status: 'ACTIVE', canReinstate: false, canSuspend: true }; return { status: 200, body: state }; },
+    });
+    const user = open();
+    const panel = await section();
+    expect(await panel.findByTestId('access-status')).toHaveTextContent('Suspended');
+    await user.click(panel.getByRole('button', { name: 'Reinstate access' }));
+    expect(panel.getByText(/earlier sessions do not come back/i)).toBeInTheDocument();
+    await user.type(panel.getByLabelText('Reason for reinstating access'), 'Cleared');
+    await user.click(panel.getByRole('button', { name: 'Confirm reinstate access' }));
+    await waitFor(() => expect(panel.getByTestId('access-status')).toHaveTextContent('Active'));
+    expect(JSON.parse(only(calls, 'POST /api/employees/e2/access/reinstate')[0].body ?? '{}')).toEqual({ reason: 'Cleared' });
+  });
+
+  it('says the application already enforces a decision when the provider is behind, and re-checks on request', async () => {
+    let state = access({ status: 'SUSPENDED', canRevoke: true, canReinstate: true, canInvite: false, acceptedAt: '2026-12-02T01:00:00Z', providerSync: 'FAILED' });
+    const calls = base(() => ({ status: 200, body: state }), {
+      'POST /api/employees/e2/access/reconcile': () => { state = { ...state, providerSync: 'IN_SYNC' }; return { status: 200, body: state }; },
+    });
+    const user = open();
+    const panel = await section();
+    expect(await panel.findByText(/The application already enforces the decision above/)).toBeInTheDocument();
+    await user.click(panel.getByRole('button', { name: 'Re-check sign-in provider' }));
+    await waitFor(() => expect(panel.queryByText(/already enforces the decision above/)).not.toBeInTheDocument());
+    expect(count(calls, 'POST /api/employees/e2/access/reconcile')).toBe(1);
+    expect(panel.queryByRole('button', { name: 'Re-check sign-in provider' })).not.toBeInTheDocument();
+  });
+
+  it('starts a password reset for an active person and tells the Admin where the code goes', async () => {
+    const calls = base(() => ({ status: 200, body: access({ status: 'ACTIVE', canRevoke: true, canSuspend: true, canResetPassword: true, canInvite: false, acceptedAt: '2026-12-02T01:00:00Z' }) }), {
+      'POST /api/employees/e2/access/reset-password': () => ({ status: 200, body: access({ status: 'ACTIVE', canRevoke: true, canSuspend: true, canResetPassword: true, canInvite: false, acceptedAt: '2026-12-02T01:00:00Z' }) }),
+    });
+    const user = open();
+    const panel = await section();
+    await user.click(await panel.findByRole('button', { name: 'Send password reset' }));
+    expect(await panel.findByText(/sends a code to the person’s verified email/)).toBeInTheDocument();
+    expect(count(calls, 'POST /api/employees/e2/access/reset-password')).toBe(1);
   });
 
   it('is not shown, and nothing is requested, in local mode', async () => {

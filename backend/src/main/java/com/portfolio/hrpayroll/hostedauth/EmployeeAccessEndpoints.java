@@ -67,6 +67,37 @@ public class EmployeeAccessEndpoints {
         }
     }
 
+    @PostMapping("/suspend")
+    public ResponseEntity<?> suspend(@AuthenticationPrincipal AppPrincipal caller, @PathVariable UUID employeeId, @RequestBody(required = false) RevokeRequest request) {
+        return run(() -> access.suspend(caller, employeeId, request == null ? null : request.reason()));
+    }
+
+    @PostMapping("/reinstate")
+    public ResponseEntity<?> reinstate(@AuthenticationPrincipal AppPrincipal caller, @PathVariable UUID employeeId, @RequestBody(required = false) RevokeRequest request) {
+        return run(() -> access.reinstate(caller, employeeId, request == null ? null : request.reason()));
+    }
+
+    @PostMapping("/reset-password")
+    public ResponseEntity<?> resetPassword(@AuthenticationPrincipal AppPrincipal caller, @PathVariable UUID employeeId) {
+        return run(() -> access.resetPassword(caller, employeeId));
+    }
+
+    @PostMapping("/reconcile")
+    public ResponseEntity<?> reconcile(@AuthenticationPrincipal AppPrincipal caller, @PathVariable UUID employeeId) {
+        return run(() -> access.reconcile(caller, employeeId));
+    }
+
+    private ResponseEntity<?> run(java.util.function.Supplier<EmployeeAccessService.AccessView> action) {
+        try {
+            return ok(action.get());
+        } catch (EmployeeAccessService.Refused e) {
+            return forbidden();
+        } catch (EmployeeAccessService.ProviderStepFailed e) {
+            return ResponseEntity.status(HttpStatus.BAD_GATEWAY).header(HttpHeaders.CACHE_CONTROL, "no-store")
+                    .body(GlobalExceptionHandler.problem(HttpStatus.BAD_GATEWAY, "Sign-in provider step failed", e.failure().message(), null));
+        }
+    }
+
     private static ResponseEntity<?> ok(EmployeeAccessService.AccessView view) {
         return ResponseEntity.ok().header(HttpHeaders.CACHE_CONTROL, "no-store").body(view);
     }

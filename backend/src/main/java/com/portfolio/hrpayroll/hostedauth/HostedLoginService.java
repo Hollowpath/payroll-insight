@@ -36,6 +36,7 @@ public class HostedLoginService {
     private final IdentityLinkStore links;
     private final ProviderTokenClient provider;
     private final IdTokenValidator validator;
+    private StepUpTokens stepUpTokens;                     // null unless login-email changes are enabled
     private final RefreshTokenRevoker revoker;
 
     public HostedLoginService(HostedAuthSettings settings, LoginTransactionStore transactions, HostedSessions sessions,
@@ -54,11 +55,29 @@ public class HostedLoginService {
         this.validator = validator;
     }
 
+    /** Enables the step-up sign-in's token hand-off (hosted wiring only). */
+    public HostedLoginService withStepUp(StepUpTokens tokens) {
+        this.stepUpTokens = tokens;
+        return this;
+    }
+
+    /** The one return path a step-up sign-in uses; the access token is kept only when the sign-in returns here. */
+    public static final String STEP_UP_RETURN = "/account/email";
+    static final String STEP_UP_SCOPE = "aws.cognito.signin.user.admin";
+
     public Started start(String requestedReturnPath) {
-        LoginTransactionStore.Started tx = transactions.start(ReturnPaths.sanitize(requestedReturnPath));
+        return start(requestedReturnPath, false);
+    }
+
+    /**
+     * @param stepUp asks the provider for the extra scope that lets the signed-in holder confirm a new login address with their own token
+     *               (see {@link StepUpTokens}). It is honoured only with the fixed return path, so it cannot be attached to an ordinary sign-in.
+     */
+    public Started start(String requestedReturnPath, boolean stepUp) {
+        LoginTransactionStore.Started tx = transactions.start(stepUp ? STEP_UP_RETURN : ReturnPaths.sanitize(requestedReturnPath));
         String challenge = Base64.getUrlEncoder().withoutPadding().encodeToString(sha256(verifier(tx.id()).getBytes(StandardCharsets.US_ASCII)));
         String url = settings.authorizeEndpoint() + (settings.authorizeEndpoint().getQuery() == null ? "?" : "&")
-                + "response_type=code&scope=openid&client_id=" + enc(settings.clientId()) + "&redirect_uri=" + enc(settings.redirectUri().toString())
+                + "response_type=code&scope=openid" + (stepUp ? "%20" + STEP_UP_SCOPE : "") + "&client_id=" + enc(settings.clientId()) + "&redirect_uri=" + enc(settings.redirectUri().toString())
                 + "&state=" + enc(tx.rawState()) + "&nonce=" + enc(tx.nonce()) + "&code_challenge=" + enc(challenge) + "&code_challenge_method=S256";
         return new Started(URI.create(url), tx.rawBinder());
     }
@@ -85,13 +104,13 @@ public class HostedLoginService {
             return fail("exchange");
         }
         try {
-            return complete(tx.get(), tokens.idToken());
+            return complete(tx.get(), tokens.idToken(), tokens.accessToken());
         } finally {
             revokeQuietly(tokens.refreshToken());     // after the session decision, so it can never delay or block issuance
         }
     }
 
-    private Outcome complete(LoginTransactionStore.Consumed tx, String idToken) {
+    private Outcome complete(LoginTransactionStore.Consumed tx, String idToken, String accessToken) {
         // 4. Validate the ID token (signature from the configured provider's keys, issuer, audience, expiry, nonce, type) ...
         String subject;
         try {
@@ -114,6 +133,7 @@ public class HostedLoginService {
         }
         if (issued.isEmpty()) return fail("session-refused");
         String path = ReturnPaths.sanitize(tx.returnPath());    // validated again after the round trip
+        if (stepUpTokens != null && STEP_UP_RETURN.equals(path)) stepUpTokens.hold(issued.get().sessionId(), accessToken);   // only a deliberate step-up keeps the token
         log.info("hosted login: session issued");
         return new SignedIn(issued.get().cookieValue(), CsrfTokens.forSession(settings.csrfKey(), issued.get().sessionId()), path);
     }

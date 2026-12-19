@@ -8,6 +8,7 @@ const statusText: Record<AccessStatus, string> = {
   NOT_INVITED: 'Not invited',
   PENDING: 'Invitation pending',
   ACTIVE: 'Active',
+  SUSPENDED: 'Suspended',
   REVOKED: 'Revoked',
 };
 
@@ -16,14 +17,15 @@ const badgeClass: Record<AccessStatus, string> = {
   NOT_INVITED: 'badge',
   PENDING: 'badge badge-incomplete',
   ACTIVE: 'badge badge-supported',
+  SUSPENDED: 'badge badge-incomplete',
   REVOKED: 'badge badge-unsupported',
 };
 
 const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : null);
 
 /**
- * Hosted mode, Admin only, Employee records only: invite or re-send the invitation, see whether access is pending, active or revoked,
- * and revoke it. The last working day is a separate fact on the employee record and never changes access. No address, provider
+ * Hosted mode, Admin only, Employee and Payroll Officer records: invite or re-send the invitation, see whether access is pending, active,
+ * suspended or revoked, suspend and reinstate it (reversible), or revoke it (permanent). The last working day is a separate fact on the employee record and never changes access. No address, provider
  * identity or password is shown here: the person chooses their own password from the provider's invitation message.
  */
 export function EmployeeAccessSection({ employeeId }: { employeeId: string }) {
@@ -32,7 +34,8 @@ export function EmployeeAccessSection({ employeeId }: { employeeId: string }) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
-  const [revoking, setRevoking] = useState(false);
+  type Mode = 'revoke' | 'suspend' | 'reinstate';
+  const [mode, setMode] = useState<Mode | null>(null);
   const [cancelling, setCancelling] = useState(false);
   const [reason, setReason] = useState('');
   const [reasonError, setReasonError] = useState<string | null>(null);
@@ -70,8 +73,21 @@ export function EmployeeAccessSection({ employeeId }: { employeeId: string }) {
     }
   }
 
-  async function revoke(e: FormEvent) {
+  const modeText: Record<Mode, { label: string; confirm: string; busy: string; done: string; failed: string }> = {
+    revoke: { label: 'Reason for revoking access', confirm: 'Confirm revoke access', busy: 'Revoking…', done: 'Access revoked. Every signed-in session for this person has ended.', failed: 'Access could not be revoked.' },
+    suspend: { label: 'Reason for suspending access', confirm: 'Confirm suspend access', busy: 'Suspending…', done: 'Access suspended. Every signed-in session for this person has ended; you can reinstate access later.', failed: 'Access could not be suspended.' },
+    reinstate: { label: 'Reason for reinstating access', confirm: 'Confirm reinstate access', busy: 'Reinstating…', done: 'Access reinstated. The person can sign in again, with a new session.', failed: 'Access could not be reinstated.' },
+  };
+
+  function closeForm() {
+    setMode(null);
+    setReason('');
+    setReasonError(null);
+  }
+
+  async function submitReason(e: FormEvent) {
     e.preventDefault();
+    if (!mode) return;
     if (!reason.trim()) {
       setReasonError('A reason is required.');
       return;
@@ -81,12 +97,26 @@ export function EmployeeAccessSection({ employeeId }: { employeeId: string }) {
     setMessage(null);
     setProblem(null);
     try {
-      setOverride(await api.revokeEmployeeAccess(employeeId, reason.trim()));
-      setRevoking(false);
-      setReason('');
-      setMessage('Access revoked. Every signed-in session for this person has ended.');
+      const call = mode === 'revoke' ? api.revokeEmployeeAccess : mode === 'suspend' ? api.suspendEmployeeAccess : api.reinstateEmployeeAccess;
+      setOverride(await call(employeeId, reason.trim()));
+      setMessage(modeText[mode].done);
+      closeForm();
     } catch (err) {
-      setProblem(err instanceof ApiError ? err.message : 'Access could not be revoked.');
+      setProblem(err instanceof ApiError ? err.message : modeText[mode].failed);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function simple(call: () => Promise<EmployeeAccess>, done: string, failed: string) {
+    setBusy(true);
+    setMessage(null);
+    setProblem(null);
+    try {
+      setOverride(await call());
+      setMessage(done);
+    } catch (err) {
+      setProblem(err instanceof ApiError ? err.message : failed);
     } finally {
       setBusy(false);
     }
@@ -121,6 +151,18 @@ export function EmployeeAccessSection({ employeeId }: { employeeId: string }) {
           {view.status === 'NOT_INVITED' && !view.invitationsEnabled && (
             <p className="muted">Invitations are not enabled in this environment.</p>
           )}
+          {view.status === 'SUSPENDED' && (
+            <p className="muted">
+              Access is suspended: the person cannot sign in and every session has ended. Employment and payroll records are unchanged.
+              Reinstating restores sign-in; revoking is permanent.
+            </p>
+          )}
+          {(view.providerSync === 'FAILED' || view.providerSync === 'PENDING') && (
+            <p role="alert" className="state state-error">
+              The sign-in provider has not been brought up to date yet. The application already enforces the decision above.
+              Use “Re-check sign-in provider” to retry.
+            </p>
+          )}
           {view.status === 'REVOKED' && (
             <p className="muted">Access was revoked. Employment and payroll records are unchanged. Revocation is final: a new invitation cannot be sent.</p>
           )}
@@ -149,7 +191,7 @@ export function EmployeeAccessSection({ employeeId }: { employeeId: string }) {
             </p>
           )}
 
-          {!revoking && !cancelling && (
+          {!mode && !cancelling && (
             <div className="actions">
               {view.invitationsEnabled && (view.status === 'NOT_INVITED' || view.status === 'PENDING') && (
                 <button type="button" className="button primary" disabled={!view.canInvite || busy} onClick={send}>
@@ -159,8 +201,26 @@ export function EmployeeAccessSection({ employeeId }: { employeeId: string }) {
               {view.canCancel && (
                 <button type="button" className="button" disabled={busy} onClick={() => setCancelling(true)}>Cancel invitation</button>
               )}
+              {view.canSuspend && (
+                <button type="button" className="button" disabled={busy} onClick={() => setMode('suspend')}>Suspend access</button>
+              )}
+              {view.canReinstate && (
+                <button type="button" className="button primary" disabled={busy} onClick={() => setMode('reinstate')}>Reinstate access</button>
+              )}
+              {view.canResetPassword && (
+                <button type="button" className="button" disabled={busy}
+                  onClick={() => simple(() => api.resetEmployeePassword(employeeId), 'Password reset started. The sign-in provider sends a code to the person’s verified email.', 'The password reset could not be started.')}>
+                  Send password reset
+                </button>
+              )}
+              {(view.providerSync === 'FAILED' || view.providerSync === 'PENDING') && (
+                <button type="button" className="button" disabled={busy}
+                  onClick={() => simple(() => api.reconcileEmployeeAccess(employeeId), 'The sign-in provider is up to date.', 'The sign-in provider could not be re-checked.')}>
+                  Re-check sign-in provider
+                </button>
+              )}
               {view.canRevoke && !view.canCancel && (
-                <button type="button" className="button" disabled={busy} onClick={() => setRevoking(true)}>Revoke access</button>
+                <button type="button" className="button" disabled={busy} onClick={() => setMode('revoke')}>Revoke access</button>
               )}
             </div>
           )}
@@ -178,20 +238,21 @@ export function EmployeeAccessSection({ employeeId }: { employeeId: string }) {
             </div>
           )}
 
-          {revoking && (
-            <form onSubmit={revoke} noValidate>
+          {mode && (
+            <form onSubmit={submitReason} noValidate>
               <p className="warning">
-                This ends every signed-in session for this person at once. Their employment, pay and payslip records are not changed, and
-                recording a last working day does not change access.
+                {mode === 'revoke' && 'This permanently ends every signed-in session for this person at once, and access can never be restored. Their employment, pay and payslip records are not changed, and recording a last working day does not change access.'}
+                {mode === 'suspend' && 'This ends every signed-in session for this person at once and blocks sign-in until you reinstate access. Their employment, pay and payslip records are not changed.'}
+                {mode === 'reinstate' && 'This lets the person sign in again. Their earlier sessions do not come back; they sign in afresh.'}
               </p>
               <div className="field">
-                <label htmlFor="revoke-reason">Reason for revoking access</label>
+                <label htmlFor="revoke-reason">{modeText[mode].label}</label>
                 <input id="revoke-reason" maxLength={200} value={reason} onChange={(e) => setReason(e.target.value)} />
                 {reasonError && <small role="alert" className="field-error">{reasonError}</small>}
               </div>
               <div className="actions">
-                <button type="submit" className="button primary" disabled={busy}>{busy ? 'Revoking…' : 'Confirm revoke access'}</button>
-                <button type="button" className="button" disabled={busy} onClick={() => { setRevoking(false); setReason(''); setReasonError(null); }}>Cancel</button>
+                <button type="submit" className="button primary" disabled={busy}>{busy ? modeText[mode].busy : modeText[mode].confirm}</button>
+                <button type="button" className="button" disabled={busy} onClick={closeForm}>Cancel</button>
               </div>
             </form>
           )}

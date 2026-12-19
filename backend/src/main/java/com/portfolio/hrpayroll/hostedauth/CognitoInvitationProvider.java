@@ -12,6 +12,15 @@ import software.amazon.awssdk.services.cognitoidentityprovider.model.AdminCreate
 import software.amazon.awssdk.services.cognitoidentityprovider.model.AdminCreateUserResponse;
 import software.amazon.awssdk.services.cognitoidentityprovider.model.AdminDeleteUserRequest;
 import software.amazon.awssdk.services.cognitoidentityprovider.model.AdminGetUserRequest;
+import software.amazon.awssdk.services.cognitoidentityprovider.model.AdminDisableUserRequest;
+import software.amazon.awssdk.services.cognitoidentityprovider.model.AdminEnableUserRequest;
+import software.amazon.awssdk.services.cognitoidentityprovider.model.AdminResetUserPasswordRequest;
+import software.amazon.awssdk.services.cognitoidentityprovider.model.AdminUpdateUserAttributesRequest;
+import software.amazon.awssdk.services.cognitoidentityprovider.model.AdminUserGlobalSignOutRequest;
+import software.amazon.awssdk.services.cognitoidentityprovider.model.AliasExistsException;
+import software.amazon.awssdk.services.cognitoidentityprovider.model.CodeMismatchException;
+import software.amazon.awssdk.services.cognitoidentityprovider.model.ExpiredCodeException;
+import software.amazon.awssdk.services.cognitoidentityprovider.model.VerifyUserAttributeRequest;
 import software.amazon.awssdk.services.cognitoidentityprovider.model.AdminGetUserResponse;
 import software.amazon.awssdk.services.cognitoidentityprovider.model.AttributeType;
 import software.amazon.awssdk.services.cognitoidentityprovider.model.CodeDeliveryFailureException;
@@ -40,7 +49,7 @@ import software.amazon.awssdk.services.cognitoidentityprovider.model.UsernameExi
  * expiry. One attempt per call (no SDK retries): the caller decides whether to retry. A failure becomes a fixed code; the SDK
  * exception (which can carry service text and the address) is not kept or logged.
  */
-public class CognitoInvitationProvider implements EmployeeInvitationProvider, AutoCloseable {
+public class CognitoInvitationProvider implements EmployeeInvitationProvider, AccountProvider, AutoCloseable {
     private final CognitoIdentityProviderClient client;
     private final String userPoolId;
 
@@ -113,6 +122,88 @@ public class CognitoInvitationProvider implements EmployeeInvitationProvider, Au
             return true;
         } catch (ProviderFailure e) {
             throw e;
+        } catch (RuntimeException e) {
+            throw classify(e);
+        }
+    }
+
+    // ---- AccountProvider: an existing person's account, always by subject ---------------------------------------------------
+
+    @Override
+    public Account describe(String subject) throws ProviderFailure {
+        try {
+            AdminGetUserResponse u = client.adminGetUser(AdminGetUserRequest.builder().userPoolId(userPoolId).username(subject).build());
+            String email = u.userAttributes().stream().filter(a -> "email".equals(a.name())).map(AttributeType::value).findFirst().orElse(null);
+            boolean verified = u.userAttributes().stream().anyMatch(a -> "email_verified".equals(a.name()) && "true".equalsIgnoreCase(a.value()));
+            if (!invited(u.userAttributes()).subject().equals(subject)) throw new ProviderFailure(Failure.IDENTITY_MISMATCH);
+            return new Account(true, Boolean.TRUE.equals(u.enabled()), String.valueOf(u.userStatus()), email, verified);
+        } catch (UserNotFoundException gone) {
+            return new Account(false, false, null, null, false);
+        } catch (ProviderFailure e) {
+            throw e;
+        } catch (RuntimeException e) {
+            throw classify(e);
+        }
+    }
+
+    @Override
+    public void setEnabled(String subject, boolean enabled) throws ProviderFailure {
+        try {
+            if (enabled) client.adminEnableUser(AdminEnableUserRequest.builder().userPoolId(userPoolId).username(subject).build());
+            else client.adminDisableUser(AdminDisableUserRequest.builder().userPoolId(userPoolId).username(subject).build());
+        } catch (UserNotFoundException gone) {
+            throw new ProviderFailure(Failure.PROVIDER_ACCOUNT_MISSING);
+        } catch (RuntimeException e) {
+            throw classify(e);
+        }
+    }
+
+    @Override
+    public void signOutEverywhere(String subject) throws ProviderFailure {
+        try {
+            client.adminUserGlobalSignOut(AdminUserGlobalSignOutRequest.builder().userPoolId(userPoolId).username(subject).build());
+        } catch (UserNotFoundException gone) {
+            throw new ProviderFailure(Failure.PROVIDER_ACCOUNT_MISSING);
+        } catch (RuntimeException e) {
+            throw classify(e);
+        }
+    }
+
+    @Override
+    public void resetPassword(String subject) throws ProviderFailure {
+        try {
+            client.adminResetUserPassword(AdminResetUserPasswordRequest.builder().userPoolId(userPoolId).username(subject).build());
+        } catch (UserNotFoundException gone) {
+            throw new ProviderFailure(Failure.PROVIDER_ACCOUNT_MISSING);
+        } catch (UnsupportedUserStateException e) {
+            throw new ProviderFailure(Failure.NOT_PENDING);
+        } catch (RuntimeException e) {
+            throw classify(e);
+        }
+    }
+
+    @Override
+    public void requestEmailChange(String subject, String newEmail) throws ProviderFailure {
+        try {
+            // email_verified is deliberately NOT sent: the pool's verify-before-update setting makes the provider hold the change until the
+            // holder confirms the code it sends to the new address.
+            client.adminUpdateUserAttributes(AdminUpdateUserAttributesRequest.builder().userPoolId(userPoolId).username(subject)
+                    .userAttributes(List.of(attribute("email", newEmail))).build());
+        } catch (AliasExistsException | UsernameExistsException taken) {
+            throw new ProviderFailure(Failure.ADDRESS_IN_USE);
+        } catch (UserNotFoundException gone) {
+            throw new ProviderFailure(Failure.PROVIDER_ACCOUNT_MISSING);
+        } catch (RuntimeException e) {
+            throw classify(e);
+        }
+    }
+
+    @Override
+    public void confirmEmail(String accessToken, String code) throws ProviderFailure {
+        try {
+            client.verifyUserAttribute(VerifyUserAttributeRequest.builder().accessToken(accessToken).attributeName("email").code(code).build());
+        } catch (CodeMismatchException | ExpiredCodeException bad) {
+            throw new ProviderFailure(Failure.CODE_INVALID);
         } catch (RuntimeException e) {
             throw classify(e);
         }

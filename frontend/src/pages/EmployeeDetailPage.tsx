@@ -314,7 +314,7 @@ function AdminDetail({ initial }: { initial: AdminEmployeeView }) {
       <Declarations d={view.declarations} support={view.payrollSupport} />
       <SalaryHistory rows={view.salaryHistory} />
       <AddSalaryForm employeeId={view.id} onAdded={setView} />
-      {hosted && view.role === 'EMPLOYEE' && <EmployeeAccessSection employeeId={view.id} />}
+      {hosted && (view.role === 'EMPLOYEE' || view.role === 'PAYROLL_OFFICER') && <EmployeeAccessSection employeeId={view.id} />}
       <PayrollDeclarationsSection employeeId={view.id} canEdit />
       <ClassificationSection employeeId={view.id} canEdit />
       <AuditList employeeId={view.id} refreshKey={`${view.version}-${view.salaryHistory.length}`} />

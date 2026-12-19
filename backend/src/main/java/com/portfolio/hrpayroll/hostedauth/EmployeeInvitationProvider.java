@@ -33,7 +33,15 @@ public interface EmployeeInvitationProvider {
         /** Set by the service: access was revoked while this send was in flight; nothing was linked. */
         ACCESS_REVOKED("Access was revoked while the invitation was being sent. Nothing was linked."),
         /** Set by the service: the login email was edited while this send was in flight; the person it reached was not linked. */
-        RECIPIENT_CHANGED("The login email was changed while the invitation was being sent. Nothing was linked; send the invitation again.");
+        RECIPIENT_CHANGED("The login email was changed while the invitation was being sent. Nothing was linked; send the invitation again."),
+        /** The new login address is already used by another account at the provider. */
+        ADDRESS_IN_USE("That address is already in use at the sign-in provider."),
+        /** The verification code was wrong, expired or already used. */
+        CODE_INVALID("The verification code is wrong or has expired."),
+        /** The provider did not confirm the change that the application expected. */
+        NOT_CONFIRMED("The sign-in provider has not confirmed the change yet."),
+        /** No provider connection is configured for account changes in this environment. */
+        NOT_CONFIGURED("The sign-in provider is not configured for account changes here. The application still blocks the account.");
 
         private final String message;
         Failure(String message) { this.message = message; }

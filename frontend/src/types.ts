@@ -676,7 +676,7 @@ export interface GlossaryStatus {
 }
 
 /** The Admin's view of an Employee's sign-in access (hosted mode). No address, subject or provider text. */
-export type AccessStatus = 'NOT_APPLICABLE' | 'NOT_INVITED' | 'PENDING' | 'ACTIVE' | 'REVOKED';
+export type AccessStatus = 'NOT_APPLICABLE' | 'NOT_INVITED' | 'PENDING' | 'ACTIVE' | 'SUSPENDED' | 'REVOKED';
 
 export interface EmployeeAccess {
   status: AccessStatus;
@@ -695,6 +695,12 @@ export interface EmployeeAccess {
   expiresAt: string | null;
   acceptedAt: string | null;
   attempts: number;
+  /** Suspension is reversible and separate from revocation (which is permanent). */
+  canSuspend?: boolean;
+  canReinstate?: boolean;
+  canResetPassword?: boolean;
+  /** Whether the sign-in provider has been brought into line with the application's decision (the application already enforces it). */
+  providerSync?: 'IN_SYNC' | 'PENDING' | 'FAILED' | null;
 }
 
 // Effective-dated payroll declarations per employee (append-only; "NOT_DECLARED" is a stated unknown, never a value).

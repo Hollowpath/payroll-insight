@@ -36,9 +36,10 @@ public class HostedAuthEndpoints {
     }
 
     @GetMapping("/login")
-    public ResponseEntity<Void> login(@RequestParam(name = "return_path", required = false) String returnPath) {
+    public ResponseEntity<Void> login(@RequestParam(name = "return_path", required = false) String returnPath,
+                                      @RequestParam(name = "step_up", required = false) boolean stepUp) {
         try {
-            HostedLoginService.Started s = service.start(returnPath);
+            HostedLoginService.Started s = service.start(returnPath, stepUp);
             return ResponseEntity.status(HttpStatus.FOUND).header(HttpHeaders.LOCATION, s.authorizationUrl().toString())
                     .header(HttpHeaders.SET_COOKIE, cookie(BINDER_COOKIE, s.binderCookieValue(), "Lax", Duration.ofMinutes(10)).toString())
                     .header(HttpHeaders.CACHE_CONTROL, "no-store").build();
