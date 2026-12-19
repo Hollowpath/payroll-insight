@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The individual checks of verify-accounts.sh (sourced by it; never run alone). Each prints PASS / FAIL / INFO / OBSERVED lines through pass, fail, info and out, which also write the
-# report. Tags Q1..Q8 are the numbered questions of the "Cognito-only verification plan" in docs/hosted-account-management.md; B, I, D, T, R are the harness's own extra checks.
+# report. Tags Q1..Q10 are the numbered questions of the "Cognito-only verification plan" in docs/hosted-account-management.md; B, I, D, T, R are the harness's own extra checks.
 # A check FAILS only where the application's contract (that page) is broken; a provider behaviour the contract does not depend on is recorded as INFO with the error CLASS only.
 # No address, subject, token, authorization code or emailed code is ever passed to pass/fail/info/out.
 
@@ -27,6 +27,12 @@ read_code() { # -> the emailed code in $CODE (from the file VERIFY_CODE_FILE, el
   [[ "$CODE" =~ ^[0-9]{4,8}$ ]] || die "that does not look like a Cognito verification code"
 }
 refresh_grant() { token_post "grant_type=refresh_token&refresh_token=$1"; GRANT_HTTP="$HTTP"; GRANT_ERR="$(resp_error)"; rm -f "$PRIV/resp.json"; }
+baseline_token() { # <tag> <what> : BEFORE any invalidation test, the access token (GetUser) and its refresh token must each be shown to WORK; otherwise nothing is invalidated and the check stops
+  get_user_with "$AT" && pass "$1" "baseline: $2 access token is accepted by Cognito (GetUser, which needs aws.cognito.signin.user.admin) before the test" \
+    || { fail "$1" "baseline failed: $2 access token is not accepted before the test (class $(err_class)); nothing was invalidated, so the result would mean nothing. Sign in again with --step-up and repeat straight away"; return 1; }
+  refresh_grant "$RT"; [ "$GRANT_HTTP" = 200 ] && pass "$1" "baseline: $2 refresh token produces tokens before the test" \
+    || { fail "$1" "baseline failed: $2 refresh token does not produce tokens before the test (HTTP $GRANT_HTTP ${GRANT_ERR:-}); nothing was invalidated"; return 1; }
+}
 get_user_with() { # <access token> -> rc 0 when Cognito still accepts the token
   cog get-user "{\"AccessToken\":\"$1\"}" --query Username --output text >/dev/null; }
 
@@ -133,14 +139,15 @@ check_email_change_confirm() {
   [ "${EMAIL_CHANGE_STARTED:-}" = yes ] || die "start the change first (check email-change-start)"
   local new st lookup
   new="$(plus_addr "$MEMBER_MAIL" "$CHANGE_TAG")"
-  need_token member-stepup
+  need_stepup member
   cog verify-user-attribute "{\"AccessToken\":\"$AT\",\"AttributeName\":\"email\",\"Code\":\"000000\"}" >/dev/null && fail Q2 "a deliberately wrong code was ACCEPTED by VerifyUserAttribute" \
     || info Q2 "a wrong code is refused with class $(err_class), and the change stays pending"
   st="$(user_state "$MEMBER_SUB")"; [ "$(field "$st" 3)" = "$MEMBER_MAIL" ] && pass Q3 "after the wrong code the old address is still the account's address" || fail Q3 "the address changed after a WRONG code"
-  need_token member-stepup
+  need_stepup member
   read_code; printf '%s' "$CODE" > "$PRIV/code.txt"
   if cog verify-user-attribute "{\"AccessToken\":\"$AT\",\"AttributeName\":\"email\",\"Code\":\"$CODE\"}" >/dev/null; then
     pass Q2 "VerifyUserAttribute succeeded with the step-up access token (aws.cognito.signin.user.admin through managed login v2, confidential client, code flow)"
+    [ -n "$RT" ] && pass Q10 "VerifyUserAttribute works with an access token that was issued together with a refresh token to a confidential client (nothing was revoked before the confirmation, as the design requires)"
   else fail Q2 "VerifyUserAttribute was refused with the step-up token (class $(err_class)): the application's confirm step cannot work"; CODE=""; rm -f "$PRIV/code.txt"; return; fi
   CODE=""; rm -f "$PRIV/code.txt"
   st="$(user_state "$MEMBER_SUB")" || { fail Q3 "the member cannot be read afterwards"; return; }
@@ -157,9 +164,9 @@ check_email_change_confirm() {
 # ---- Q5: suspension and reinstatement ----------------------------------------------------------------------------------------------------------------------------
 check_suspend() {
   need_mailboxes; need_state MEMBER_SUB
-  need_token member
+  need_stepup member
   local st
-  get_user_with "$AT" && pass Q5 "baseline: the member's access token works before suspension" || { fail Q5 "baseline failed: the access token is not accepted before suspension ($(err_class))"; return; }
+  baseline_token Q5 "the member's step-up" || return
   awsr cognito-idp admin-disable-user --user-pool-id "$COGNITO_POOL_ID" --username "$MEMBER_SUB" >/dev/null 2>"$PRIV/call.err" && pass Q5 "AdminDisableUser accepted" || { fail Q5 "AdminDisableUser refused (class $(err_class))"; return; }
   rec SUSPENDED yes
   st="$(user_state "$MEMBER_SUB")"; [ "$(field "$st" 1)" = False ] && pass Q5 "the provider account shows Enabled=false" || fail Q5 "the provider account still shows enabled after AdminDisableUser"
@@ -175,8 +182,8 @@ check_reinstate() {
   local st
   awsr cognito-idp admin-enable-user --user-pool-id "$COGNITO_POOL_ID" --username "$MEMBER_SUB" >/dev/null 2>"$PRIV/call.err" && pass Q5 "AdminEnableUser accepted" || { fail Q5 "AdminEnableUser refused (class $(err_class))"; return; }
   st="$(user_state "$MEMBER_SUB")"; [ "$(field "$st" 1)" = True ] && pass Q5 "the provider account shows Enabled=true again" || fail Q5 "the provider account is not enabled after AdminEnableUser"
-  if [ -s "$(tok_file member)" ]; then local rt; rt="$(tok_field member refresh_token)"; refresh_grant "$rt"
-    [ "$GRANT_HTTP" != 200 ] && pass Q5 "earlier tokens never come back: the old refresh token stays dead after reinstatement (HTTP $GRANT_HTTP ${GRANT_ERR:-})" || fail Q5 "the OLD refresh token works again after reinstatement"; fi
+  if [ -s "$(tok_file member-stepup)" ]; then local rt; rt="$(tok_field member-stepup refresh_token)"; refresh_grant "$rt"
+    [ "$GRANT_HTTP" != 200 ] && pass Q5 "earlier tokens never come back: the old refresh token stays dead after reinstatement (HTTP $GRANT_HTTP ${GRANT_ERR:-})" || fail Q5 "the OLD refresh token works again after reinstatement"; rm -f "$(tok_file member-stepup)"; fi
   observe Q5 Q5-signin2 "Does a NEW sign-in as the reinstated member succeed again, on the same account (private window)?"
   rec SUSPENDED no
 }
@@ -213,19 +220,20 @@ check_reset() {
 # ---- Q8 / T: token revocation -----------------------------------------------------------------------------------------------------------------------------------
 check_revoke_endpoint() {
   need_state MEMBER_SUB
-  need_token member
+  need_stepup member
   local rt="$RT" at="$AT"
-  token_post "token=$rt" /oauth2/revoke; [ "$HTTP" = 200 ] && pass Q8 "the revocation endpoint (what the application's logout calls) accepted the refresh token" || { fail Q8 "the revocation endpoint answered HTTP $HTTP ($(resp_error))"; rm -f "$PRIV/resp.json"; return; }
+  baseline_token Q10 "the member's step-up" || return
+  token_post "token=$rt" /oauth2/revoke; [ "$HTTP" = 200 ] && pass Q10 "the revocation endpoint (what the application's logout calls) accepted the refresh token" || { fail Q10 "the revocation endpoint answered HTTP $HTTP ($(resp_error))"; rm -f "$PRIV/resp.json"; return; }
   rm -f "$PRIV/resp.json"
-  refresh_grant "$rt"; [ "$GRANT_HTTP" != 200 ] && pass Q8 "the revoked refresh token no longer produces tokens (HTTP $GRANT_HTTP ${GRANT_ERR:-})" || fail Q8 "the REVOKED refresh token still produces tokens"
-  get_user_with "$at" && info T "the access token issued with it is still accepted after revoking the refresh token (bounded by its 5-minute life)" || pass T "revoking the refresh token also makes the access token issued with it unusable (class $(err_class))"
-  rm -f "$(tok_file member)"; info T "the member's stored tokens were deleted"
+  refresh_grant "$rt"; [ "$GRANT_HTTP" != 200 ] && pass Q10 "the revoked refresh token no longer produces tokens (HTTP $GRANT_HTTP ${GRANT_ERR:-})" || fail Q10 "the REVOKED refresh token still produces tokens"
+  get_user_with "$at" && info Q10 "the access token issued with it is still accepted after revoking the refresh token (bounded by its 5-minute life): the application must not rely on revocation to end it" || pass Q10 "revoking the refresh token also makes the access token issued with it unusable (class $(err_class))"
+  rm -f "$(tok_file member)" "$(tok_file member-stepup)"; info Q10 "the member's stored tokens were deleted"
 }
 check_global_signout() {
   need_state MEMBER_SUB
-  need_token member
+  need_stepup member
   local rt="$RT" at="$AT"
-  get_user_with "$at" && pass Q8 "baseline: the member's access token works before the global sign-out" || { fail Q8 "baseline failed ($(err_class))"; return; }
+  baseline_token Q8 "the member's step-up" || return
   awsr cognito-idp admin-user-global-sign-out --user-pool-id "$COGNITO_POOL_ID" --username "$MEMBER_SUB" >/dev/null 2>"$PRIV/call.err" && pass Q8 "AdminUserGlobalSignOut accepted" || { fail Q8 "AdminUserGlobalSignOut refused (class $(err_class))"; return; }
   refresh_grant "$rt"; [ "$GRANT_HTTP" != 200 ] && pass Q8 "AdminUserGlobalSignOut revokes the refresh token as documented (HTTP $GRANT_HTTP ${GRANT_ERR:-})" || fail Q8 "the refresh token STILL works after AdminUserGlobalSignOut"
   get_user_with "$at" && info Q8 "the already-issued access token is still accepted after the global sign-out (bounded by its 5-minute life)" || pass Q8 "the already-issued access token is refused after the global sign-out (class $(err_class))"

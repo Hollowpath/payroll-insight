@@ -20,7 +20,7 @@ PORT=$((18700 + RANDOM % 200))
 MA="owner-a@inbox.admin-mail.net"; MB="owner-b@inbox.admin-mail.net"
 RUNS="$TMP/runs"; FDIR="$TMP/fake"; LOG="$TMP/calls.log"; mkdir -p "$RUNS" "$FDIR"; : > "$LOG"
 printf '424242' > "$TMP/code.txt"
-printf '%s\n' B-mail=y I-mail=y I-resend=y Q1-mail=y Q1-old-signin=y Q3-signin=y Q5-signin=y Q5-signin2=y Q6-mail=y Q6-forgot=y Q6-pending=y > "$TMP/obs-yes"
+printf '%s\n' B-mail=y I-mail=y I-resend=y Q1-mail=y Q1-old-signin=y Q3-signin=y Q5-signin=y Q5-signin2=y Q6-mail=y Q6-forgot=y Q6-pending=y Q9-prompted=y > "$TMP/obs-yes"
 sed 's/=y$/=n/' "$TMP/obs-yes" > "$TMP/obs-no"
 BASEENV="HOSTED_DEMO_RUNS_DIR=$RUNS RDS_REHEARSAL_RUNS_DIR=$RUNS EXPECTED_ACCOUNT_ID=$ACCT ASSUME_YES=1 FAKE_LOG=$LOG FAKE_DIR=$FDIR FAKE_COGNITO=1 FAKE_SCENARIO=ok FAKE_BRANDING_CHECKS=$OPS/branding/checks.tsv
   VERIFY_OFFLINE=1 VERIFY_AUTH_BASE=http://127.0.0.1:$PORT VERIFY_PORT=$PORT VERIFY_LOGIN_TIMEOUT=60 VERIFY_CODE_FILE=$TMP/code.txt REAL_CURL=$REAL_CURL"
@@ -33,13 +33,14 @@ V() { local obs="$1" qk="$2"; shift 2; local ex=(); while [ "$1" != -- ]; do ex+
 vid() { ls "$RUNS" | sed -n 's/^verify-//p' | tail -1; }
 RDIR() { printf '%s/verify-%s' "$RUNS" "$1"; }
 sget() { sed -n "s/^$2=//p" "$(RDIR "$1")/state.env" | tail -1; }
-dologin() { # <vid> <who> <step 0|1> [quirks]  -> LRC, LOUT
-  local v="$1" who="$2" step="$3" qk="${4:--}" opt="" rd sub st i hc; rd="$(RDIR "$v")"; [ "$step" = 1 ] && opt="--step-up"
-  rm -f "$rd/private/login.state" "$TMP/login.rc"
-  ( V - "$qk" -- "$VER" login "$v" "$who" $opt; printf '%s\n' "$OUT" > "$TMP/login.out"; echo "$RC" > "$TMP/login.rc" ) &
-  for i in $(seq 1 80); do [ -s "$rd/private/login.state" ] && break; sleep 0.5; done
-  st="$(cat "$rd/private/login.state")"; sub="$(sget "$v" "$(echo "$who" | tr a-z A-Z)_SUB")"
-  for i in $(seq 1 60); do hc="$("$REAL_CURL" -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$PORT/callback?code=FAKE.$sub.$step&state=$st" 2>/dev/null)"; case "$hc" in 200|400) break;; esac; sleep 0.5; done
+DLOBS="$TMP/obs-yes"
+dologin() { # <vid> <who> <step 0|1> [quirks] [subject override]  -> LRC, LOUT. Plays the BROWSER: reads the state and the nonce the harness put in the authorize address and calls the listener back
+  local v="$1" who="$2" step="$3" qk="${4:--}" osub="${5:-}" opt="" rd sub st nc i hc; rd="$(RDIR "$v")"; [ "$step" = 1 ] && opt="--step-up"
+  rm -f "$rd/private/login.state" "$rd/private/login.nonce" "$TMP/login.rc"
+  ( V "$DLOBS" "$qk" -- "$VER" login "$v" "$who" $opt; printf '%s\n' "$OUT" > "$TMP/login.out"; echo "$RC" > "$TMP/login.rc" ) &
+  for i in $(seq 1 80); do [ -s "$rd/private/login.state" ] && [ -s "$rd/private/login.nonce" ] && break; sleep 0.5; done
+  st="$(cat "$rd/private/login.state")"; nc="$(cat "$rd/private/login.nonce")"; sub="${osub:-$(sget "$v" "$(echo "$who" | tr a-z A-Z)_SUB")}"
+  for i in $(seq 1 60); do hc="$("$REAL_CURL" -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$PORT/callback?code=FAKE.$sub.$step.$nc&state=$st" 2>/dev/null)"; case "$hc" in 200|400) break;; esac; sleep 0.5; done
   for i in $(seq 1 80); do [ -s "$TMP/login.rc" ] && break; sleep 0.5; done
   LRC="$(cat "$TMP/login.rc" 2>/dev/null)"; LOUT="$(cat "$TMP/login.out" 2>/dev/null)"; cp "$TMP/login.out" "$OUTS/login-$N.txt" 2>/dev/null
 }
@@ -74,6 +75,8 @@ refuse "a wrong account id" VERIFY_ADMIN_EMAIL=$MA VERIFY_MEMBER_EMAIL=$MB FAKE_
 echo "=== C. create: the deployment's pool and client, read back; the real-email Administrator"
 : > "$LOG"; V - - -- "$VER" create; CRC="$RC"; COUT="$OUT"; ID="$(vid)"; RD="$(RDIR "$ID")"
 yes_ "create succeeds and prints the verify id in the expected format" '[ "$CRC" -eq 0 ] && [[ "$ID" =~ ^v[0-9]{10}-[0-9a-f]{6}$ ]] && printf "%s" "$COUT" | grep -q "verification $ID ready"'
+V - - -- "$VER" status "$ID"
+yes_ "status shows account PRESENCE only: the Administrator present, the member absent, and no subject identifier anywhere in its output" '[ "$RC" -eq 0 ] && printf "%s" "$OUT" | grep -q "accounts: admin present, member absent" && ! printf "%s" "$OUT" | grep -qE "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}" && ! printf "%s" "$OUT" | grep -qF "$(sed -n "s/^ADMIN_SUB=//p" "$RD/state.env")"'
 yes_ "it used the SHARED definitions: pool-lib.sh functions in both the hosted launch and the harness, and no second copy of the settings" 'grep -q "invitation_pool_create" "$OPS/20-cognito.sh" && grep -q "invitation_pool_create" "$OPS/verify-accounts.sh" && grep -q "app_client_create" "$OPS/20-cognito.sh" && grep -q "app_client_create" "$OPS/verify-accounts.sh" && ! grep -q "create-user-pool " "$OPS/verify-accounts.sh" "$OPS/20-cognito.sh" | grep -v "^#" | grep -q "AttributesRequireVerificationBeforeUpdate"'
 P="$(grep "cognito-idp create-user-pool --pool-name" "$LOG")"
 yes_ "pool: Essentials, MFA off, email sign-in, auto-verified email, admin-create-only, verified-email recovery, verify-before-update for email, one-day temporary password" 'printf "%s" "$P" | grep -q ESSENTIALS && printf "%s" "$P" | grep -q -- "--mfa-configuration OFF" && printf "%s" "$P" | grep -q -- "--username-attributes email" && printf "%s" "$P" | grep -q -- "--auto-verified-attributes email" && printf "%s" "$P" | grep -q "AllowAdminCreateUserOnly\":true" && printf "%s" "$P" | grep -q "\"Name\":\"verified_email\"" && printf "%s" "$P" | grep -q -- "--user-attribute-update-settings AttributesRequireVerificationBeforeUpdate=email" && printf "%s" "$P" | grep -q "TemporaryPasswordValidityDays\":1}"'
@@ -92,6 +95,7 @@ V "$TMP/obs-yes" - -- "$VER" check "$ID" bootstrap
 yes_ "bootstrap before the first sign-in: verified, the real address (compared, not shown), FORCE_CHANGE_PASSWORD, enabled" '[ "$RC" -eq 0 ] && printf "%s" "$OUT" | grep -q "PASS B status FORCE_CHANGE_PASSWORD" && printf "%s" "$OUT" | grep -q "email_verified=true" && printf "%s" "$OUT" | grep -q "real address given (compared, not shown)"'
 dologin "$ID" admin 0
 yes_ "the Administrator signs in through the loopback listener: PKCE code flow, tokens stored privately, subject and email as expected" '[ "$LRC" = 0 ] && printf "%s" "$LOUT" | grep -q "PASS L-admin the ID token.s subject is the recorded admin account" && printf "%s" "$LOUT" | grep -q "an ordinary sign-in.s access token does not carry the step-up scope" && [ -s "$RD/private/tokens-admin.json" ]'
+yes_ "an ordinary sign-in sends a nonce (the application checks it on every sign-in) but NOT prompt=login, and the ID token proves the nonce, audience, issuer and token use" 'printf "%s" "$LOUT" | grep -q "&nonce=[0-9a-f]\{32\}&" && ! printf "%s" "$LOUT" | grep -q "prompt=login" && printf "%s" "$LOUT" | grep -q "PASS L-admin the ID token carries the nonce that was sent" && printf "%s" "$LOUT" | grep -q "PASS L-admin the ID token is an ID token for this client (single audience) issued by this pool" && printf "%s" "$LOUT" | grep -q "PASS L-admin the access token.s subject is the recorded admin account"'
 yes_ "the sign-in URL carries PKCE (S256) and state, asks only for openid, and never a token or the secret" 'printf "%s" "$LOUT" | grep -q "code_challenge_method=S256" && printf "%s" "$LOUT" | grep -q "scope=openid&" && printf "%s" "$LOUT" | grep -q "state=" && ! printf "%s" "$LOUT" | grep -qE "CLIENTSECRET|RT\.|eyJ"'
 V "$TMP/obs-yes" - -- "$VER" check "$ID" bootstrap
 yes_ "bootstrap after sign-in: CONFIRMED" '[ "$RC" -eq 0 ] && printf "%s" "$OUT" | grep -q "PASS B status CONFIRMED"'
@@ -112,12 +116,26 @@ V "$TMP/obs-yes" - -- "$VER" check "$ID" email-change-confirm
 yes_ "confirm without a step-up token stops with the exact next step (no tokens are invented)" '[ "$RC" -ne 0 ] && printf "%s" "$OUT" | grep -q "login $ID member --step-up"'
 dologin "$ID" member 1
 yes_ "Q2 step-up sign-in: the access token carries aws.cognito.signin.user.admin (stored separately)" '[ "$LRC" = 0 ] && printf "%s" "$LOUT" | grep -q "PASS Q2 the step-up access token carries aws.cognito.signin.user.admin" && printf "%s" "$LOUT" | grep -q "scope=openid%20aws.cognito.signin.user.admin" && [ -s "$RD/private/tokens-member-stepup.json" ]'
+yes_ "the step-up address carries prompt=login AND a nonce AND both scopes, and the browser is told to reuse its window so that prompt=login can be seen to matter" 'printf "%s" "$LOUT" | grep -q "&prompt=login" && printf "%s" "$LOUT" | grep -q "&nonce=[0-9a-f]\{32\}&" && printf "%s" "$LOUT" | grep -q "SAME private window"'
+yes_ "Q9 the step-up ID token has a fresh auth_time (after the sign-in began), the nonce, audience, issuer and subject all verify, and the prompt observation is recorded" 'printf "%s" "$LOUT" | grep -q "PASS Q9 the step-up ID token carries a fresh auth_time" && printf "%s" "$LOUT" | grep -q "PASS L-member-stepup the ID token carries the nonce" && printf "%s" "$LOUT" | grep -q "PASS L-member-stepup the ID token.s subject is the recorded member account" && printf "%s" "$LOUT" | grep -q "PASS L-member-stepup the access token.s subject" && printf "%s" "$LOUT" | grep -q "OBSERVED Q9 yes: Did the page ask"'
 V "$TMP/obs-yes" - -- "$VER" check "$ID" email-change-confirm
 yes_ "Q2/Q3 confirm: a wrong code is refused and changes nothing; the right code (read from a private file, never an argument) is accepted with the step-up token" '[ "$RC" -eq 0 ] && printf "%s" "$OUT" | grep -q "INFO Q2 a wrong code is refused with class CodeMismatchException" && printf "%s" "$OUT" | grep -q "PASS Q2 VerifyUserAttribute succeeded with the step-up access token" && printf "%s" "$OUT" | grep -q "PASS Q3 after the wrong code the old address is still"'
+yes_ "Q10 VerifyUserAttribute worked with a token issued together with a refresh token (nothing was revoked before the confirmation)" 'printf "%s" "$OUT" | grep -q "PASS Q10 VerifyUserAttribute works with an access token that was issued together with a refresh token"'
 yes_ "Q3 after the confirmation AdminGetUser shows the new address verified, the old one no longer resolves, the new one resolves to the same subject" 'printf "%s" "$OUT" | grep -q "PASS Q3 AdminGetUser now shows the new address with email_verified=true" && printf "%s" "$OUT" | grep -q "PASS Q3 the old address no longer resolves" && printf "%s" "$OUT" | grep -q "PASS Q3 the new address resolves to the SAME account"'
 dologin "$ID" member 0
 yes_ "after the change the member signs in again on the same account with the NEW address in the ID token" '[ "$LRC" = 0 ] && printf "%s" "$LOUT" | grep -q "PASS L-member the ID token.s subject is the recorded member account" && printf "%s" "$LOUT" | grep -q "PASS L-member the ID token.s email is the expected address"'
+DIS0="$(grep -c "admin-disable-user" "$LOG")"
+mv "$RD/private/tokens-member-stepup.json" "$TMP/stepup.bak"
 V "$TMP/obs-yes" - -- "$VER" check "$ID" suspend
+yes_ "suspension REFUSES to run on an ordinary sign-in alone: it asks for a step-up sign-in, and nothing is disabled" '[ "$RC" -ne 0 ] && printf "%s" "$OUT" | grep -q "login $ID member --step-up" && [ "$(grep -c "admin-disable-user" "$LOG")" = "$DIS0" ]'
+cp "$RD/private/tokens-member.json" "$RD/private/tokens-member-stepup.json"
+V "$TMP/obs-yes" - -- "$VER" check "$ID" suspend
+yes_ "a stored token WITHOUT aws.cognito.signin.user.admin is refused as a step-up token, deleted, and nothing is disabled" '[ "$RC" -ne 0 ] && printf "%s" "$OUT" | grep -q "does not carry aws.cognito.signin.user.admin (it was deleted)" && [ ! -e "$RD/private/tokens-member-stepup.json" ] && [ "$(grep -c "admin-disable-user" "$LOG")" = "$DIS0" ]'
+rm -f "$TMP/stepup.bak"
+dologin "$ID" member 1
+yes_ "a FRESH step-up sign-in just before the suspension (the earlier one was used for the confirmation)" '[ "$LRC" = 0 ] && [ -s "$RD/private/tokens-member-stepup.json" ]'
+V "$TMP/obs-yes" - -- "$VER" check "$ID" suspend
+yes_ "Q5 baseline: BEFORE the suspension both the step-up access token (GetUser) and its refresh token are shown to work" 'printf "%s" "$OUT" | grep -q "PASS Q5 baseline: the member.s step-up access token is accepted by Cognito" && printf "%s" "$OUT" | grep -q "PASS Q5 baseline: the member.s step-up refresh token produces tokens" && a=$(printf "%s" "$OUT" | grep -n "baseline: the member.s step-up refresh" | cut -d: -f1) && b=$(printf "%s" "$OUT" | grep -n "AdminDisableUser accepted" | cut -d: -f1) && [ "$a" -lt "$b" ]'
 yes_ "Q5 suspend: disabled, the refresh token is dead, the already-issued access token is still accepted by disable alone (information), then refused after global sign-out" '[ "$RC" -eq 0 ] && printf "%s" "$OUT" | grep -q "PASS Q5 the provider account shows Enabled=false" && printf "%s" "$OUT" | grep -q "PASS Q5 a refresh token no longer produces tokens" && printf "%s" "$OUT" | grep -q "INFO Q5 the already-issued access token is still accepted" && printf "%s" "$OUT" | grep -q "PASS Q5 after disable + global sign-out the old access token is refused"'
 V "$TMP/obs-yes" - -- "$VER" check "$ID" reinstate
 yes_ "Q5 reinstate: enabled again, and the earlier refresh token stays dead (earlier sessions never return)" '[ "$RC" -eq 0 ] && printf "%s" "$OUT" | grep -q "PASS Q5 the provider account shows Enabled=true again" && printf "%s" "$OUT" | grep -q "PASS Q5 earlier tokens never come back"'
@@ -125,17 +143,24 @@ V - - -- "$VER" check "$ID" reinstate
 yes_ "reinstate without a suspension is refused with the next step" '[ "$RC" -ne 0 ] && printf "%s" "$OUT" | grep -q "suspend first"'
 V "$TMP/obs-yes" - -- "$VER" check "$ID" reset
 yes_ "Q6 recovery: a confirmed member goes to RESET_REQUIRED; a user without a verified email is refused; a pending user's reset is reported; the controls are deleted" '[ "$RC" -eq 0 ] && printf "%s" "$OUT" | grep -q "PASS Q6 AdminResetUserPassword accepted for a confirmed member" && printf "%s" "$OUT" | grep -q "PASS Q6 the member.s status is RESET_REQUIRED" && printf "%s" "$OUT" | grep -q "PASS Q6 AdminResetUserPassword is refused for a user without a verified email (class InvalidParameterException)" && printf "%s" "$OUT" | grep -q "INFO Q6 AdminResetUserPassword is REFUSED for a user still in FORCE_CHANGE_PASSWORD (class NotAuthorizedException)" && [ "$(ls "$FDIR/cog/users" | wc -l)" = 2 ]'
-dologin "$ID" member 0
+dologin "$ID" member 1
+MSUB="$(sget "$ID" MEMBER_SUB)"; REV0="$(grep -c "oauth2/revoke" "$LOG")"
+env FAKE_DIR="$CURFD" FAKE_LOG="$LOG" FAKE_COGNITO=1 FAKE_SCENARIO=ok PATH="$BIN:$PATH" aws --region ap-southeast-1 cognito-idp admin-user-global-sign-out --user-pool-id "$POOL" --username "$MSUB" >/dev/null 2>&1
 V - - -- "$VER" check "$ID" revoke-endpoint
-yes_ "Q8 revocation endpoint: accepted, the revoked refresh token is dead, and the issued access token is refused; the stored tokens are deleted" '[ "$RC" -eq 0 ] && printf "%s" "$OUT" | grep -q "PASS Q8 the revocation endpoint" && printf "%s" "$OUT" | grep -q "PASS Q8 the revoked refresh token no longer produces tokens" && printf "%s" "$OUT" | grep -q "PASS T revoking the refresh token also makes the access token" && [ ! -e "$RD/private/tokens-member.json" ]'
-dologin "$ID" member 0
+yes_ "a token that does NOT work before the test (it was already signed out) FAILS the baseline and the revocation is never attempted" '[ "$RC" -ne 0 ] && printf "%s" "$OUT" | grep -q "FAIL Q10 baseline failed: the member.s step-up access token is not accepted before the test" && printf "%s" "$OUT" | grep -q "nothing was invalidated" && ! printf "%s" "$OUT" | grep -q "PASS Q10 the revocation endpoint" && [ "$(grep -c "oauth2/revoke" "$LOG")" = "$REV0" ]'
+dologin "$ID" member 1
+V - - -- "$VER" check "$ID" revoke-endpoint
+yes_ "Q10 baseline before revocation: the fresh step-up access token and refresh token work, THEN the endpoint is called" '[ "$RC" -eq 0 ] && printf "%s" "$OUT" | grep -q "PASS Q10 baseline: the member.s step-up access token is accepted" && printf "%s" "$OUT" | grep -q "PASS Q10 baseline: the member.s step-up refresh token produces tokens" && a=$(printf "%s" "$OUT" | grep -n "baseline: the member.s step-up refresh" | cut -d: -f1) && b=$(printf "%s" "$OUT" | grep -n "revocation endpoint" | head -1 | cut -d: -f1) && [ "$a" -lt "$b" ]'
+yes_ "Q8 revocation endpoint: accepted, the revoked refresh token is dead, and the issued access token is refused; the stored tokens are deleted" '[ "$RC" -eq 0 ] && printf "%s" "$OUT" | grep -q "PASS Q10 the revocation endpoint" && printf "%s" "$OUT" | grep -q "PASS Q10 the revoked refresh token no longer produces tokens" && printf "%s" "$OUT" | grep -q "PASS Q10 revoking the refresh token also makes the access token" && [ ! -e "$RD/private/tokens-member.json" ]'
+dologin "$ID" member 1
 V - - -- "$VER" check "$ID" global-signout
+yes_ "Q8 baseline before the global sign-out: the fresh step-up access token and refresh token work first" 'printf "%s" "$OUT" | grep -q "PASS Q8 baseline: the member.s step-up access token is accepted" && printf "%s" "$OUT" | grep -q "PASS Q8 baseline: the member.s step-up refresh token produces tokens"'
 yes_ "Q8 global sign-out: the refresh token and the issued access token are both refused; stored tokens deleted" '[ "$RC" -eq 0 ] && printf "%s" "$OUT" | grep -q "PASS Q8 AdminUserGlobalSignOut revokes the refresh token as documented" && printf "%s" "$OUT" | grep -q "PASS Q8 the already-issued access token is refused" && [ ! -e "$RD/private/tokens-member.json" ]'
 V - - -- "$VER" check "$ID" suspend
 yes_ "a step that needs a token with none stored stops with the exact login command" '[ "$RC" -ne 0 ] && printf "%s" "$OUT" | grep -q "run  login $ID member"'
 V - - -- "$VER" report "$ID"
-yes_ "the report maps to the eight questions, every one answered" '[ "$RC" -eq 0 ] && for q in 1 2 3 4 5 6 7 8; do printf "%s" "$OUT" | grep -A1 "^Q$q: " | grep -q "not run yet" && { echo "   (question $q has no recorded outcome)"; exit 1; }; done; :'
-yes_ "an access token that has passed its 5-minute life is refused with the instruction to log in again" 'tf="$RD/private/tokens-x.json"; at="eyJhbGciOiJub25lIn0.$(printf "{\"sub\":\"s\",\"exp\":1}" | openssl base64 -A | tr "+/" "-_" | tr -d "=").sig"; printf "{\"access_token\":\"%s\",\"refresh_token\":\"r\",\"id_token\":\"i\"}" "$at" > "$RD/private/tokens-member.json"; V - - -- "$VER" check "$ID" suspend; rm -f "$RD/private/tokens-member.json"; [ "$RC" -ne 0 ] && printf "%s" "$OUT" | grep -q "has expired (Cognito.s access tokens last 5 minutes)"'
+yes_ "the report maps to the plan's TEN questions (including Q9 prompt=login/auth_time and Q10 revocation), every one answered" '[ "$RC" -eq 0 ] && for q in 1 2 3 4 5 6 7 8 9 10; do printf "%s" "$OUT" | grep -A1 "^Q$q: " | grep -q "not run yet" && { echo "   (question $q has no recorded outcome)"; exit 1; }; done; :'
+yes_ "an access token that has passed its 5-minute life is refused with the instruction to log in again" 'tf="$RD/private/tokens-x.json"; at="eyJhbGciOiJub25lIn0.$(printf "{\"sub\":\"s\",\"exp\":1}" | openssl base64 -A | tr "+/" "-_" | tr -d "=").sig"; printf "{\"access_token\":\"%s\",\"refresh_token\":\"r\",\"id_token\":\"i\"}" "$at" > "$RD/private/tokens-member-stepup.json"; V - - -- "$VER" check "$ID" suspend; rm -f "$RD/private/tokens-member-stepup.json"; [ "$RC" -ne 0 ] && printf "%s" "$OUT" | grep -q "has expired (Cognito.s access tokens last 5 minutes)"'
 
 echo "=== E. a failed or hostile sign-in stores nothing"
 ( V - - -- "$VER" login "$ID" member; echo "$RC" > "$TMP/e.rc"; printf '%s\n' "$OUT" > "$TMP/e.out" ) &
@@ -154,12 +179,27 @@ yes_ "a provider that refuses RESEND with a subject FAILS the invitation check (
 V - - -- "$VER" check "$ID2" invite
 dologin "$ID2" member 0
 dologin "$ID2" member 1 no-scope-issued
-yes_ "a step-up sign-in whose token lacks the scope FAILS Q2" '[ "$LRC" -ne 0 ] && printf "%s" "$LOUT" | grep -q "FAIL Q2 the step-up access token does NOT carry"'
+yes_ "a step-up sign-in whose token lacks the scope FAILS Q2, and its tokens are deleted so no later step can use them" '[ "$LRC" -ne 0 ] && printf "%s" "$LOUT" | grep -q "FAIL Q2 the step-up access token does NOT carry" && printf "%s" "$LOUT" | grep -q "tokens from this sign-in were DELETED" && [ ! -e "$RD2/private/tokens-member-stepup.json" ]'
+dologin "$ID2" member 1 stale-auth-time
+yes_ "Q9: a provider that IGNORES prompt=login (auth_time older than this sign-in) FAILS, and the tokens are deleted" '[ "$LRC" -ne 0 ] && printf "%s" "$LOUT" | grep -q "FAIL Q9 auth_time is older than this sign-in.s start: prompt=login was NOT honoured" && [ ! -e "$RD2/private/tokens-member-stepup.json" ]'
+dologin "$ID2" member 1 no-auth-time
+yes_ "Q9: an ID token with NO auth_time FAILS (the application refuses it)" '[ "$LRC" -ne 0 ] && printf "%s" "$LOUT" | grep -q "FAIL Q9 the step-up ID token has NO auth_time" && [ ! -e "$RD2/private/tokens-member-stepup.json" ]'
+dologin "$ID2" member 1 wrong-nonce
+yes_ "an ID token whose nonce is not the one sent FAILS" '[ "$LRC" -ne 0 ] && printf "%s" "$LOUT" | grep -q "FAIL L-member-stepup the ID token.s nonce is missing or is not the one sent" && [ ! -e "$RD2/private/tokens-member-stepup.json" ]'
+dologin "$ID2" member 1 no-nonce
+yes_ "an ID token with no nonce at all FAILS" '[ "$LRC" -ne 0 ] && printf "%s" "$LOUT" | grep -q "FAIL L-member-stepup the ID token.s nonce is missing"'
+dologin "$ID2" member 1 wrong-aud
+yes_ "an ID token for another audience FAILS" '[ "$LRC" -ne 0 ] && printf "%s" "$LOUT" | grep -q "FAIL L-member-stepup the ID token.s token_use, audience or issuer is not this pool"'
+dologin "$ID2" member 1 - "$(sget "$ID2" ADMIN_SUB)"
+yes_ "a step-up that signs in as ANOTHER account (the Administrator) FAILS on subject, and its tokens are deleted" '[ "$LRC" -ne 0 ] && printf "%s" "$LOUT" | grep -q "FAIL L-member-stepup the ID token.s subject is NOT the recorded member account" && printf "%s" "$LOUT" | grep -q "FAIL L-member-stepup the access token.s subject is NOT" && [ ! -e "$RD2/private/tokens-member-stepup.json" ]'
+DLOBS="$TMP/obs-no"; dologin "$ID2" member 1; DLOBS="$TMP/obs-yes"
+yes_ "Q9: if the page did NOT ask for the password again, the observation FAILS the sign-in (a stale session was reused) and the tokens are deleted" '[ "$LRC" -ne 0 ] && printf "%s" "$LOUT" | grep -q "FAIL Q9 no: Did the page ask for the email and password AGAIN" && [ ! -e "$RD2/private/tokens-member-stepup.json" ]'
+dologin "$ID2" member 1
 V - dup-allowed -- "$VER" check "$ID2" duplicates; R2="$RC"; O2="$OUT"
 yes_ "a provider that accepts a duplicate address FAILS Q4 on both paths" '[ "$R2" -ne 0 ] && printf "%s" "$O2" | grep -q "FAIL Q4 AdminCreateUser created a SECOND user" && printf "%s" "$O2" | grep -q "FAIL Q4 AdminUpdateUserAttributes accepted ANOTHER ACCOUNT"'
 V - signout-noop -- "$VER" check "$ID2" global-signout; R3="$RC"; O3="$OUT"
 yes_ "a global sign-out that does not revoke FAILS Q8" '[ "$R3" -ne 0 ] && printf "%s" "$O3" | grep -q "FAIL Q8 the refresh token STILL works after AdminUserGlobalSignOut"'
-dologin "$ID2" member 0
+dologin "$ID2" member 1
 V - refresh-survives -- "$VER" check "$ID2" suspend; R4="$RC"; O4="$OUT"
 yes_ "a disabled account whose refresh token still works FAILS Q5" '[ "$R4" -ne 0 ] && printf "%s" "$O4" | grep -q "FAIL Q5 the refresh token STILL produces tokens for a disabled account"'
 V - - -- "$VER" check "$ID2" reinstate >/dev/null 2>&1

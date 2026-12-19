@@ -101,6 +101,7 @@ case "$CMD" in
   get-user)
     body="$(jfile)"; at="$(printf '%s' "$body" | jstr AccessToken)"
     pl="$(printf '%s' "$at" | cut -d. -f2 | tr '_-' '/+')"; case $(( ${#pl} % 4 )) in 2) pl="$pl==";; 3) pl="$pl=";; esac; pl="$(printf '%s' "$pl" | openssl base64 -d -A 2>/dev/null)"
+    [[ "$pl" == *aws.cognito.signin.user.admin* ]] || err NotAuthorizedException GetUser "Access Token does not have required scopes"   # GetUser needs the step-up scope, as in Cognito
     s="$(printf '%s' "$pl" | jstr sub)"; ep="$(printf '%s' "$pl" | sed -n 's/.*"ep":\([0-9]*\).*/\1/p')"; rn="$(printf '%s' "$pl" | sed -n 's/.*"rn":\([0-9]*\).*/\1/p')"
     [ -f "$C/users/$s" ] && [ "$ep" = "$(uget "$s" epoch)" ] && ! grep -qx "access $rn" "$C/revoked" 2>/dev/null || err NotAuthorizedException GetUser "Access Token has been revoked"
     echo "$s" ;;

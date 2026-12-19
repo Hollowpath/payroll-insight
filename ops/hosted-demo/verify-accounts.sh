@@ -17,9 +17,9 @@
 #
 # USAGE (the order is the plan's; each step prints PASS / FAIL / INFO / OBSERVED lines and appends them to the report):
 #   create                                  (new run; prints the verify id; emails the Administrator's temporary password)
-#   login <id> admin|member [--step-up]     (prints a sign-in address for a PRIVATE browser window; waits for the redirect on localhost; exchanges the code; stores tokens privately)
+#   login <id> admin|member [--step-up]     (prints a sign-in address (nonce on every sign-in; prompt=login on --step-up) for a PRIVATE browser window; waits for the redirect on localhost; exchanges the code; stores tokens privately)
 #   check <id> <name>                       bootstrap | invite | duplicates | plus | email-change-start | email-change-confirm | suspend | reinstate | reset | revoke-endpoint | global-signout
-#   report <id>                             the report so far, mapped to the plan's eight questions
+#   report <id>                             the report so far, mapped to the plan's ten questions
 #   status <id>                             what exists and which private token files are present (no values)
 # TEARDOWN (always): bash ops/hosted-demo/verify-accounts-teardown.sh <id>
 . "$(dirname "$0")/lib.sh"
@@ -96,6 +96,12 @@ need_token() { # <slot> -> sets AT RT IDT, or stops with the exact next step
   local exp now; exp="$(claim_num "$(claims_of "$AT")" exp)"; now="$(date -u +%s)"
   [ -n "$exp" ] && [ "$exp" -gt $((now + 20)) ] || die "the '$1' access token has expired (Cognito's access tokens last 5 minutes): run  login $VERIFY_ID again, then repeat this step straight away"
 }
+need_stepup() { # <admin|member> -> AT RT IDT of a stored STEP-UP token: unexpired, carrying aws.cognito.signin.user.admin, and issued for the recorded account
+  local want ac; need_token "$1-stepup"; ac="$(claims_of "$AT")"
+  [[ " $(claim_str "$ac" scope) " == *" aws.cognito.signin.user.admin "* ]] || { rm -f "$(tok_file "$1-stepup")"; die "the stored '$1' step-up token does not carry aws.cognito.signin.user.admin (it was deleted): run  login $VERIFY_ID $1 --step-up"; }
+  if [ "$1" = admin ]; then want="${ADMIN_SUB:-}"; else want="${MEMBER_SUB:-}"; fi
+  [ -n "$want" ] && [ "$(claim_str "$ac" sub)" = "$want" ] || { rm -f "$(tok_file "$1-stepup")"; die "the stored '$1' step-up token is not for the recorded account (it was deleted): run  login $VERIFY_ID $1 --step-up"; }
+}
 token_post() { # <form body> [path, default /oauth2/token] -> HTTP code in $HTTP, body in private/resp.json (never printed)
   local cfg="$PRIV/curl.cfg" path="${2:-/oauth2/token}"; local sec; sec="$(cat "$CLIENT_SECRET_FILE")"
   : > "$cfg"; chmod 600 "$cfg"
@@ -165,14 +171,18 @@ login)
   SCOPE="$ADMIN_SCOPES"; SLOT="$WHO"; [ -z "$STEP" ] || { SCOPE="$STEPUP_SCOPES"; SLOT="$WHO-stepup"; }
   rm -f "$PRIV/auth-code.txt"
   STATE_V="$(openssl rand -hex 16)"; printf '%s' "$STATE_V" > "$PRIV/login.state"
+  NONCE="$(openssl rand -hex 16)"; printf '%s' "$NONCE" > "$PRIV/login.nonce"; chmod 600 "$PRIV/login.state" "$PRIV/login.nonce"   # the application sends a nonce on every sign-in and checks it in the ID token
+  PROMPT=""; [ -z "$STEP" ] || PROMPT="&prompt=login"                                                                           # a step-up forces a fresh authentication, as the application does
+  LOGIN_START="$(date -u +%s)"; AUTH_SKEW=60                                                                                    # the application accepts auth_time from (start - 60 s) to (now + 60 s)
   VERIFIER="$(openssl rand -base64 60 | tr '+/' '-_' | tr -d '=\n' | head -c 64)"
   CHALLENGE="$(printf '%s' "$VERIFIER" | openssl dgst -sha256 -binary | openssl base64 -A | tr '+/' '-_' | tr -d '=')"
-  URL="$AUTH_BASE/oauth2/authorize?client_id=$COGNITO_CLIENT_ID&response_type=code&scope=$(urlenc_scope "$SCOPE")&redirect_uri=http%3A%2F%2Flocalhost%3A${VERIFY_PORT_USED:-8765}%2Fcallback&state=$STATE_V&code_challenge=$CHALLENGE&code_challenge_method=S256"
+  URL="$AUTH_BASE/oauth2/authorize?client_id=$COGNITO_CLIENT_ID&response_type=code&scope=$(urlenc_scope "$SCOPE")&redirect_uri=http%3A%2F%2Flocalhost%3A${VERIFY_PORT_USED:-8765}%2Fcallback&state=$STATE_V&nonce=$NONCE&code_challenge=$CHALLENGE&code_challenge_method=S256$PROMPT"
   say "sign in as the $WHO mailbox in a PRIVATE browser window (scope: $SCOPE). Waiting up to ${LOGIN_TIMEOUT}s on localhost:${VERIFY_PORT_USED:-8765} for the redirect."
+  [ -z "$STEP" ] || echo "  (step-up: use the SAME private window as your earlier sign-in, so that a session already exists: prompt=login must make the page ask for the password again)"
   echo "  $URL"
   echo "  (first sign-in: use the emailed temporary password, then choose a new one of 12+ characters with upper, lower and a digit. The browser then lands on a page served by this script.)"
   LRC=0; node "$(lp "$CALLBACK_JS")" "${VERIFY_PORT_USED:-8765}" "$(lp "$PRIV/login.state")" "$(lp "$PRIV/auth-code.txt")" "$LOGIN_TIMEOUT" || LRC=$?
-  CODE="$(cat "$PRIV/auth-code.txt" 2>/dev/null | tr -d '\r\n')"; rm -f "$PRIV/auth-code.txt" "$PRIV/login.state"
+  CODE="$(cat "$PRIV/auth-code.txt" 2>/dev/null | tr -d '\r\n')"; rm -f "$PRIV/auth-code.txt" "$PRIV/login.state" "$PRIV/login.nonce"
   if [ "$LRC" -ne 0 ] || [[ "$CODE" == ERROR* ]] || [ -z "$CODE" ]; then fail "L-$SLOT" "sign-in did not complete (listener exit $LRC${CODE:+, ${CODE%% *} ${CODE#* }}); nothing was stored"; unset VERIFIER CODE; exit 1; fi
   token_post "grant_type=authorization_code&code=$CODE&redirect_uri=http%3A%2F%2Flocalhost%3A${VERIFY_PORT_USED:-8765}%2Fcallback&code_verifier=$VERIFIER"
   unset CODE VERIFIER
@@ -186,28 +196,42 @@ login)
     EXPECT_SUB="${MEMBER_SUB:-}"; EXPECT_EMAIL=""
     if [ -n "${VERIFY_MEMBER_EMAIL:-}" ]; then MEMBER_MAIL="$(norm_email "$VERIFY_MEMBER_EMAIL")"; EXPECT_EMAIL="$(member_email_now)"; fi
   fi
+  [ -z "$STEP" ] || [ -n "$EXPECT_SUB" ] || fail "L-$SLOT" "a step-up is only meaningful for a recorded account: run the check that creates the $WHO first"
   [ -n "$EXPECT_SUB" ] || { info "L-$SLOT" "no recorded subject for '$WHO' yet (run the check that creates it first); the claims below are not compared"; }
   [ -z "$EXPECT_SUB" ] || { [ "$(claim_str "$IC" sub)" = "$EXPECT_SUB" ] && pass "L-$SLOT" "the ID token's subject is the recorded $WHO account" || fail "L-$SLOT" "the ID token's subject is NOT the recorded $WHO account"; }
+  [ -z "$EXPECT_SUB" ] || { [ "$(claim_str "$AC" sub)" = "$EXPECT_SUB" ] && pass "L-$SLOT" "the access token's subject is the recorded $WHO account" || fail "L-$SLOT" "the access token's subject is NOT the recorded $WHO account"; }
+  [ "$(claim_str "$IC" nonce)" = "$NONCE" ] && pass "L-$SLOT" "the ID token carries the nonce that was sent (the application refuses any other)" || fail "L-$SLOT" "the ID token's nonce is missing or is not the one sent"
+  case "$(claim_str "$IC" iss)" in https://cognito-idp.*/"$COGNITO_POOL_ID") ISS_OK=1;; *) ISS_OK=0;; esac
+  [ "$(claim_str "$IC" token_use)" = id ] && [ "$(claim_str "$IC" aud)" = "$COGNITO_CLIENT_ID" ] && [ "$ISS_OK" = 1 ] && pass "L-$SLOT" "the ID token is an ID token for this client (single audience) issued by this pool" || fail "L-$SLOT" "the ID token's token_use, audience or issuer is not this pool's and client's"
+  AUTHT="$(claim_num "$IC" auth_time)"; NOWT="$(date -u +%s)"
+  if [ -n "$STEP" ]; then
+    if [ -z "$AUTHT" ]; then fail Q9 "the step-up ID token has NO auth_time: the application refuses it"
+    elif [ "$AUTHT" -lt $((LOGIN_START - AUTH_SKEW)) ]; then fail Q9 "auth_time is older than this sign-in's start: prompt=login was NOT honoured (an earlier session was reused); the application refuses it"
+    elif [ "$AUTHT" -gt $((NOWT + AUTH_SKEW)) ]; then fail Q9 "auth_time is in the future beyond the application's tolerance"
+    else pass Q9 "the step-up ID token carries a fresh auth_time (after this sign-in began: the application accepts it)"; fi
+    observe Q9 Q9-prompted "Did the page ask for the email and password AGAIN although this private window already held a session (prompt=login honoured)?"
+  elif [ -n "$AUTHT" ]; then info "L-$SLOT" "the ordinary ID token carries auth_time (not required for an ordinary sign-in)"; fi
   [ -z "$EXPECT_EMAIL" ] || { [ "$(claim_str "$IC" email)" = "$EXPECT_EMAIL" ] && pass "L-$SLOT" "the ID token's email is the expected address (not shown)" || info "L-$SLOT" "the ID token's email differs from the expected address (not shown)"; }
   [ "$(claim_str "$AC" token_use)" = access ] && [ "$(claim_num "$AC" exp)" -gt "$(date -u +%s)" ] && pass "L-$SLOT" "an access token was issued and is current (5-minute lifetime)" || fail "L-$SLOT" "the access token is not a current access token"
   HAS="$(printf '%s' "$(claim_str "$AC" scope)" | tr ' ' '\n' | grep -c '^aws.cognito.signin.user.admin$' || true)"
   if [ -n "$STEP" ]; then [ "$HAS" = 1 ] && pass "Q2" "the step-up access token carries aws.cognito.signin.user.admin (managed login v2, confidential client, code flow + PKCE accepted the scope)" || fail "Q2" "the step-up access token does NOT carry aws.cognito.signin.user.admin"
   else [ "$HAS" = 0 ] && pass "L-$SLOT" "an ordinary sign-in's access token does not carry the step-up scope" || fail "L-$SLOT" "an ordinary sign-in unexpectedly carries the step-up scope"; fi
+  unset NONCE
+  [ "$FAILED" -eq 0 ] || { rm -f "$(tok_file "$SLOT")"; out "L-$SLOT" INFO "a check failed: the tokens from this sign-in were DELETED, so no later step can use them"; exit 1; }
   info "L-$SLOT" "tokens stored privately (not shown); the refresh token is kept for the revocation checks"
-  [ "$FAILED" -eq 0 ] || exit 1
   ;;
 
 status)
   use_verify "${1:-}"
-  echo "run $VERIFY_ID: pool ${COGNITO_POOL_ID:-none}, client ${COGNITO_CLIENT_ID:-none}, domain ${COGNITO_DOMAIN_PREFIX:-none}; recorded accounts: admin ${ADMIN_SUB:+yes}${ADMIN_SUB:-no}, member ${MEMBER_SUB:+yes}${MEMBER_SUB:-no}"
-  for s in admin member member-stepup; do [ -s "$(tok_file "$s")" ] && echo "  tokens '$s': present (private, not shown)" || echo "  tokens '$s': none"; done
+  echo "run $VERIFY_ID: pool ${COGNITO_POOL_ID:-none}, client ${COGNITO_CLIENT_ID:-none}, domain ${COGNITO_DOMAIN_PREFIX:-none}; accounts: admin $([ -n "${ADMIN_SUB:-}" ] && echo present || echo absent), member $([ -n "${MEMBER_SUB:-}" ] && echo present || echo absent) (subject identifiers are never printed)"
+  for s in admin member admin-stepup member-stepup; do [ -s "$(tok_file "$s")" ] && echo "  tokens '$s': present (private, not shown)" || echo "  tokens '$s': none"; done
   ;;
 
 report)
   use_verify "${1:-}"
   echo "== report for $VERIFY_ID (outcomes and error classes only: no address, subject, token or code)"; cat "$REPORT"
-  echo "== the plan's eight questions"
-  for q in 1 2 3 4 5 6 7 8; do
+  echo "== the plan's ten questions"
+  for q in 1 2 3 4 5 6 7 8 9 10; do
     echo "Q$q: $(grep -E "^Q$q (PASS|FAIL|INFO|OBSERVED)" "$REPORT" | sed "s/^Q$q //" | tr '\n' '|' | cut -c1-400)"
     grep -qE "^Q$q " "$REPORT" || echo "     (not run yet)"
   done

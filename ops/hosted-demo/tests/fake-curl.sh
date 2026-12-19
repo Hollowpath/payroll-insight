@@ -17,22 +17,25 @@ jwt() { printf '{"alg":"none"}' | b64u; printf .; printf '%s' "$1" | b64u; print
 reply() { printf '%s' "$2" > "$outf"; printf '%s' "$1"; exit 0; }
 [[ "$url" == "$VERIFY_AUTH_BASE"/oauth2/* ]] || reply 000 ""
 [ "$user" = "t1client0123456789abcdef:CLIENTSECRET0123456789ABCDEFGHIJ" ] || reply 401 '{"error":"invalid_client"}'
-issue() { # sub step(0|1)
-  local s="$1" step="$2" ep rn now sc em n; ep="$(uget "$s" epoch)"; rn="$(( $(cat "$C/rn" 2>/dev/null || echo 0) + 1 ))"; echo "$rn" > "$C/rn"; now="$(date -u +%s)"
+issue() { # sub step(0|1) nonce : quirks no-nonce, wrong-nonce, no-auth-time, stale-auth-time (prompt=login ignored), wrong-aud, no-scope-issued. Code format: FAKE.<sub>.<0|1>[.<nonce>]
+  local s="$1" step="$2" nonce="${3:-}" ep rn now sc em n at_claim nn aud iss; ep="$(uget "$s" epoch)"; rn="$(( $(cat "$C/rn" 2>/dev/null || echo 0) + 1 ))"; echo "$rn" > "$C/rn"; now="$(date -u +%s)"
   sc="openid"; [ "$step" = 1 ] && ! q no-scope-issued && sc="openid aws.cognito.signin.user.admin"; em="$(uget "$s" email)"
+  at_claim="\"auth_time\":$now,"; q no-auth-time && at_claim=""; q stale-auth-time && at_claim="\"auth_time\":$((now-3600)),"
+  nn="\"nonce\":\"$nonce\","; { [ -z "$nonce" ] || q no-nonce; } && nn=""; q wrong-nonce && nn="\"nonce\":\"not-the-one-sent\","
+  aud="t1client0123456789abcdef"; q wrong-aud && aud="someone-elses-client"; iss="https://cognito-idp.ap-southeast-1.amazonaws.com/ap-southeast-1_Tpool01"
   printf '{"id_token":"%s","access_token":"%s","refresh_token":"RT.%s.%s.%s","expires_in":300,"token_type":"Bearer"}' \
-    "$(jwt "{\"sub\":\"$s\",\"email\":\"$em\",\"token_use\":\"id\",\"exp\":$((now+300))}")" "$(jwt "{\"sub\":\"$s\",\"token_use\":\"access\",\"scope\":\"$sc\",\"exp\":$((now+300)),\"ep\":$ep,\"rn\":$rn}")" "$s" "$ep" "$rn" > "$outf"
+    "$(jwt "{\"sub\":\"$s\",\"email\":\"$em\",\"token_use\":\"id\",${nn}${at_claim}\"aud\":\"$aud\",\"iss\":\"$iss\",\"iat\":$now,\"exp\":$((now+300))}")" "$(jwt "{\"sub\":\"$s\",\"token_use\":\"access\",\"scope\":\"$sc\",\"exp\":$((now+300)),\"ep\":$ep,\"rn\":$rn}")" "$s" "$ep" "$rn" > "$outf"
 }
 case "$url" in
   */oauth2/token)
     case "$(field grant_type)" in
       authorization_code)
-        code="$(field code)"; [[ "$code" =~ ^FAKE\.([0-9a-f-]{36})\.([01])$ ]] || reply 400 '{"error":"invalid_grant"}'
-        s="${BASH_REMATCH[1]}"; step="${BASH_REMATCH[2]}"
+        code="$(field code)"; [[ "$code" =~ ^FAKE\.([0-9a-f-]{36})\.([01])(\.([A-Za-z0-9]+))?$ ]] || reply 400 '{"error":"invalid_grant"}'
+        s="${BASH_REMATCH[1]}"; step="${BASH_REMATCH[2]}"; nonce="${BASH_REMATCH[4]:-}"
         [ -f "$C/users/$s" ] && [ "$(uget "$s" enabled)" = True ] || reply 400 '{"error":"invalid_grant"}'
         [ -n "$(field code_verifier)" ] && [ "$(field redirect_uri)" != "" ] || reply 400 '{"error":"invalid_request"}'
         [ "$(uget "$s" status)" != FORCE_CHANGE_PASSWORD ] || uset "$s" status CONFIRMED          # the browser's set-a-new-password page
-        issue "$s" "$step"; printf 200; exit 0 ;;
+        issue "$s" "$step" "$nonce"; printf 200; exit 0 ;;
       refresh_token)
         rt="$(field refresh_token)"; [[ "$rt" =~ ^RT\.([0-9a-f-]{36})\.([0-9]+)\.([0-9]+)$ ]] || reply 400 '{"error":"invalid_grant"}'
         s="${BASH_REMATCH[1]}"; ep="${BASH_REMATCH[2]}"
