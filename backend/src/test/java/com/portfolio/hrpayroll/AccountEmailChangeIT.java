@@ -72,6 +72,7 @@ class AccountEmailChangeIT extends IntegrationTestBase {
 
     @Autowired PlatformTransactionManager txManager;
     @Autowired AuditService auditService;
+    @Autowired com.portfolio.hrpayroll.employee.EmployeeService employeeService;
 
     StepUpTokens stepUp;
     AccountEmailChangeService service;
@@ -234,5 +235,18 @@ class AccountEmailChangeIT extends IntegrationTestBase {
     void aSuspendedPersonCannotStartAChange() {
         OWNER_JDBC.update("INSERT INTO account_suspension (id, user_identity_id, reason, suspended_by, suspended_at) VALUES (?, ?, 'test', ?, now())", UUID.randomUUID(), employeeA.userId(), admin.userId());
         assertThatThrownBy(() -> service.startOwn(employeeA, "later@example.invalid")).isInstanceOf(ConflictException.class);
+    }
+
+    @Test
+    void theEmployeeEditFormCannotSilentlyChangeTheLoginEmailOfAPersonWhoSignsInThroughTheProvider() {
+        var row = OWNER_JDBC.queryForMap("SELECT full_name, identity_number, date_of_birth, phone, join_date, tax_residency, marital_status, dependants, version FROM employee WHERE id = ?", acc.employeeAId());
+        java.util.function.Function<String, com.portfolio.hrpayroll.employee.EmployeeRequests.UpdateEmployeeRequest> req = email ->
+                new com.portfolio.hrpayroll.employee.EmployeeRequests.UpdateEmployeeRequest((String) row.get("full_name"), (String) row.get("identity_number"),
+                        ((java.sql.Date) row.get("date_of_birth")).toLocalDate(), email, (String) row.get("phone"), ((java.sql.Date) row.get("join_date")).toLocalDate(), null,
+                        com.portfolio.hrpayroll.employee.Declarations.TaxResidency.valueOf((String) row.get("tax_residency")), com.portfolio.hrpayroll.employee.Declarations.MaritalStatus.valueOf((String) row.get("marital_status")),
+                        com.portfolio.hrpayroll.employee.Declarations.Dependants.valueOf((String) row.get("dependants")), ((Number) row.get("version")).longValue(), null);
+        assertThatThrownBy(() -> employeeService.update(acc.employeeAId(), req.apply("silent@example.invalid"), com.portfolio.hrpayroll.audit.Actor.user(admin.userId(), "ADMIN")))
+                .isInstanceOf(com.portfolio.hrpayroll.common.ApiExceptions.ValidationFailedException.class);
+        assertThat(emailOf(employeeA.userId())).isEqualTo("a@example.invalid");
     }
 }

@@ -301,7 +301,15 @@ public class EmployeeService {
         if (!Objects.equals(e.identityNumber, identityNumber)) sensitiveChanged.add("identityNumber");
         if (!Objects.equals(e.dateOfBirth, r.dateOfBirth())) sensitiveChanged.add("dateOfBirth");
         if (!Objects.equals(e.phone, phone)) sensitiveChanged.add("phone");
-        if (!Objects.equals(identity.email, newEmail)) sensitiveChanged.add("loginEmail");
+        if (!Objects.equals(identity.email, newEmail)) {
+            // A person who signs in through the identity provider (an active link exists) has their login email held there too. Editing only this
+            // application's copy would leave the two disagreeing, so it goes through the verified "Change login email" flow instead.
+            Integer linked = jdbc.sql("SELECT count(*) FROM identity_link WHERE user_identity_id = ? AND status = 'ACTIVE'").param(identity.id).query(Integer.class).single();
+            if (linked != null && linked > 0) {
+                throw new ValidationFailedException("loginEmail", "This person signs in through the identity provider. Use “Change login email” in their sign-in access section, which verifies the new address.");
+            }
+            sensitiveChanged.add("loginEmail");
+        }
         if (changes.isEmpty() && sensitiveChanged.isEmpty()) {
             return adminView(e, identity, history);
         }
