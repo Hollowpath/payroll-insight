@@ -137,14 +137,14 @@ public class HostedLoginService {
             if (stepUpTokens == null) return fail("step-up-disabled");
             if (!links.accountOf(link.get()).filter(tx.stepUpAccountId()::equals).isPresent()) return fail("step-up-account");
             if (tokens.accessToken() == null || tokens.refreshToken() == null) return fail("step-up-token");
-            // The session that asked for the step-up must STILL stand, for the same account: a logout, suspension, revocation or expiry while the
-            // authentication was open ends the step-up (the provider tokens are then revoked, not kept).
+            // Early refusal (cheap); the authoritative check is repeated and locked inside the issuing transaction below.
             if (!sessions.isLive(tx.stepUpSessionId(), tx.stepUpAccountId())) return fail("step-up-session");
         }
         // 6. Issue the session only inside the deadline after consumed_at (checked in the statement, backed by V16's trigger).
         Optional<HostedSessions.Issued> issued;
         try {
-            issued = sessions.signIn(tx.id(), link.get());    // session + SIGN_IN audit in one transaction
+            // session + SIGN_IN audit in one transaction; a step-up also re-checks (and locks) its initiating session in that same transaction
+            issued = tx.stepUp() ? sessions.signInStepUp(tx.id(), link.get(), tx.stepUpSessionId(), tx.stepUpAccountId()) : sessions.signIn(tx.id(), link.get());
         } catch (RuntimeException e) {
             return fail("session-guard");
         }

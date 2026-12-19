@@ -74,15 +74,23 @@ public class SessionStore {
      * Used to check that the session that started a step-up still stands when the step-up completes.
      */
     public boolean isLive(UUID sessionId, UUID accountId, String configuredIssuer) {
-        Long n = jdbc.queryForObject("""
-                SELECT count(*) FROM auth_session s
+        return isLive(sessionId, accountId, configuredIssuer, false);
+    }
+
+    /**
+     * As {@link #isLive}, and with {@code lock} the session row is share-locked until the surrounding transaction ends, so a concurrent logout,
+     * suspension or revocation (an UPDATE of that row) waits for the transaction instead of slipping in between this check and what follows it.
+     */
+    public boolean isLive(UUID sessionId, UUID accountId, String configuredIssuer, boolean lock) {
+        List<UUID> rows = jdbc.queryForList("""
+                SELECT s.id FROM auth_session s
                 JOIN identity_link l ON l.id = s.identity_link_id AND l.user_identity_id = s.user_identity_id
                 JOIN user_identity u ON u.id = s.user_identity_id
                 WHERE s.id = ? AND s.user_identity_id = ? AND s.revoked_at IS NULL AND s.expires_at > ?
                   AND l.status = 'ACTIVE' AND l.issuer = ? AND u.active
-                  AND NOT EXISTS (SELECT 1 FROM account_suspension sp WHERE sp.user_identity_id = u.id AND sp.reinstated_at IS NULL)""",
-                Long.class, sessionId, accountId, now(), configuredIssuer);
-        return n != null && n == 1;
+                  AND NOT EXISTS (SELECT 1 FROM account_suspension sp WHERE sp.user_identity_id = u.id AND sp.reinstated_at IS NULL)""" + (lock ? " FOR SHARE OF s" : ""),
+                UUID.class, sessionId, accountId, now(), configuredIssuer);
+        return rows.size() == 1;
     }
 
     /** Server-side revocation (logout). Idempotent: returns false if there was nothing live to revoke. */

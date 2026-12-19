@@ -1,6 +1,7 @@
 package com.portfolio.hrpayroll;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 
 import com.nimbusds.jose.JOSEObjectType;
@@ -404,5 +405,47 @@ class StepUpLoginFlowIT extends IntegrationTestBase {
         assertThat(stepUp.ready(s2)).isFalse();
         stepUp.close();
         assertThat(stub.revokeHits.get()).as("closing again revokes nothing more").isEqualTo(2);
+    }
+
+    // ---- the initiating-session check is part of the issuing transaction --------------------------------------------------
+
+    @Test
+    void aLogoutBetweenValidationAndIssuanceIsCaughtInsideTheIssuingTransaction() throws Exception {
+        Initiator i = signedIn(accountA);
+        Started up = stepUpFrom(i);
+        SessionStore.Resolved who = sessions.resolve(i.cookie(), ISSUER).orElseThrow();
+        // The early check has passed; the logout lands after it and before the session is issued.
+        hostedSessions.hooksForTest(() -> assertThat(hostedSessions.signOut(i.cookie(), who)).isTrue(), () -> {});
+
+        MvcResult r = callback(up, "sub-A", now());
+
+        assertThat(issuedSession(r)).as("no session for a step-up whose initiating session was logged out in the gap").isFalse();
+        assertThat(r.getResponse().getHeader(HttpHeaders.LOCATION)).isEqualTo("/signin/error");
+        assertThat(stub.revokeHits.get()).as("the provider tokens are revoked, not kept").isEqualTo(1);
+        assertThat(OWNER_JDBC.queryForObject("SELECT count(*) FROM auth_session WHERE revoked_at IS NULL", Long.class)).isZero();
+    }
+
+    @Test
+    void aLogoutRacingTheIssuanceWaitsForItInsteadOfSlippingBetweenCheckAndInsert() throws Exception {
+        Initiator i = signedIn(accountA);
+        Started up = stepUpFrom(i);
+        SessionStore.Resolved who = sessions.resolve(i.cookie(), ISSUER).orElseThrow();
+        java.util.concurrent.atomic.AtomicReference<java.util.concurrent.Future<Boolean>> logout = new java.util.concurrent.atomic.AtomicReference<>();
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newSingleThreadExecutor();
+        try {
+            // Inside the issuing transaction, with the initiating session locked: a concurrent logout must block until the transaction ends.
+            hostedSessions.hooksForTest(() -> {}, () -> {
+                logout.set(pool.submit(() -> hostedSessions.signOut(i.cookie(), who)));
+                assertThatThrownBy(() -> logout.get().get(700, java.util.concurrent.TimeUnit.MILLISECONDS)).isInstanceOf(java.util.concurrent.TimeoutException.class);
+            });
+
+            MvcResult r = callback(up, "sub-A", now());
+
+            assertThat(issuedSession(r)).as("the logout had not happened when the session was issued").isTrue();
+            assertThat(logout.get().get(10, java.util.concurrent.TimeUnit.SECONDS)).as("the logout then completes").isTrue();
+            assertThat(OWNER_JDBC.queryForObject("SELECT revoked_reason FROM auth_session WHERE id = ?", String.class, i.sessionId())).isEqualTo("LOGOUT");
+        } finally {
+            pool.shutdownNow();
+        }
     }
 }

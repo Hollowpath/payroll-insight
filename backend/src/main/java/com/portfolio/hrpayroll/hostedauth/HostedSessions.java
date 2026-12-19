@@ -44,7 +44,34 @@ public class HostedSessions {
 
     /** Issues the session and writes SIGN_IN atomically. Empty if the store refuses (deadline, link, account, duplicate). */
     public Optional<Issued> signIn(UUID loginTransactionId, UUID identityLinkId) {
+        return signIn(loginTransactionId, identityLinkId, null, null);
+    }
+
+    private volatile Runnable beforeIssue = () -> {};
+    private volatile Runnable afterInitiatorLocked = () -> {};
+
+    /** TEST SEAMS (never set in production): a hook just before the issuing transaction starts, and one inside it once the initiating session is locked. */
+    public void hooksForTest(Runnable beforeIssue, Runnable afterInitiatorLocked) {
+        this.beforeIssue = beforeIssue;
+        this.afterInitiatorLocked = afterInitiatorLocked;
+    }
+
+    /**
+     * Issues the session for a STEP-UP: the same as {@link #signIn(UUID, UUID)}, but the session that started the step-up must still be live for the
+     * same account, checked and share-locked INSIDE the issuing transaction. A logout, suspension or revocation of that session either commits
+     * first (nothing is issued) or waits for this transaction to finish; it can never fall between the check and the issuance.
+     */
+    public Optional<Issued> signInStepUp(UUID loginTransactionId, UUID identityLinkId, UUID initiatingSessionId, UUID initiatingAccountId) {
+        return signIn(loginTransactionId, identityLinkId, java.util.Objects.requireNonNull(initiatingSessionId), java.util.Objects.requireNonNull(initiatingAccountId));
+    }
+
+    private Optional<Issued> signIn(UUID loginTransactionId, UUID identityLinkId, UUID initiatingSessionId, UUID initiatingAccountId) {
+        beforeIssue.run();
         return tx.execute(status -> {
+            if (initiatingSessionId != null) {
+                if (!sessions.isLive(initiatingSessionId, initiatingAccountId, issuer, true)) return Optional.<Issued>empty();
+                afterInitiatorLocked.run();
+            }
             Optional<String> cookie = sessions.issue(loginTransactionId, identityLinkId);
             if (cookie.isEmpty()) return Optional.<Issued>empty();
             SessionStore.Resolved who = sessions.resolve(cookie.get(), issuer).orElseThrow(() -> new IllegalStateException("session not readable"));

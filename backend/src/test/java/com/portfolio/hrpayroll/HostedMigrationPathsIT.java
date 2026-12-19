@@ -126,4 +126,29 @@ class HostedMigrationPathsIT {
         assertThat(grants(admin("h3"), "hrpayroll_maint")).hasSize(4);
         assertThat(can(admin("h3"), "hrpayroll_maint", "h3")).isTrue();
     }
+
+    @Test
+    void v26BacksUpAnExistingConfirmingRowFromAV25Database() {
+        createDatabase("h4", null);
+        JdbcTemplate h4 = admin("h4");
+        runProvisioning(h4, "/db/provisioning/runtime_role.sql", "app.runtime_role_password", RUNTIME_PW);
+        migrate("h4", PG.getUsername(), PG.getPassword(), "25");
+        // A change that was mid-confirmation when the V25 application stopped (FKs bypassed: this row only needs to exist).
+        h4.execute((ConnectionCallback<Void>) con -> {
+            try (var st = con.createStatement()) {
+                st.execute("SET session_replication_role = replica");
+                st.execute("INSERT INTO account_email_change (id, user_identity_id, new_email, initiated_by, state, created_at, expires_at, confirm_started_at) "
+                        + "VALUES (gen_random_uuid(), gen_random_uuid(), 'mid@example.invalid', gen_random_uuid(), 'CONFIRMING', now() - interval '1 hour', now() + interval '1 hour', now() - interval '5 minutes')");
+                st.execute("SET session_replication_role = DEFAULT");
+            }
+            return null;
+        });
+
+        migrate("h4", PG.getUsername(), PG.getPassword(), "26");                       // must not fail on the pre-existing row
+
+        assertThat(h4.queryForObject("SELECT state FROM account_email_change", String.class)).isEqualTo("CONFIRMING");
+        assertThat(h4.queryForObject("SELECT confirm_attempt IS NOT NULL FROM account_email_change", Boolean.class)).as("given its own attempt id").isTrue();
+        assertThat(h4.queryForObject("SELECT confirm_started_at IS NOT NULL FROM account_email_change", Boolean.class)).as("lease kept for reconcile").isTrue();
+        assertThatThrownBy(() -> h4.update("UPDATE account_email_change SET confirm_attempt = NULL")).hasMessageContaining("ck_email_change_attempt");
+    }
 }
