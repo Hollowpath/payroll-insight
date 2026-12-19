@@ -21,6 +21,14 @@ public class HostedSessions {
     private final String issuer;
     private final EmployeeInvitationStore invitations;
 
+    private StepUpTokens stepUp;
+
+    /** Hosted wiring: a step-up's provider tokens end when its session does. */
+    public HostedSessions withStepUp(StepUpTokens tokens) {
+        this.stepUp = tokens;
+        return this;
+    }
+
     public HostedSessions(SessionStore sessions, AuditService audit, TransactionTemplate tx, String issuer) {
         this(sessions, audit, tx, issuer, null);
     }
@@ -58,6 +66,7 @@ public class HostedSessions {
                     Map.<String, Object>of("sessionId", who.sessionId().toString()));
             return true;
         });
+        if (stepUp != null) stepUp.drop(who.sessionId());
         return Boolean.TRUE.equals(revoked);
     }
 }

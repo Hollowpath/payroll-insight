@@ -719,7 +719,7 @@ export interface ContributionActView { act: ContributionAct; status: 'DECLARED' 
 export interface ContributionHistoryView { employeeId: string; acts: ContributionActView[] }
 
 
-export type EmailChangeState = 'NONE' | 'REQUESTING' | 'AWAITING_CODE' | 'COMMITTED' | 'CANCELLED' | 'EXPIRED' | 'FAILED';
+export type EmailChangeState = 'NONE' | 'REQUESTING' | 'AWAITING_CODE' | 'CONFIRMING' | 'COMMITTED' | 'CANCELLED' | 'EXPIRED' | 'FAILED';
 export interface EmailChange {
   state: EmailChangeState;
   expiresAt: string | null;

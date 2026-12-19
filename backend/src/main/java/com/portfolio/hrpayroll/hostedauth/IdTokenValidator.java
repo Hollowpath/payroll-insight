@@ -42,6 +42,15 @@ public class IdTokenValidator {
 
     /** @return the validated subject */
     public String validate(String idToken, String expectedNonce) throws InvalidIdTokenException {
+        return validate(idToken, expectedNonce, null);
+    }
+
+    /**
+     * As {@link #validate(String, String)}, and additionally the token must carry an {@code auth_time} no earlier than {@code authenticatedNotBefore}
+     * (the moment the step-up transaction began, less the clock skew): proof that the holder really authenticated for THIS request, not that the
+     * provider reused an earlier session. Without that claim the token is refused.
+     */
+    public String validate(String idToken, String expectedNonce, Instant authenticatedNotBefore) throws InvalidIdTokenException {
         try {
             JWTClaimsSet c = processor.process(idToken, null);
             Instant now = clock.instant();
@@ -52,7 +61,8 @@ public class IdTokenValidator {
                     && "id".equals(c.getStringClaim("token_use"))
                     && constantTimeEquals(expectedNonce, c.getStringClaim("nonce"))
                     && c.getSubject() != null && !c.getSubject().isBlank() && c.getSubject().length() <= 255
-                    && c.getSubject().equals(c.getSubject().strip());
+                    && c.getSubject().equals(c.getSubject().strip())
+                    && (authenticatedNotBefore == null || freshAuthentication(c, authenticatedNotBefore, now));
             if (!ok) throw new InvalidIdTokenException();
             return c.getSubject();
         } catch (InvalidIdTokenException e) {
@@ -60,6 +70,13 @@ public class IdTokenValidator {
         } catch (Exception e) {
             throw new InvalidIdTokenException();
         }
+    }
+
+    private boolean freshAuthentication(JWTClaimsSet c, Instant notBefore, Instant now) throws java.text.ParseException {
+        Object raw = c.getClaim("auth_time");
+        if (!(raw instanceof Number n)) return false;
+        Instant authTime = Instant.ofEpochSecond(n.longValue());
+        return !authTime.isBefore(notBefore.minus(settings.clockSkew())) && !authTime.minus(settings.clockSkew()).isAfter(now);
     }
 
     private static boolean constantTimeEquals(String a, String b) {

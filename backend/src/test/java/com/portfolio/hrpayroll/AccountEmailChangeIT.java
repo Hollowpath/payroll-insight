@@ -41,6 +41,8 @@ class AccountEmailChangeIT extends IntegrationTestBase {
         final Map<String, Acct> bySubject = new ConcurrentHashMap<>();
         final ConcurrentLinkedDeque<Failure> failNext = new ConcurrentLinkedDeque<>();
         volatile boolean applyThenTimeOut;
+        /** Runs inside confirmEmail, before the provider answers: models a cancel, an expiry or a retry racing the call. */
+        volatile Runnable duringConfirm = () -> {};
 
         private void gate() throws ProviderFailure {
             Failure f = failNext.poll();
@@ -62,6 +64,7 @@ class AccountEmailChangeIT extends IntegrationTestBase {
         }
         @Override public void confirmEmail(String accessToken, String code) throws ProviderFailure {
             gate();
+            duringConfirm.run();
             if (!CODE.equals(code)) throw new ProviderFailure(Failure.CODE_INVALID);
             bySubject.replaceAll((k, v) -> v.pending() != null && accessToken.equals("token-" + k) ? new Acct(v.pending(), null) : v);
             if (applyThenTimeOut) { applyThenTimeOut = false; throw new ProviderFailure(Failure.UNAVAILABLE); }
@@ -75,6 +78,7 @@ class AccountEmailChangeIT extends IntegrationTestBase {
     @Autowired com.portfolio.hrpayroll.employee.EmployeeService employeeService;
 
     StepUpTokens stepUp;
+    final java.util.List<String> revoked = new java.util.concurrent.CopyOnWriteArrayList<>();
     AccountEmailChangeService service;
     Accounts acc;
     AppPrincipal admin;
@@ -88,10 +92,13 @@ class AccountEmailChangeIT extends IntegrationTestBase {
         CLOCK.set(HostedAuthPersistenceIT.T0);
         PROVIDER.bySubject.clear();
         PROVIDER.failNext.clear();
+        PROVIDER.duringConfirm = () -> {};
+        PROVIDER.applyThenTimeOut = false;
         OWNER_JDBC.execute("TRUNCATE auth_session, auth_login_transaction, identity_link, employee_access_invitation, employee_invitation_cancellation, "
                 + "account_suspension, account_provider_sync, account_email_change CASCADE");
         OperationalClock operational = new OperationalClock(CLOCK);
-        stepUp = new StepUpTokens(CLOCK);
+        revoked.clear();
+        stepUp = new StepUpTokens(CLOCK, token -> revoked.add(token));
         service = new AccountEmailChangeService(jdbc, new TransactionTemplate(txManager), auditService, operational, ISSUER, PROVIDER, stepUp);
         acc = seedAccounts();
         IdentityLinkStore links = new IdentityLinkStore(jdbc, operational);
@@ -126,7 +133,7 @@ class AccountEmailChangeIT extends IntegrationTestBase {
         assertThat(service.viewOwn(employeeA, sessionA).canConfirm()).as("no step-up token yet").isFalse();
         assertThatThrownBy(() -> service.confirm(employeeA, sessionA, CODE)).isInstanceOf(AccountEmailChangeService.StepFailed.class);
 
-        stepUp.hold(sessionA, "token-" + aSub);
+        stepUp.hold(sessionA, employeeA.userId(), "token-" + aSub, "refresh-a");
         assertThatThrownBy(() -> service.confirm(employeeA, sessionA, "000000")).isInstanceOf(AccountEmailChangeService.StepFailed.class);
         assertThat(emailOf(employeeA.userId())).isEqualTo("a@example.invalid");
         var done = service.confirm(employeeA, sessionA, CODE);
@@ -145,7 +152,7 @@ class AccountEmailChangeIT extends IntegrationTestBase {
         assertThat(started.startedByAdmin()).isTrue();
         assertThat(started.canConfirm()).isFalse();
         // The Admin has no way to confirm for someone else: confirm() works only on the caller's own account and needs that person's own token.
-        stepUp.hold(sessionA, "token-" + aSub);
+        stepUp.hold(sessionA, employeeA.userId(), "token-" + aSub, "refresh-a");
         assertThat(service.reconcile(admin, null, acc.employeeAId()).state()).as("the provider has not applied it").isEqualTo(State.AWAITING_CODE);
         assertThat(emailOf(employeeA.userId())).isEqualTo("a@example.invalid");
         assertThat(service.confirm(employeeA, sessionA, CODE).state()).isEqualTo(State.COMMITTED);
@@ -165,7 +172,7 @@ class AccountEmailChangeIT extends IntegrationTestBase {
         String adminSub = OWNER_JDBC.queryForObject("SELECT subject FROM identity_link WHERE id = ?", String.class, adminLink);
         UUID session = UUID.randomUUID();
         service.startOwn(admin, "owner@example.invalid");
-        stepUp.hold(session, "token-" + adminSub);
+        stepUp.hold(session, admin.userId(), "token-" + adminSub, "refresh-admin");
         assertThat(service.confirm(admin, session, CODE).state()).isEqualTo(State.COMMITTED);
         assertThat(emailOf(admin.userId())).isEqualTo("owner@example.invalid");
         assertThat(OWNER_JDBC.queryForObject("SELECT status FROM identity_link WHERE id = ?", String.class, adminLink)).isEqualTo("ACTIVE");
@@ -191,7 +198,7 @@ class AccountEmailChangeIT extends IntegrationTestBase {
     void aTimeoutAfterTheProviderAppliedTheChangeIsHealedByReadingTheProviderAndNeverGuessed() {
         service.startOwn(employeeA, "healed@example.invalid");
         UUID session = UUID.randomUUID();
-        stepUp.hold(session, "token-" + aSub);
+        stepUp.hold(session, employeeA.userId(), "token-" + aSub, "refresh-a");
         PROVIDER.applyThenTimeOut = true;
         assertThatThrownBy(() -> service.confirm(employeeA, session, CODE)).isInstanceOf(AccountEmailChangeService.StepFailed.class);
         assertThat(emailOf(employeeA.userId())).as("the database did not guess").isEqualTo("a@example.invalid");
@@ -248,5 +255,102 @@ class AccountEmailChangeIT extends IntegrationTestBase {
         assertThatThrownBy(() -> employeeService.update(acc.employeeAId(), req.apply("silent@example.invalid"), com.portfolio.hrpayroll.audit.Actor.user(admin.userId(), "ADMIN")))
                 .isInstanceOf(com.portfolio.hrpayroll.common.ApiExceptions.ValidationFailedException.class);
         assertThat(emailOf(employeeA.userId())).isEqualTo("a@example.invalid");
+    }
+
+    // ---- confirmation against concurrent cancellation, expiry and retries; uncertain outcomes -----------------------------
+
+    @Test
+    void aCancellationRacingTheConfirmationIsRefusedAndTheConfirmationCommits() {
+        service.startOwn(employeeA, "raced@example.invalid");
+        stepUp.hold(sessionA, employeeA.userId(), "token-" + aSub, "refresh-a");
+        java.util.concurrent.atomic.AtomicReference<Throwable> raced = new java.util.concurrent.atomic.AtomicReference<>();
+        PROVIDER.duringConfirm = () -> {
+            try { service.cancelOwn(employeeA, sessionA); } catch (Throwable t) { raced.set(t); }
+            try { service.cancelFor(admin, acc.employeeAId()); } catch (Throwable t) { raced.set(t); }
+        };
+        assertThat(service.confirm(employeeA, sessionA, CODE).state()).isEqualTo(State.COMMITTED);
+        assertThat(raced.get()).isInstanceOf(ConflictException.class).hasMessageContaining("in progress");
+        assertThat(emailOf(employeeA.userId())).isEqualTo("raced@example.invalid");
+        assertThat(PROVIDER.describeEmail(aSub)).isEqualTo("raced@example.invalid");
+        assertThat(OWNER_JDBC.queryForObject("SELECT count(*) FROM account_email_change WHERE state = 'CANCELLED'", Long.class)).isZero();
+    }
+
+    @Test
+    void anExpiryReachedDuringTheConfirmationDoesNotExpireItUnderTheHolder() {
+        service.startOwn(employeeA, "late@example.invalid");
+        stepUp.hold(sessionA, employeeA.userId(), "token-" + aSub, "refresh-a");
+        PROVIDER.duringConfirm = () -> {
+            CLOCK.set(HostedAuthPersistenceIT.T0.plus(AccountEmailChangeService.VALIDITY).plus(Duration.ofSeconds(1)));
+            service.viewOwn(employeeA, sessionA);              // anything that would normally sweep an expired change
+        };
+        assertThat(service.confirm(employeeA, sessionA, CODE).state()).isEqualTo(State.COMMITTED);
+        assertThat(emailOf(employeeA.userId())).isEqualTo("late@example.invalid");
+        assertThat(OWNER_JDBC.queryForObject("SELECT count(*) FROM account_email_change WHERE state = 'EXPIRED'", Long.class)).isZero();
+    }
+
+    @Test
+    void aSecondConfirmationWhileOneIsInFlightIsRefusedWithoutTouchingTheProviderTwice() {
+        service.startOwn(employeeA, "twice@example.invalid");
+        stepUp.hold(sessionA, employeeA.userId(), "token-" + aSub, "refresh-a");
+        java.util.concurrent.atomic.AtomicReference<Throwable> second = new java.util.concurrent.atomic.AtomicReference<>();
+        java.util.concurrent.atomic.AtomicInteger calls = new java.util.concurrent.atomic.AtomicInteger();
+        PROVIDER.duringConfirm = () -> {
+            if (calls.incrementAndGet() == 1) {
+                try { service.confirm(employeeA, sessionA, CODE); } catch (Throwable t) { second.set(t); }
+            }
+        };
+        assertThat(service.confirm(employeeA, sessionA, CODE).state()).isEqualTo(State.COMMITTED);
+        assertThat(second.get()).isInstanceOf(ConflictException.class).hasMessageContaining("already in progress");
+        assertThat(calls.get()).isEqualTo(1);
+        assertThat(audits("ACCOUNT_EMAIL_CHANGE_COMMITTED")).isEqualTo(1);
+    }
+
+    @Test
+    void aWrongCodeReleasesTheChangeForARetryAndKeepsTheTokensWhileTheyLast() {
+        service.startOwn(employeeA, "retry2@example.invalid");
+        stepUp.hold(sessionA, employeeA.userId(), "token-" + aSub, "refresh-a");
+        assertThatThrownBy(() -> service.confirm(employeeA, sessionA, "000000")).isInstanceOf(AccountEmailChangeService.StepFailed.class);
+        assertThat(service.viewOwn(employeeA, sessionA).state()).isEqualTo(State.AWAITING_CODE);
+        assertThat(revoked).as("a wrong code does not end the tokens").isEmpty();
+        assertThat(service.confirm(employeeA, sessionA, CODE).state()).isEqualTo(State.COMMITTED);
+        assertThat(revoked).containsExactly("refresh-a");           // revoked once, after the confirmation
+    }
+
+    @Test
+    void anUncertainConfirmationStaysInFlightCannotBeCancelledAndIsSettledByReconciliation() {
+        service.startOwn(employeeA, "unsure@example.invalid");
+        stepUp.hold(sessionA, employeeA.userId(), "token-" + aSub, "refresh-a");
+        PROVIDER.failNext.add(Failure.UNAVAILABLE);                // the provider call fails with an unknown outcome
+        assertThatThrownBy(() -> service.confirm(employeeA, sessionA, CODE)).isInstanceOf(AccountEmailChangeService.StepFailed.class);
+        assertThat(service.viewOwn(employeeA, sessionA).state()).isEqualTo(State.CONFIRMING);
+        assertThatThrownBy(() -> service.cancelOwn(employeeA, sessionA)).isInstanceOf(ConflictException.class);
+        assertThatThrownBy(() -> service.confirm(employeeA, sessionA, CODE)).as("the lease still holds").isInstanceOf(ConflictException.class);
+        assertThat(emailOf(employeeA.userId())).isEqualTo("a@example.invalid");
+        assertThat(revoked).as("an uncertain outcome keeps the token so the holder can retry").isEmpty();
+
+        // The provider did NOT apply it; once the lease lapses, reconciliation puts it back to waiting for the code.
+        CLOCK.set(HostedAuthPersistenceIT.T0.plus(AccountEmailChangeService.CONFIRM_LEASE).plus(Duration.ofSeconds(1)));
+        assertThat(service.reconcile(employeeA, sessionA, null).state()).isEqualTo(State.AWAITING_CODE);
+        assertThat(service.confirm(employeeA, sessionA, CODE).state()).isEqualTo(State.COMMITTED);
+    }
+
+    @Test
+    void anUncertainConfirmationThatTheProviderAppliedIsCommittedByReconciliationEvenWithinTheLease() {
+        service.startOwn(employeeA, "applied@example.invalid");
+        stepUp.hold(sessionA, employeeA.userId(), "token-" + aSub, "refresh-a");
+        PROVIDER.applyThenTimeOut = true;
+        assertThatThrownBy(() -> service.confirm(employeeA, sessionA, CODE)).isInstanceOf(AccountEmailChangeService.StepFailed.class);
+        assertThat(service.viewOwn(employeeA, sessionA).state()).isEqualTo(State.CONFIRMING);
+        assertThat(service.reconcile(admin, null, acc.employeeAId()).state()).isEqualTo(State.COMMITTED);
+        assertThat(emailOf(employeeA.userId())).isEqualTo("applied@example.invalid");
+    }
+
+    @Test
+    void cancellingOrExpiringAChangeEndsTheHoldersTokens() {
+        service.startOwn(employeeA, "cancel-tokens@example.invalid");
+        stepUp.hold(sessionA, employeeA.userId(), "token-" + aSub, "refresh-a");
+        service.cancelFor(admin, acc.employeeAId());
+        assertThat(revoked).containsExactly("refresh-a");
+        assertThat(stepUp.ready(sessionA)).isFalse();
     }
 }

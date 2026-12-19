@@ -5,7 +5,7 @@ import { browser } from '../navigation';
 import type { EmailChange } from '../types';
 
 /** The one return path the step-up sign-in uses; the backend keeps the provider token only when the sign-in returns here. */
-export const STEP_UP_URL = '/api/auth/hosted/login?step_up=true';
+export const STEP_UP_URL = '/api/account/email-change/step-up';
 
 const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : null);
 
@@ -23,6 +23,7 @@ function Progress({ change }: { change: EmailChange }) {
           {change.expiresAt && <span className="muted"> Valid until {when(change.expiresAt)}.</span>}
         </p>
       )}
+      {change.state === 'CONFIRMING' && <p className="state state-empty">A confirmation is being checked with the sign-in provider. Re-check the status in a moment; it cannot be cancelled until it finishes.</p>}
       {change.state === 'REQUESTING' && <p className="state state-empty">The request was not confirmed by the sign-in provider. Re-check it, or cancel and start again.</p>}
       {change.state === 'COMMITTED' && <p className="state state-success" role="status">The login email was changed and verified.</p>}
       {change.state === 'EXPIRED' && <p className="state state-empty">The last change expired before it was verified. Nothing was changed.</p>}

@@ -66,8 +66,8 @@ class HostedRuntimeConfiguration {
 
     @Bean
     HostedSessions hostedSessions(SessionStore store, AuditService audit, PlatformTransactionManager tm, HostedAuthSettings settings,
-                                  EmployeeInvitationStore invitations) {
-        return new HostedSessions(store, audit, new TransactionTemplate(tm), settings.issuer(), invitations);
+                                  EmployeeInvitationStore invitations, StepUpTokens stepUp) {
+        return new HostedSessions(store, audit, new TransactionTemplate(tm), settings.issuer(), invitations).withStepUp(stepUp);
     }
 
     /** Admin-sent invitations: off unless app.hosted.invitations.enabled=true, and then the settings must name the pool behind the issuer. */
@@ -85,14 +85,15 @@ class HostedRuntimeConfiguration {
     @Bean
     EmployeeAccessService employeeAccessService(JdbcTemplate jdbc, PlatformTransactionManager tm, AuditService audit, IdentityLinkStore links,
                                                 OperationalClock clock, HostedAuthSettings auth, InvitationSettings settings,
-                                                ObjectProvider<CognitoInvitationProvider> provider) {
+                                                ObjectProvider<CognitoInvitationProvider> provider, StepUpTokens stepUp) {
         CognitoInvitationProvider cognito = provider.getIfAvailable();
-        return new EmployeeAccessService(jdbc, new TransactionTemplate(tm), audit, links, clock, auth.issuer(), settings, cognito, cognito);
+        return new EmployeeAccessService(jdbc, new TransactionTemplate(tm), audit, links, clock, auth.issuer(), settings, cognito, cognito).withStepUp(stepUp);
     }
 
     @Bean
-    StepUpTokens stepUpTokens(OperationalClock clock) {
-        return new StepUpTokens(clock.clock());
+    StepUpTokens stepUpTokens(OperationalClock clock, HostedRuntimeSettings runtime) {
+        return new StepUpTokens(clock.clock(), new HttpRefreshTokenRevoker(runtime.auth(), runtime.revocationEndpoint(), runtime.revocationTimeout()))
+                .startSweeper(java.time.Duration.ofSeconds(30));
     }
 
     @Bean
@@ -162,8 +163,8 @@ class HostedRuntimeConfiguration {
     @RestController
     @Profile("hosted & !operator & !maintenance")
     static class RuntimeEmailEndpoints extends AccountEmailEndpoints {
-        RuntimeEmailEndpoints(AccountEmailChangeService service, SessionStore sessions, HostedAuthSettings settings) {
-            super(service, sessions, settings.issuer());
+        RuntimeEmailEndpoints(AccountEmailChangeService service, SessionStore sessions, HostedAuthSettings settings, HostedLoginService login) {
+            super(service, sessions, settings.issuer(), login);
         }
     }
 

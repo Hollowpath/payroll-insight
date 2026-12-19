@@ -29,8 +29,10 @@ public class AccountEmailEndpoints {
     private final AccountEmailChangeService service;
     private final SessionStore sessions;
     private final String issuer;
+    private final HostedLoginService login;
 
-    public AccountEmailEndpoints(AccountEmailChangeService service, SessionStore sessions, String issuer) {
+    public AccountEmailEndpoints(AccountEmailChangeService service, SessionStore sessions, String issuer, HostedLoginService login) {
+        this.login = login;
         this.service = service;
         this.sessions = sessions;
         this.issuer = issuer;
@@ -63,6 +65,20 @@ public class AccountEmailEndpoints {
     @PostMapping("/account/email-change/reconcile")
     public ResponseEntity<?> reconcileOwn(@AuthenticationPrincipal AppPrincipal caller, @CookieValue(name = HostedAuthEndpoints.SESSION_COOKIE, required = false) String cookie) {
         return run(() -> service.reconcile(caller, sessionId(cookie), null));
+    }
+
+    /**
+     * Starts an explicit step-up for the signed-in holder: a forced fresh authentication bound to this account and session. The browser is
+     * redirected to the provider; the callback keeps the provider tokens only if the same account signs in again.
+     */
+    @GetMapping("/account/email-change/step-up")
+    public ResponseEntity<Void> stepUp(@AuthenticationPrincipal AppPrincipal caller, @CookieValue(name = HostedAuthEndpoints.SESSION_COOKIE, required = false) String cookie) {
+        UUID sessionId = sessionId(cookie);
+        if (sessionId == null) return ResponseEntity.status(HttpStatus.UNAUTHORIZED).header(HttpHeaders.CACHE_CONTROL, "no-store").build();
+        HostedLoginService.Started started = login.startStepUp(caller.userId(), sessionId);
+        return ResponseEntity.status(HttpStatus.FOUND).header(HttpHeaders.LOCATION, started.authorizationUrl().toString())
+                .header(HttpHeaders.SET_COOKIE, HostedAuthEndpoints.cookie(HostedAuthEndpoints.BINDER_COOKIE, started.binderCookieValue(), "Lax", java.time.Duration.ofMinutes(10)).toString())
+                .header(HttpHeaders.CACHE_CONTROL, "no-store").build();
     }
 
     // ---- the Admin's change for an Employee or the Payroll Officer -----------------------------------------------------

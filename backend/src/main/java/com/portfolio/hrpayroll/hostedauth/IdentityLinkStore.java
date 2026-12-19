@@ -62,4 +62,9 @@ public class IdentityLinkStore {
     private OffsetDateTime now() {
         return OffsetDateTime.ofInstant(clock.clock().instant(), ZoneOffset.UTC);
     }
+
+    /** The account a link belongs to (any status). */
+    public java.util.Optional<UUID> accountOf(UUID linkId) {
+        return jdbc.queryForList("SELECT user_identity_id FROM identity_link WHERE id = ?", UUID.class, linkId).stream().findFirst();
+    }
 }

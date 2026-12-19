@@ -576,4 +576,65 @@ class HostedProvisioningIT extends IntegrationTestBase {
         assertThat(link(admin, employeeAId, subject())).isEqualTo(409);
         assertThat(state()).isEqualTo(before);
     }
+
+    // ---- Administrator email consistency and owner-assisted recovery -----------------------------------------------------
+
+    @Test
+    void anExistingAdministratorWithADifferentEmailIsRefusedEvenForTheSameSubject() throws Exception {
+        bootstrapAdminOnly();
+        String before = state();
+        assertThat(refusal(() -> provisioning.provisionAdmin(ISSUER, adminSubject, "someone.else@example.invalid", "Hosted Admin", att())).reason()).isEqualTo(Reason.ADMIN_EMAIL_MISMATCH);
+        assertThat(state()).isEqualTo(before);
+        assertThat(provisioning.provisionAdmin(ISSUER, adminSubject, "  ADMIN@Example.INVALID ", "Hosted Admin", att())).as("the same address in another case is the same Admin").isEqualTo(Result.NO_CHANGE);
+        assertThat(refusal(() -> provisioning.provisionAdmin(ISSUER, subject(), "admin@example.invalid", "Hosted Admin", att())).reason()).isEqualTo(Reason.ADMIN_EXISTS);
+    }
+
+    String adminFingerprint() { return com.portfolio.hrpayroll.hostedauth.SubjectFingerprint.of(ISSUER, adminSubject); }
+
+    @Test
+    void ownerAssistedRecoveryReplacesTheAdministratorLinkInOneTransactionAndKeepsTheAccount() throws Exception {
+        bootstrap();
+        UUID adminAccount = idOf("admin@example.invalid");
+        UUID oldLink = activeLink(adminAccount);
+        OWNER_JDBC.update("INSERT INTO account_email_change (id, user_identity_id, new_email, initiated_by, state, created_at, expires_at) VALUES (?, ?, 'pending@example.invalid', ?, 'AWAITING_CODE', now(), now() + interval '1 day')",
+                UUID.randomUUID(), adminAccount, adminAccount);
+        String newSubject = subject();
+
+        assertThat(provisioning.replaceAdminLink(ISSUER, newSubject, "Recovered@Example.invalid", adminFingerprint(), att())).isEqualTo(Result.REPLACED);
+
+        assertThat(idOf("recovered@example.invalid")).as("same account, new login email").isEqualTo(adminAccount);
+        assertThat(OWNER_JDBC.queryForObject("SELECT status FROM identity_link WHERE id = ?", String.class, oldLink)).isEqualTo("REVOKED");
+        assertThat(OWNER_JDBC.queryForObject("SELECT subject FROM identity_link WHERE id = ?", String.class, activeLink(adminAccount))).isEqualTo(newSubject);
+        assertThat(OWNER_JDBC.queryForObject("SELECT count(*) FROM auth_session WHERE user_identity_id = ? AND revoked_at IS NULL", Long.class, adminAccount)).as("the old sign-in's sessions ended").isZero();
+        assertThat(OWNER_JDBC.queryForObject("SELECT count(*) FROM account_email_change WHERE user_identity_id = ? AND state = 'CANCELLED'", Long.class, adminAccount)).isEqualTo(1);
+        assertThat(OWNER_JDBC.queryForObject("SELECT count(*) FROM user_identity WHERE role = 'ADMIN'", Long.class)).isEqualTo(1);
+        assertThat(auditCount("HOSTED_ADMIN_LINK_REPLACED")).isEqualTo(1);
+        assertThat(OWNER_JDBC.queryForList("SELECT summary::text FROM audit_event WHERE action = 'HOSTED_ADMIN_LINK_REPLACED'", String.class))
+                .allMatch(sm -> !sm.contains(adminSubject) && !sm.contains(newSubject) && !sm.contains("recovered@"));
+        // The replaced identity can no longer sign in; the new one can.
+        assertThat(new IdentityLinkStore(jdbc, new OperationalClock(CLOCK)).findActive(ISSUER, adminSubject)).isEmpty();
+        assertThat(new IdentityLinkStore(jdbc, new OperationalClock(CLOCK)).findActive(ISSUER, newSubject)).isPresent();
+    }
+
+    @Test
+    void recoveryRefusesAWrongTargetASameSubjectASubjectOrEmailInUseAndAnIncompleteAttestationAndChangesNothing() throws Exception {
+        bootstrap();
+        String before = state();
+        String fresh = subject();
+        assertThat(refusal(() -> provisioning.replaceAdminLink(ISSUER, fresh, "new@example.invalid", "000000000000", att())).reason()).isEqualTo(Reason.RECOVERY_TARGET_MISMATCH);
+        assertThat(refusal(() -> provisioning.replaceAdminLink(ISSUER, fresh, "new@example.invalid", "not-a-fingerprint", att())).reason()).isEqualTo(Reason.INVALID_INPUT);
+        assertThat(refusal(() -> provisioning.replaceAdminLink(ISSUER, adminSubject, "new@example.invalid", adminFingerprint(), att())).reason()).isEqualTo(Reason.SAME_SUBJECT);
+        assertThat(refusal(() -> provisioning.replaceAdminLink(ISSUER, officerSubject, "new@example.invalid", adminFingerprint(), att())).reason()).isEqualTo(Reason.SUBJECT_IN_USE);
+        assertThat(refusal(() -> provisioning.replaceAdminLink(ISSUER, fresh, "officer@example.invalid", adminFingerprint(), att())).reason()).isEqualTo(Reason.EMAIL_IN_USE);
+        assertThat(refusal(() -> provisioning.replaceAdminLink(ISSUER, fresh, "new@example.invalid", adminFingerprint(), new Attestation("operator-1", "EVD_UNKNOWN", "CHK", true))).reason()).isEqualTo(Reason.ATTESTATION_INCOMPLETE);
+        assertThat(refusal(() -> provisioning.replaceAdminLink(ISSUER, fresh, "new@example.invalid", adminFingerprint(), new Attestation("operator-1", "EVD_IN_PERSON", "CHK", false))).reason()).isEqualTo(Reason.ATTESTATION_INCOMPLETE);
+        assertThat(refusal(() -> provisioning.replaceAdminLink("https://other.example.invalid/pool", fresh, "new@example.invalid", adminFingerprint(), att())).reason()).isEqualTo(Reason.ISSUER_MISMATCH);
+        assertThat(state()).as("every refusal changes nothing").isEqualTo(before);
+        assertThat(auditCount("HOSTED_ADMIN_LINK_REPLACED")).isZero();
+    }
+
+    @Test
+    void recoveryNeedsAProvisionedAdministrator() {
+        assertThat(refusal(() -> provisioning.replaceAdminLink(ISSUER, subject(), "new@example.invalid", "0123456789ab", att())).reason()).isEqualTo(Reason.ADMIN_NOT_PROVISIONED);
+    }
 }

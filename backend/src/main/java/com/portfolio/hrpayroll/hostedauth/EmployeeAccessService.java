@@ -405,8 +405,17 @@ public class EmployeeAccessService {
             audit.record(caller.asActor(), "EMPLOYEE_ACCESS_REVOKED", TARGET, employeeId, summary);
             return viewOf(account);
         });
+        if (stepUp != null) stepUp.dropForAccount(account.id());                         // any held step-up tokens end with the access
         if (accounts != null) reconcileQuietly(caller, account.id(), employeeId);        // best effort: disable the provider account too; the database already refuses the person
         return viewOf(account);
+    }
+
+    private StepUpTokens stepUp;
+
+    /** Hosted wiring: provider tokens held for a login-email change end when the person's access does. */
+    public EmployeeAccessService withStepUp(StepUpTokens tokens) {
+        this.stepUp = tokens;
+        return this;
     }
 
     // ---- suspension, reinstatement and provider reconciliation -----------------------------------------------------------
@@ -446,6 +455,7 @@ public class EmployeeAccessService {
             summary.put("subjectFingerprint", SubjectFingerprint.of(issuer, link.subject()));
             audit.record(caller.asActor(), "EMPLOYEE_ACCESS_SUSPENDED", TARGET, employeeId, summary);
         });
+        if (stepUp != null) stepUp.dropForAccount(account.id());                         // the person's sessions ended, so their step-up tokens end too
         reconcileQuietly(caller, account.id(), employeeId);
         return viewOf(account);
     }

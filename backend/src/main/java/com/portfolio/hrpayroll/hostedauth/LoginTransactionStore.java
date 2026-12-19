@@ -16,7 +16,13 @@ public class LoginTransactionStore {
     /** The raw values go to the browser (state in the authorization URL, binder in a cookie); only hashes are stored. */
     public record Started(UUID id, String rawState, String rawBinder, String nonce) {}
 
-    public record Consumed(UUID id, String nonce, String returnPath) {}
+    /** {@code stepUpAccountId} is non-null only for an explicit step-up transaction (see {@link #startStepUp}). */
+    public record Consumed(UUID id, String nonce, String returnPath, UUID stepUpAccountId, UUID stepUpSessionId, java.time.Instant startedAt) {
+        public Consumed(UUID id, String nonce, String returnPath) {
+            this(id, nonce, returnPath, null, null, null);
+        }
+        public boolean stepUp() { return stepUpAccountId != null; }
+    }
 
     private final JdbcTemplate jdbc;
     private final OperationalClock clock;
@@ -27,14 +33,23 @@ public class LoginTransactionStore {
     }
 
     public Started start(String returnPath) {
+        return insert(returnPath, null, null);
+    }
+
+    /** An explicit step-up: bound to the account and application session that asked for it. */
+    public Started startStepUp(String returnPath, UUID accountId, UUID sessionId) {
+        return insert(returnPath, accountId, sessionId);
+    }
+
+    private Started insert(String returnPath, UUID accountId, UUID sessionId) {
         UUID id = UUID.randomUUID();
         String state = OpaqueValue.generate();
         String binder = OpaqueValue.generate();
         String nonce = OpaqueValue.generate();
         OffsetDateTime now = now();
-        jdbc.update("INSERT INTO auth_login_transaction (id, state_hash, binder_hash, nonce, return_path, created_at, expires_at) "
-                + "VALUES (?, ?, ?, ?, ?, ?, ?)", id, OpaqueValue.hash(state), OpaqueValue.hash(binder), nonce, returnPath, now,
-                now.plus(LIFETIME));
+        jdbc.update("INSERT INTO auth_login_transaction (id, state_hash, binder_hash, nonce, return_path, created_at, expires_at, step_up_account_id, step_up_session_id) "
+                + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", id, OpaqueValue.hash(state), OpaqueValue.hash(binder), nonce, returnPath, now,
+                now.plus(LIFETIME), accountId, sessionId);
         return new Started(id, state, binder, nonce);
     }
 
@@ -47,8 +62,10 @@ public class LoginTransactionStore {
         List<Consumed> rows = jdbc.query("""
                 UPDATE auth_login_transaction SET consumed_at = ?
                 WHERE state_hash = ? AND binder_hash = ? AND consumed_at IS NULL AND expires_at > ?
-                RETURNING id, nonce, return_path""",
-                (rs, n) -> new Consumed(rs.getObject("id", UUID.class), rs.getString("nonce"), rs.getString("return_path")),
+                RETURNING id, nonce, return_path, step_up_account_id, step_up_session_id, created_at""",
+                (rs, n) -> new Consumed(rs.getObject("id", UUID.class), rs.getString("nonce"), rs.getString("return_path"),
+                        rs.getObject("step_up_account_id", UUID.class), rs.getObject("step_up_session_id", UUID.class),
+                        rs.getObject("created_at", OffsetDateTime.class).toInstant()),
                 now(), OpaqueValue.hash(rawState), OpaqueValue.hash(rawBinder), now());
         return rows.stream().findFirst();
     }

@@ -66,7 +66,7 @@ describe('Login email page (hosted)', () => {
     expect(await p.findByText(/confirm it is you by signing in again/i)).toBeInTheDocument();
     expect(p.queryByLabelText('Verification code')).not.toBeInTheDocument();
     await user.click(p.getByRole('button', { name: 'Verify it is you' }));
-    expect(go).toHaveBeenCalledWith('/api/auth/hosted/login?step_up=true');
+    expect(go).toHaveBeenCalledWith('/api/account/email-change/step-up');
   });
 
   it('confirms the code once the step-up is held, validating it first', async () => {

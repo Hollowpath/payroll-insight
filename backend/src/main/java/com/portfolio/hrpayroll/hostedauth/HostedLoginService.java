@@ -61,24 +61,29 @@ public class HostedLoginService {
         return this;
     }
 
-    /** The one return path a step-up sign-in uses; the access token is kept only when the sign-in returns here. */
+    /** The one return path a step-up sign-in uses. Returning here after an ORDINARY sign-in keeps no provider token; only a step-up transaction does. */
     public static final String STEP_UP_RETURN = "/account/email";
     static final String STEP_UP_SCOPE = "aws.cognito.signin.user.admin";
 
     public Started start(String requestedReturnPath) {
-        return start(requestedReturnPath, false);
+        return authorize(transactions.start(ReturnPaths.sanitize(requestedReturnPath)), false);
     }
 
     /**
-     * @param stepUp asks the provider for the extra scope that lets the signed-in holder confirm a new login address with their own token
-     *               (see {@link StepUpTokens}). It is honoured only with the fixed return path, so it cannot be attached to an ordinary sign-in.
+     * An explicit step-up for a signed-in holder: bound to that account and session, with a forced fresh authentication (prompt=login) and the extra
+     * scope that lets the holder confirm a new login address with their own token. The callback accepts it only if the same account signs in again,
+     * with an ID token whose auth_time is after this transaction began (see {@link IdTokenValidator}).
      */
-    public Started start(String requestedReturnPath, boolean stepUp) {
-        LoginTransactionStore.Started tx = transactions.start(stepUp ? STEP_UP_RETURN : ReturnPaths.sanitize(requestedReturnPath));
+    public Started startStepUp(UUID accountId, UUID sessionId) {
+        return authorize(transactions.startStepUp(STEP_UP_RETURN, accountId, sessionId), true);
+    }
+
+    private Started authorize(LoginTransactionStore.Started tx, boolean stepUp) {
         String challenge = Base64.getUrlEncoder().withoutPadding().encodeToString(sha256(verifier(tx.id()).getBytes(StandardCharsets.US_ASCII)));
         String url = settings.authorizeEndpoint() + (settings.authorizeEndpoint().getQuery() == null ? "?" : "&")
                 + "response_type=code&scope=openid" + (stepUp ? "%20" + STEP_UP_SCOPE : "") + "&client_id=" + enc(settings.clientId()) + "&redirect_uri=" + enc(settings.redirectUri().toString())
-                + "&state=" + enc(tx.rawState()) + "&nonce=" + enc(tx.nonce()) + "&code_challenge=" + enc(challenge) + "&code_challenge_method=S256";
+                + "&state=" + enc(tx.rawState()) + "&nonce=" + enc(tx.nonce()) + "&code_challenge=" + enc(challenge) + "&code_challenge_method=S256"
+                + (stepUp ? "&prompt=login" : "");
         return new Started(URI.create(url), tx.rawBinder());
     }
 
@@ -103,18 +108,21 @@ public class HostedLoginService {
         } catch (ProviderTokenClient.ProviderException e) {
             return fail("exchange");
         }
+        boolean[] retained = new boolean[1];
         try {
-            return complete(tx.get(), tokens.idToken(), tokens.accessToken());
+            return complete(tx.get(), tokens, retained);
         } finally {
-            revokeQuietly(tokens.refreshToken());     // after the session decision, so it can never delay or block issuance
+            // After the session decision, so it can never delay or block issuance. Revoking a refresh token also ends the access tokens issued from it,
+            // so a step-up's pair is NOT revoked here: StepUpTokens revokes it when the confirmation is done, expires or the session ends.
+            if (!retained[0]) revokeQuietly(tokens.refreshToken());
         }
     }
 
-    private Outcome complete(LoginTransactionStore.Consumed tx, String idToken, String accessToken) {
+    private Outcome complete(LoginTransactionStore.Consumed tx, ProviderTokenClient.ProviderTokens tokens, boolean[] retained) {
         // 4. Validate the ID token (signature from the configured provider's keys, issuer, audience, expiry, nonce, type) ...
         String subject;
         try {
-            subject = validator.validate(idToken, tx.nonce());
+            subject = tx.stepUp() ? validator.validate(tokens.idToken(), tx.nonce(), tx.startedAt()) : validator.validate(tokens.idToken(), tx.nonce());
         } catch (IdTokenValidator.InvalidIdTokenException e) {
             return fail("id-token");
         }
@@ -123,6 +131,12 @@ public class HostedLoginService {
         if (link.isEmpty()) {
             log.info("hosted login: no active link");
             return new NotAuthorized();
+        }
+        // 5b. A step-up must be the SAME account that asked for it, and must have produced the tokens it exists for.
+        if (tx.stepUp()) {
+            if (stepUpTokens == null) return fail("step-up-disabled");
+            if (!links.accountOf(link.get()).filter(tx.stepUpAccountId()::equals).isPresent()) return fail("step-up-account");
+            if (tokens.accessToken() == null || tokens.refreshToken() == null) return fail("step-up-token");
         }
         // 6. Issue the session only inside the deadline after consumed_at (checked in the statement, backed by V16's trigger).
         Optional<HostedSessions.Issued> issued;
@@ -133,7 +147,10 @@ public class HostedLoginService {
         }
         if (issued.isEmpty()) return fail("session-refused");
         String path = ReturnPaths.sanitize(tx.returnPath());    // validated again after the round trip
-        if (stepUpTokens != null && STEP_UP_RETURN.equals(path)) stepUpTokens.hold(issued.get().sessionId(), accessToken);   // only a deliberate step-up keeps the token
+        if (tx.stepUp()) {
+            stepUpTokens.hold(issued.get().sessionId(), tx.stepUpAccountId(), tokens.accessToken(), tokens.refreshToken());
+            retained[0] = true;
+        }
         log.info("hosted login: session issued");
         return new SignedIn(issued.get().cookieValue(), CsrfTokens.forSession(settings.csrfKey(), issued.get().sessionId()), path);
     }
