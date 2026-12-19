@@ -60,9 +60,15 @@ public class StepUpTokens implements AutoCloseable {
         return this;
     }
 
+    /**
+     * Graceful shutdown: stops the sweeper and ends every held token at the provider, so a normal stop or redeploy leaves nothing live. A crash or
+     * kill cannot do this (the tokens exist only in memory), so their refresh tokens remain valid at the provider for up to its own refresh-token
+     * lifetime (60 minutes in this deployment); that limit is documented, and the access tokens expire after 5 minutes regardless.
+     */
     @Override
     public void close() {
         if (sweeper != null) sweeper.shutdownNow();
+        new ArrayList<>(held.keySet()).forEach(this::drop);
     }
 
     public void hold(UUID sessionId, UUID accountId, String accessToken, String refreshToken) {

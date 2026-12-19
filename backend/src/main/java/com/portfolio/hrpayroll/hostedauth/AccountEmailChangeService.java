@@ -56,7 +56,7 @@ public class AccountEmailChangeService {
     public record View(State state, Instant expiresAt, String maskedNewEmail, boolean startedByAdmin, boolean diverged, String failureMessage,
                        boolean canStart, boolean canConfirm, boolean canCancel) {}
 
-    private record Change(UUID id, UUID accountId, String newEmail, UUID initiatedBy, State state, String failureCode, Instant expiresAt, Instant confirmStartedAt) {}
+    private record Change(UUID id, UUID accountId, String newEmail, UUID initiatedBy, State state, String failureCode, Instant expiresAt, Instant confirmStartedAt, UUID attempt) {}
     private record Target(UUID accountId, Role role, boolean active, String email, String subject, boolean suspended) {}
 
     /** The provider step failed (and was recorded). The endpoint maps it to 502 (or 400 for a wrong code). */
@@ -76,6 +76,7 @@ public class AccountEmailChangeService {
     private final String issuer;
     private final AccountProvider accounts;
     private final StepUpTokens stepUp;
+    private volatile Runnable staleWindow = () -> {};
 
     public AccountEmailChangeService(JdbcTemplate jdbc, TransactionTemplate tx, AuditService audit, OperationalClock clock, String issuer,
                                      AccountProvider accounts, StepUpTokens stepUp) {
@@ -86,6 +87,14 @@ public class AccountEmailChangeService {
         this.issuer = issuer;
         this.accounts = accounts;
         this.stepUp = stepUp;
+    }
+
+    /**
+     * TEST SEAM. Runs between an expiry or lease-lapse check's read and its fenced write, the window in which another request can change the row.
+     * Production code never sets it.
+     */
+    public void betweenReadAndWriteForTest(Runnable hook) {
+        this.staleWindow = hook;
     }
 
     // ---- reading ------------------------------------------------------------------------------------------------------
@@ -159,7 +168,7 @@ public class AccountEmailChangeService {
                         id, t.accountId(), email, caller.userId(), now, now.plus(VALIDITY));
                 audit.record(caller.asActor(), "ACCOUNT_EMAIL_CHANGE_REQUESTED", "USER_IDENTITY", t.accountId(),
                         Map.of("changeId", id.toString(), "newAddress", fingerprint(email), "byAdmin", !caller.userId().equals(t.accountId())));
-                return new Change(id, t.accountId(), email, caller.userId(), State.REQUESTING, null, now.plus(VALIDITY).toInstant(), null);
+                return new Change(id, t.accountId(), email, caller.userId(), State.REQUESTING, null, now.plus(VALIDITY).toInstant(), null, null);
             });
         } catch (DataIntegrityViolationException claimed) {
             throw new ConflictException(GENERIC_REFUSAL);                     // a unique index: another open change already claims this address
@@ -168,7 +177,7 @@ public class AccountEmailChangeService {
             accounts.requestEmailChange(t.subject(), email);
         } catch (ProviderFailure f) {
             if (f.failure() == Failure.ADDRESS_IN_USE || f.failure() == Failure.REJECTED) {
-                finish(change.id(), State.FAILED, f.failure().name(), caller.asActor(), t.accountId(), "ACCOUNT_EMAIL_CHANGE_FAILED");
+                finish(change, State.FAILED, f.failure().name(), caller.asActor(), t.accountId(), "ACCOUNT_EMAIL_CHANGE_FAILED");
                 throw new ConflictException(GENERIC_REFUSAL);
             }
             throw failedStep(caller, t.accountId(), "REQUEST", f.failure());    // unknown outcome: stays REQUESTING; a retry or reconcile settles it
@@ -203,8 +212,10 @@ public class AccountEmailChangeService {
             if (open.state() == State.CONFIRMING && !leaseLapsed(open)) throw new ConflictException("A confirmation is already in progress. Re-check its status in a moment.");
             if (open.state() == State.REQUESTING) throw new ConflictException("The code has not been sent yet. Re-check the status first.");
             OffsetDateTime now = now();
-            jdbc.update("UPDATE account_email_change SET state = 'CONFIRMING', confirm_started_at = ? WHERE id = ? AND state IN ('AWAITING_CODE', 'CONFIRMING')", now, open.id());
-            return open;
+            UUID attempt = UUID.randomUUID();
+            // Fenced on the exact row version read under the lock: it is claimed (or taken over after a lapsed lease) by exactly one confirmation.
+            if (fenced("state = 'CONFIRMING', confirm_started_at = ?, confirm_attempt = ?", open, now, attempt) != 1) throw new ConflictException("A confirmation is already in progress. Re-check its status in a moment.");
+            return new Change(open.id(), open.accountId(), open.newEmail(), open.initiatedBy(), State.CONFIRMING, null, open.expiresAt(), now.toInstant(), attempt);
         });
         String token = stepUp.use(sessionId);
         if (token == null) {
@@ -228,7 +239,20 @@ public class AccountEmailChangeService {
 
     /** Back to waiting for the code, only if this very confirmation still owns the row. */
     private void release(Change claimed, AppPrincipal caller, Target t) {
-        tx.executeWithoutResult(s -> jdbc.update("UPDATE account_email_change SET state = 'AWAITING_CODE', confirm_started_at = NULL WHERE id = ? AND state = 'CONFIRMING'", claimed.id()));
+        // Fenced on this very attempt: if a newer confirmation took over (or the change moved on) this stale release does nothing.
+        tx.executeWithoutResult(s -> fenced("state = 'AWAITING_CODE', confirm_started_at = NULL, confirm_attempt = NULL", claimed));
+    }
+
+    /**
+     * Updates the row only if it is still EXACTLY as it was read: same id, same state and same confirmation attempt. Every state change in this
+     * class goes through here (or an equivalent explicit fence), so an operation working from a stale read can never overwrite a newer one.
+     */
+    private int fenced(String set, Change seen, Object... params) {
+        Object[] args = java.util.Arrays.copyOf(params, params.length + 3);
+        args[params.length] = seen.id();
+        args[params.length + 1] = seen.state().name();
+        args[params.length + 2] = seen.attempt();
+        return jdbc.update("UPDATE account_email_change SET " + set + " WHERE id = ? AND state = ? AND confirm_attempt IS NOT DISTINCT FROM ?", args);
     }
 
     private boolean leaseLapsed(Change c) {
@@ -247,7 +271,8 @@ public class AccountEmailChangeService {
         // A confirmation whose lease lapsed and that the provider did NOT apply is over: the holder may enter the code again (or it expires normally).
         Change again = open(t.accountId());
         if (again != null && again.state() == State.CONFIRMING && leaseLapsed(again)) {
-            tx.executeWithoutResult(s -> jdbc.update("UPDATE account_email_change SET state = 'AWAITING_CODE', confirm_started_at = NULL WHERE id = ? AND state = 'CONFIRMING'", again.id()));
+            staleWindow.run();
+            tx.executeWithoutResult(s -> fenced("state = 'AWAITING_CODE', confirm_started_at = NULL, confirm_attempt = NULL", again));   // only if it is still that very lapsed attempt
             return view(t, sessionId, employeeIdOrNull != null);
         }
         return result;
@@ -268,7 +293,7 @@ public class AccountEmailChangeService {
         try {
             tx.executeWithoutResult(s -> {
                 lockAccount(t.accountId());
-                int moved = jdbc.update("UPDATE account_email_change SET state = 'COMMITTED', completed_at = ? WHERE id = ? AND state IN ('AWAITING_CODE', 'CONFIRMING')", now(), open.id());
+                int moved = fenced("state = 'COMMITTED', completed_at = ?", open, now());
                 if (moved != 1) return;      // cancelled or replaced in the meantime: the provider now differs from this record, which the view reports as diverged, never adopted
                 jdbc.update("UPDATE user_identity SET email = ? WHERE id = ?", open.newEmail(), t.accountId());
                 audit.record(actor, "ACCOUNT_EMAIL_CHANGE_COMMITTED", "USER_IDENTITY", t.accountId(),
@@ -276,7 +301,7 @@ public class AccountEmailChangeService {
             });
         } catch (DataIntegrityViolationException e) {
             // Another account took the address in the meantime. The provider already changed: record it loudly for the owner (DIVERGED), do not guess.
-            finish(open.id(), State.FAILED, Failure.ADDRESS_IN_USE.name(), actor, t.accountId(), "ACCOUNT_EMAIL_CHANGE_FAILED");
+            finish(open, State.FAILED, Failure.ADDRESS_IN_USE.name(), actor, t.accountId(), "ACCOUNT_EMAIL_CHANGE_FAILED");
             throw new StepFailed(Failure.ADDRESS_IN_USE);
         }
         return view(target(t.accountId()), sessionId, false);
@@ -298,7 +323,7 @@ public class AccountEmailChangeService {
             Change open = open(t.accountId());
             if (open == null) throw new ConflictException("There is no login email change to cancel.");
             if (open.state() == State.CONFIRMING) throw new ConflictException("A confirmation is in progress, so the change cannot be cancelled. Re-check its status first.");
-            int moved = jdbc.update("UPDATE account_email_change SET state = 'CANCELLED', completed_at = ? WHERE id = ? AND state IN ('REQUESTING', 'AWAITING_CODE')", now(), open.id());
+            int moved = fenced("state = 'CANCELLED', completed_at = ?", open, now());
             if (moved != 1) throw new ConflictException("The change just moved on. Re-check its status.");
             audit.record(caller.asActor(), "ACCOUNT_EMAIL_CHANGE_CANCELLED", "USER_IDENTITY", t.accountId(), Map.of("changeId", open.id().toString()));
         });
@@ -334,12 +359,12 @@ public class AccountEmailChangeService {
     }
 
     private Change open(UUID accountId) {
-        return one("SELECT id, user_identity_id, new_email, initiated_by, state, failure_code, expires_at, confirm_started_at FROM account_email_change "
+        return one("SELECT id, user_identity_id, new_email, initiated_by, state, failure_code, expires_at, confirm_started_at, confirm_attempt FROM account_email_change "
                 + "WHERE user_identity_id = ? AND state IN ('REQUESTING', 'AWAITING_CODE', 'CONFIRMING')", accountId);
     }
 
     private Change latest(UUID accountId) {
-        return one("SELECT id, user_identity_id, new_email, initiated_by, state, failure_code, expires_at, confirm_started_at FROM account_email_change "
+        return one("SELECT id, user_identity_id, new_email, initiated_by, state, failure_code, expires_at, confirm_started_at, confirm_attempt FROM account_email_change "
                 + "WHERE user_identity_id = ? ORDER BY created_at DESC LIMIT 1", accountId);
     }
 
@@ -347,23 +372,31 @@ public class AccountEmailChangeService {
         List<Change> rows = jdbc.query(sql, (rs, n) -> new Change(rs.getObject("id", UUID.class), rs.getObject("user_identity_id", UUID.class), rs.getString("new_email"),
                 rs.getObject("initiated_by", UUID.class), State.valueOf(rs.getString("state")), rs.getString("failure_code"),
                 rs.getObject("expires_at", OffsetDateTime.class).toInstant(),
-                rs.getObject("confirm_started_at", OffsetDateTime.class) == null ? null : rs.getObject("confirm_started_at", OffsetDateTime.class).toInstant()), accountId);
+                rs.getObject("confirm_started_at", OffsetDateTime.class) == null ? null : rs.getObject("confirm_started_at", OffsetDateTime.class).toInstant(),
+                rs.getObject("confirm_attempt", UUID.class)), accountId);
         return rows.isEmpty() ? null : rows.get(0);
     }
 
     private void expireIfDue(UUID accountId) {
         Change open = open(accountId);
         if (open != null && open.state() != State.CONFIRMING && !open.expiresAt().isAfter(clock.clock().instant())) {      // a confirmation in flight is never expired under the holder
-            finish(open.id(), State.EXPIRED, null, Actor.system("EMAIL_CHANGE"), accountId, "ACCOUNT_EMAIL_CHANGE_EXPIRED");
-            if (stepUp != null) stepUp.dropForAccount(accountId);
+            staleWindow.run();
+            // Fenced on the state and attempt it READ and on the expiry itself: if a confirmation claimed the row since, this expires nothing.
+            boolean expired = Boolean.TRUE.equals(tx.execute(s -> {
+                int rows = jdbc.update("UPDATE account_email_change SET state = 'EXPIRED', completed_at = ? WHERE id = ? AND state = ? AND confirm_attempt IS NOT DISTINCT FROM ? AND expires_at <= ?",
+                        now(), open.id(), open.state().name(), open.attempt(), now());
+                if (rows == 1) audit.record(Actor.system("EMAIL_CHANGE"), "ACCOUNT_EMAIL_CHANGE_EXPIRED", "USER_IDENTITY", accountId, Map.of("changeId", open.id().toString(), "outcome", State.EXPIRED.name()));
+                return rows == 1;
+            }));
+            if (expired && stepUp != null) stepUp.dropForAccount(accountId);
         }
     }
 
-    private void finish(UUID changeId, State state, String failureCode, Actor actor, UUID accountId, String auditType) {
+    /** Ends the change as FAILED, fenced on the exact row version the caller saw. */
+    private void finish(Change seen, State state, String failureCode, Actor actor, UUID accountId, String auditType) {
         tx.executeWithoutResult(s -> {
-            int rows = jdbc.update("UPDATE account_email_change SET state = ?, failure_code = ?, completed_at = ? WHERE id = ? AND state IN ('REQUESTING', 'AWAITING_CODE', 'CONFIRMING')",
-                    state.name(), failureCode, now(), changeId);
-            if (rows == 1) audit.record(actor, auditType, "USER_IDENTITY", accountId, Map.of("changeId", changeId.toString(), "outcome", failureCode == null ? state.name() : failureCode));
+            int rows = fenced("state = ?, failure_code = ?, completed_at = ?", seen, state.name(), failureCode, now());
+            if (rows == 1) audit.record(actor, auditType, "USER_IDENTITY", accountId, Map.of("changeId", seen.id().toString(), "outcome", failureCode == null ? state.name() : failureCode));
         });
     }
 

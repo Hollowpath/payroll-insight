@@ -137,6 +137,9 @@ public class HostedLoginService {
             if (stepUpTokens == null) return fail("step-up-disabled");
             if (!links.accountOf(link.get()).filter(tx.stepUpAccountId()::equals).isPresent()) return fail("step-up-account");
             if (tokens.accessToken() == null || tokens.refreshToken() == null) return fail("step-up-token");
+            // The session that asked for the step-up must STILL stand, for the same account: a logout, suspension, revocation or expiry while the
+            // authentication was open ends the step-up (the provider tokens are then revoked, not kept).
+            if (!sessions.isLive(tx.stepUpSessionId(), tx.stepUpAccountId())) return fail("step-up-session");
         }
         // 6. Issue the session only inside the deadline after consumed_at (checked in the statement, backed by V16's trigger).
         Optional<HostedSessions.Issued> issued;

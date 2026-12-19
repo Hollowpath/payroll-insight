@@ -136,8 +136,25 @@ class StepUpLoginFlowIT extends IntegrationTestBase {
         return new Started(q.get("state"), q.get("nonce"), q.get("code_challenge"), s.binderCookieValue(), s.authorizationUrl().toString());
     }
 
-    Started stepUpFor(UUID account) {
-        return parse(service.startStepUp(account, UUID.randomUUID()));
+    record Initiator(UUID accountId, UUID sessionId, String cookie) {}
+
+    /** A real, live application session for the account (an ordinary sign-in), with the provider's revocation counters reset afterwards. */
+    Initiator signedIn(UUID account) throws Exception {
+        String subject = account.equals(accountA) ? "sub-A" : "sub-B";
+        MvcResult r = callback(ordinary("/home"), subject, null);
+        assertThat(issuedSession(r)).isTrue();
+        Initiator i = new Initiator(account, sessionIdOf(r), sessionCookie(r));
+        stub.revokeHits.set(0);
+        stub.revokedTokens.clear();
+        return i;
+    }
+
+    Started stepUpFor(UUID account) throws Exception {
+        return stepUpFrom(signedIn(account));
+    }
+
+    Started stepUpFrom(Initiator i) {
+        return parse(service.startStepUp(i.accountId(), i.sessionId()));
     }
 
     Started ordinary(String returnPath) {
@@ -177,7 +194,7 @@ class StepUpLoginFlowIT extends IntegrationTestBase {
     // ---- the flow -----------------------------------------------------------------------------------------------------
 
     @Test
-    void aStepUpAsksForFreshAuthenticationAndTheExtraScopeAndAnOrdinarySignInDoesNot() {
+    void aStepUpAsksForFreshAuthenticationAndTheExtraScopeAndAnOrdinarySignInDoesNot() throws Exception {
         Started up = stepUpFor(accountA);
         assertThat(up.location()).contains("prompt=login").contains("scope=openid%20aws.cognito.signin.user.admin").contains("response_type=code");
         Started plain = ordinary("/account/email");
@@ -238,8 +255,8 @@ class StepUpLoginFlowIT extends IntegrationTestBase {
         Started up2 = stepUpFor(accountA);
         MvcResult missing = callback(up2, "sub-A", null);
         assertThat(issuedSession(missing)).isFalse();
-        assertThat(stub.revokeHits.get()).isEqualTo(2);
-        assertThat(OWNER_JDBC.queryForObject("SELECT count(*) FROM auth_session", Long.class)).isZero();
+        assertThat(stub.revokeHits.get()).as("each step-up starts from a fresh sign-in that resets the counter").isEqualTo(1);
+        assertThat(OWNER_JDBC.queryForObject("SELECT count(*) FROM auth_session", Long.class)).as("only the two initiating sessions exist").isEqualTo(2L);
     }
 
     @Test
@@ -250,7 +267,7 @@ class StepUpLoginFlowIT extends IntegrationTestBase {
         assertThat(issuedSession(r)).isFalse();
         assertThat(r.getResponse().getHeader(HttpHeaders.LOCATION)).isEqualTo("/signin/error");
         assertThat(stub.revokeHits.get()).isEqualTo(1);
-        assertThat(OWNER_JDBC.queryForObject("SELECT count(*) FROM auth_session", Long.class)).isZero();
+        assertThat(OWNER_JDBC.queryForObject("SELECT count(*) FROM auth_session", Long.class)).as("only the initiating session exists").isEqualTo(1L);
     }
 
     @Test
@@ -259,7 +276,7 @@ class StepUpLoginFlowIT extends IntegrationTestBase {
         Started up = stepUpFor(accountA);
         MvcResult r = callback(up, "sub-A", now());
         assertThat(issuedSession(r)).isFalse();
-        assertThat(OWNER_JDBC.queryForObject("SELECT count(*) FROM auth_session", Long.class)).isZero();
+        assertThat(OWNER_JDBC.queryForObject("SELECT count(*) FROM auth_session", Long.class)).isEqualTo(1L);
     }
 
     @Test
@@ -315,5 +332,77 @@ class StepUpLoginFlowIT extends IntegrationTestBase {
         assertThat(stepUp.use(session)).isNull();
         assertThat(stub.revokedTokens).hasSize(1);
         assertThat(stepUp.ready(session)).isFalse();
+    }
+
+    // ---- the initiating session must still stand ------------------------------------------------------------------------
+
+    @Test
+    void loggingOutWhileTheAuthenticationIsOpenEndsTheStepUpAndKeepsNothing() throws Exception {
+        Initiator i = signedIn(accountA);
+        Started up = stepUpFrom(i);
+        SessionStore.Resolved who = sessions.resolve(i.cookie(), ISSUER).orElseThrow();
+        assertThat(hostedSessions.signOut(i.cookie(), who)).isTrue();
+
+        MvcResult r = callback(up, "sub-A", now());
+
+        assertThat(issuedSession(r)).as("no new session for a step-up whose initiating session is gone").isFalse();
+        assertThat(r.getResponse().getHeader(HttpHeaders.LOCATION)).isEqualTo("/signin/error");
+        assertThat(stub.revokeHits.get()).as("what the provider issued is revoked, not kept").isEqualTo(1);
+        assertThat(OWNER_JDBC.queryForObject("SELECT count(*) FROM auth_session WHERE revoked_at IS NULL", Long.class)).isZero();
+    }
+
+    @Test
+    void aSuspensionWhileTheAuthenticationIsOpenEndsTheStepUp() throws Exception {
+        Initiator i = signedIn(accountA);
+        Started up = stepUpFrom(i);
+        OWNER_JDBC.update("INSERT INTO account_suspension (id, user_identity_id, suspended_at, suspended_by, reason) VALUES (?, ?, now(), ?, 'test')", UUID.randomUUID(), accountA, accountB);
+        OWNER_JDBC.update("UPDATE auth_session SET revoked_at = now(), revoked_reason = 'ACCOUNT_SUSPENDED' WHERE user_identity_id = ?", accountA);
+
+        MvcResult r = callback(up, "sub-A", now());
+
+        assertThat(issuedSession(r)).isFalse();
+        assertThat(stub.revokeHits.get()).isEqualTo(1);
+    }
+
+    @Test
+    void aSessionRevokedForAnyReasonOrExpiredBeforeTheCallbackEndsTheStepUp() throws Exception {
+        Initiator revokedSession = signedIn(accountA);
+        Started up = stepUpFrom(revokedSession);
+        OWNER_JDBC.update("UPDATE auth_session SET revoked_at = now(), revoked_reason = 'OPERATOR' WHERE id = ?", revokedSession.sessionId());
+        assertThat(issuedSession(callback(up, "sub-A", now()))).isFalse();
+
+        Initiator expiring = signedIn(accountA);
+        clock.advance(Duration.ofMinutes(14));                              // the session lives 15 minutes; the authentication itself is within its 10
+        Started up2 = stepUpFrom(expiring);
+        clock.advance(Duration.ofMinutes(2));
+        assertThat(issuedSession(callback(up2, "sub-A", now()))).as("the initiating session expired while the authentication was open").isFalse();
+        assertThat(stub.revokeHits.get()).isEqualTo(1);
+    }
+
+    @Test
+    void aStepUpStartedFromAnotherAccountsSessionIsRefused() throws Exception {
+        Initiator b = signedIn(accountB);
+        Started up = parse(service.startStepUp(accountA, b.sessionId()));          // account A, but B's session
+        MvcResult r = callback(up, "sub-A", now());
+        assertThat(issuedSession(r)).isFalse();
+        assertThat(stub.revokeHits.get()).isEqualTo(1);
+    }
+
+    @Test
+    void gracefulShutdownRevokesEveryHeldToken() throws Exception {
+        UUID s1 = sessionIdOf(callback(stepUpFor(accountA), "sub-A", now()));
+        stub.refreshToken = "refresh-second";
+        UUID s2 = sessionIdOf(callback(stepUpFor(accountB), "sub-B", now()));
+        assertThat(stepUp.ready(s1)).isTrue();
+        assertThat(stepUp.ready(s2)).isTrue();
+        assertThat(stub.revokeHits.get()).isZero();
+
+        stepUp.close();
+
+        assertThat(stub.revokedTokens).hasSize(2).contains("refresh-second");
+        assertThat(stepUp.ready(s1)).isFalse();
+        assertThat(stepUp.ready(s2)).isFalse();
+        stepUp.close();
+        assertThat(stub.revokeHits.get()).as("closing again revokes nothing more").isEqualTo(2);
     }
 }

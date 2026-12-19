@@ -353,4 +353,57 @@ class AccountEmailChangeIT extends IntegrationTestBase {
         assertThat(revoked).containsExactly("refresh-a");
         assertThat(stepUp.ready(sessionA)).isFalse();
     }
+
+    // ---- fencing: a stale operation never overwrites a newer confirmation --------------------------------------------------
+
+    @Test
+    void aStaleReleaseFromASupersededAttemptCannotOverwriteTheNewerConfirmation() {
+        service.startOwn(employeeA, "fenced@example.invalid");
+        stepUp.hold(sessionA, employeeA.userId(), "token-" + aSub, "refresh-a");
+        java.util.concurrent.atomic.AtomicInteger calls = new java.util.concurrent.atomic.AtomicInteger();
+        java.util.concurrent.atomic.AtomicReference<Throwable> second = new java.util.concurrent.atomic.AtomicReference<>();
+        PROVIDER.duringConfirm = () -> {
+            if (calls.incrementAndGet() != 1) return;
+            // While attempt X waits on the provider its lease lapses and a retry (attempt Y) takes over and succeeds.
+            CLOCK.set(HostedAuthPersistenceIT.T0.plus(AccountEmailChangeService.CONFIRM_LEASE).plus(Duration.ofSeconds(5)));
+            try { service.confirm(employeeA, sessionA, CODE); } catch (Throwable t) { second.set(t); }
+        };
+        // Attempt X then learns its (wrong) code was refused and would normally release the row back to AWAITING_CODE.
+        assertThatThrownBy(() -> service.confirm(employeeA, sessionA, "000000")).isInstanceOf(AccountEmailChangeService.StepFailed.class);
+        assertThat(second.get()).isNull();
+        assertThat(service.viewOwn(employeeA, sessionA).state()).as("the stale release did not undo the newer commit").isEqualTo(State.COMMITTED);
+        assertThat(emailOf(employeeA.userId())).isEqualTo("fenced@example.invalid");
+        assertThat(OWNER_JDBC.queryForObject("SELECT state FROM account_email_change", String.class)).isEqualTo("COMMITTED");
+    }
+
+    @Test
+    void anExpiryThatReadAnUnclaimedRowCannotExpireItOnceAConfirmationClaimedIt() {
+        service.startOwn(employeeA, "claimed@example.invalid");
+        stepUp.hold(sessionA, employeeA.userId(), "token-" + aSub, "refresh-a");
+        CLOCK.set(HostedAuthPersistenceIT.T0.plus(AccountEmailChangeService.VALIDITY).plus(Duration.ofSeconds(1)));
+        UUID attempt = UUID.randomUUID();
+        service.betweenReadAndWriteForTest(() -> OWNER_JDBC.update("UPDATE account_email_change SET state = 'CONFIRMING', confirm_started_at = now(), confirm_attempt = ?", attempt));
+
+        service.viewOwn(employeeA, sessionA);                    // reads the row as expired AWAITING_CODE; a claim lands before the expiry write
+
+        assertThat(OWNER_JDBC.queryForObject("SELECT state FROM account_email_change", String.class)).isEqualTo("CONFIRMING");
+        assertThat(OWNER_JDBC.queryForObject("SELECT confirm_attempt FROM account_email_change", UUID.class)).isEqualTo(attempt);
+        assertThat(audits("ACCOUNT_EMAIL_CHANGE_EXPIRED")).isZero();
+        assertThat(revoked).as("nothing expired, so the holder's tokens stay").isEmpty();
+    }
+
+    @Test
+    void aReconcileThatSawALapsedLeaseCannotRevertANewerClaim() {
+        service.startOwn(employeeA, "newer@example.invalid");
+        UUID attemptX = UUID.randomUUID();
+        UUID attemptY = UUID.randomUUID();
+        java.time.OffsetDateTime t0 = java.time.OffsetDateTime.ofInstant(HostedAuthPersistenceIT.T0, java.time.ZoneOffset.UTC);
+        OWNER_JDBC.update("UPDATE account_email_change SET state = 'CONFIRMING', confirm_started_at = ?, confirm_attempt = ?", t0.minusMinutes(5), attemptX);   // lapsed at the service's clock (T0)
+        service.betweenReadAndWriteForTest(() -> OWNER_JDBC.update("UPDATE account_email_change SET confirm_started_at = ?, confirm_attempt = ?", t0, attemptY));      // a newer claim, fresh lease
+
+        service.reconcile(employeeA, sessionA, null);            // the provider has not applied it
+
+        assertThat(OWNER_JDBC.queryForObject("SELECT state FROM account_email_change", String.class)).as("the newer claim is untouched").isEqualTo("CONFIRMING");
+        assertThat(OWNER_JDBC.queryForObject("SELECT confirm_attempt FROM account_email_change", UUID.class)).isEqualTo(attemptY);
+    }
 }

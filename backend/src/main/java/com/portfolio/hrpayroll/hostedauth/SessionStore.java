@@ -69,6 +69,22 @@ public class SessionStore {
         return rows.stream().findFirst();
     }
 
+    /**
+     * Whether this exact session is still live for this account: not revoked or expired, its link ACTIVE, the account active and not suspended.
+     * Used to check that the session that started a step-up still stands when the step-up completes.
+     */
+    public boolean isLive(UUID sessionId, UUID accountId, String configuredIssuer) {
+        Long n = jdbc.queryForObject("""
+                SELECT count(*) FROM auth_session s
+                JOIN identity_link l ON l.id = s.identity_link_id AND l.user_identity_id = s.user_identity_id
+                JOIN user_identity u ON u.id = s.user_identity_id
+                WHERE s.id = ? AND s.user_identity_id = ? AND s.revoked_at IS NULL AND s.expires_at > ?
+                  AND l.status = 'ACTIVE' AND l.issuer = ? AND u.active
+                  AND NOT EXISTS (SELECT 1 FROM account_suspension sp WHERE sp.user_identity_id = u.id AND sp.reinstated_at IS NULL)""",
+                Long.class, sessionId, accountId, now(), configuredIssuer);
+        return n != null && n == 1;
+    }
+
     /** Server-side revocation (logout). Idempotent: returns false if there was nothing live to revoke. */
     public boolean revoke(String rawCookie, String reason) {
         return jdbc.update("UPDATE auth_session SET revoked_at = ?, revoked_reason = ? WHERE token_hash = ? AND revoked_at IS NULL",

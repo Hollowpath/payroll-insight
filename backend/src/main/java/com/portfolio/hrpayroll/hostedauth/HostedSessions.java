@@ -58,6 +58,11 @@ public class HostedSessions {
         });
     }
 
+    /** Whether the session is still live for this account (see {@link SessionStore#isLive}). */
+    public boolean isLive(UUID sessionId, UUID accountId) {
+        return sessions.isLive(sessionId, accountId, issuer);
+    }
+
     /** Revokes the session (LOGOUT) and writes SIGN_OUT atomically. False if there was nothing live to revoke. */
     public boolean signOut(String cookieValue, SessionStore.Resolved who) {
         Boolean revoked = tx.execute(status -> {
