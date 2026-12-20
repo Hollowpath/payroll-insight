@@ -116,7 +116,8 @@ Result: **47 PASS, 0 FAIL.** It re-ran the checks the fix touches, from the pool
 | Q4: lookup of an address another account holds | PASS: it finds that account (the `ADDRESS_IN_USE` check) and the duplicate update is **not sent** |
 | Q4: member's address afterwards | PASS: unchanged and `email_verified` still `true` |
 | Q1: lookup of the new (plus-addressed) address | PASS: free, answered `UserNotFoundException`; the change was then requested and stayed pending with the old address verified |
-| Q2, Q3, Q9, Q10 | PASS (step-up scope, verification, fresh `auth_time`, refresh-token revocation) |
+| Q2, Q3, Q9 | PASS (step-up scope, verification, fresh `auth_time`) |
+| Q10 | PASS: `VerifyUserAttribute` succeeded with an access token issued alongside a refresh token. The revocation endpoint itself (refresh token revoked, access token then unusable) was **not** exercised here; it was last tested in the full run `v2612200441-48bee5`. |
 
 **Resolution of the original Q4 failure.** The failure recorded in section 8 (`Q4 FAIL AdminUpdateUserAttributes accepted ANOTHER ACCOUNT'S address`) is kept as it happened. It was resolved by the lookup before the request, not by Cognito refusing the update: Cognito still accepts such a request, so the guard is what prevents it. An upper-case variant of an existing address is still accepted by Cognito as a new user; the application's lower-casing and claim check cover that.
 
