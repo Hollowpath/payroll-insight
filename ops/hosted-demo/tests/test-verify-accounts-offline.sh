@@ -28,7 +28,7 @@ VER="$OPS/verify-accounts.sh"; TDN="$OPS/verify-accounts-teardown.sh"
 OUTS="$TMP/outs"; mkdir -p "$OUTS"; N=0; FDIR2="$TMP/fake2"; mkdir -p "$FDIR2"; CURFD="$FDIR"   # the model holds ONE pool: the deviation runs (F) use their own
 # V <observations file|-> <quirks|-> <extra env...> -- <script args...>  -> OUT, RC; every output is kept for the secret scan
 V() { local obs="$1" qk="$2"; shift 2; local ex=(); while [ "$1" != -- ]; do ex+=("$1"); shift; done; shift
-  N=$((N+1)); local envs=($BASEENV VERIFY_ADMIN_EMAIL=$MA VERIFY_MEMBER_EMAIL=$MB); [ "$obs" = - ] || envs+=("VERIFY_OBSERVATIONS_FILE=$obs"); [ "$qk" = - ] || envs+=("FAKE_COG_QUIRK=$qk"); envs+=("FAKE_DIR=$CURFD")
+  N=$((N+1)); local envs=($BASEENV VERIFY_NONINTERACTIVE=1 VERIFY_ADMIN_EMAIL=$MA VERIFY_MEMBER_EMAIL=$MB); [ "$obs" = - ] || envs+=("VERIFY_OBSERVATIONS_FILE=$obs"); [ "$qk" = - ] || envs+=("FAKE_COG_QUIRK=$qk"); envs+=("FAKE_DIR=$CURFD")
   OUT="$(env "${envs[@]}" ${ex[@]+"${ex[@]}"} PATH="$BIN:$PATH" bash "$@" 2>&1)"; RC=$?; printf '%s\n' "$OUT" > "$OUTS/out-$N.txt"; }
 vid() { ls "$RUNS" | sed -n 's/^verify-//p' | tail -1; }
 RDIR() { printf '%s/verify-%s' "$RUNS" "$1"; }
@@ -195,7 +195,11 @@ yes_ "PRECONDITION: an address that is not the expected one FAILS the check and 
 V "$TMP/obs-yes" - -- "$VER" check "$ID2" invite
 yes_ "the failed preconditions left the account as it was (a clean run still passes and sends once)" '[ "$RC" -eq 0 ] && [ "$(mc)" = "$((M0+1))" ]'
 yes_ "the harness never sends the subject as the RESEND username, and the address goes only through the private input file" '! grep -n "Username.*MEMBER_SUB.*RESEND\|MEMBER_SUB.*MessageAction" "$OPS/verify-checks.sh" && grep -q "Username..:..\$addr" "$OPS/verify-checks.sh"'
-V - - -- "$VER" check "$ID2" invite
+V "$TMP/obs-yes" - -- "$VER" check "$ID2" invite
+V - - -- "$VER" check "$ID2" invite < /dev/null
+yes_ "NO PROMPT: with no observations file the check FAILS ('needs an operator') instead of asking at a terminal" '[ "$RC" -ne 0 ] && printf "%s" "$OUT" | grep -q "needs an operator at a terminal"'
+yes_ "NO PROMPT: the V helper always sets VERIFY_NONINTERACTIVE=1, and verify-checks.sh only opens /dev/tty behind it" 'grep -q "VERIFY_NONINTERACTIVE=1 VERIFY_ADMIN_EMAIL" "$HERE/test-verify-accounts-offline.sh" && [ "$(grep -c "VERIFY_NONINTERACTIVE:-}\" \] && \[ -r /dev/tty" "$OPS/verify-checks.sh")" = 2 ]'
+V "$TMP/obs-yes" - -- "$VER" check "$ID2" invite
 dologin "$ID2" member 0
 dologin "$ID2" member 1 no-scope-issued
 yes_ "a step-up sign-in whose token lacks the scope FAILS Q2, and its tokens are deleted so no later step can use them" '[ "$LRC" -ne 0 ] && printf "%s" "$LOUT" | grep -q "FAIL Q2 the step-up access token does NOT carry" && printf "%s" "$LOUT" | grep -q "tokens from this sign-in were DELETED" && [ ! -e "$RD2/private/tokens-member-stepup.json" ]'

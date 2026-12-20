@@ -12,17 +12,17 @@ need_mailboxes() {
 member_email_now() { if [ "${EMAIL_CHANGED:-}" = yes ]; then plus_addr "$MEMBER_MAIL" "$CHANGE_TAG"; else printf '%s' "$MEMBER_MAIL"; fi; }
 need_state() { local k; for k in "$@"; do [ -n "${!k:-}" ] || die "this step needs an earlier one first ($k is not recorded yet); see the order in the header of verify-accounts.sh"; done; }
 
-observe() { # <tag> <key> <question> : an observation only you can make (a mailbox, a browser). VERIFY_OBSERVATIONS_FILE (key=y|n lines) answers non-interactively (offline tests).
+observe() { # <tag> <key> <question> : an observation only you can make (a mailbox, a browser). VERIFY_OBSERVATIONS_FILE (key=y|n lines) answers non-interactively (offline tests). VERIFY_NONINTERACTIVE=1 forbids ANY terminal prompt: without an answer file the check FAILS instead of asking.
   local ans=""
   if [ -n "${VERIFY_OBSERVATIONS_FILE:-}" ]; then ans="$(sed -n "s/^$2=//p" "$VERIFY_OBSERVATIONS_FILE" | tail -1)"; [ -n "$ans" ] || { fail "$1" "no recorded answer for '$2' in the observations file"; return; }
-  elif [ -r /dev/tty ]; then printf '  ? %s [y/n] ' "$3" > /dev/tty; read -r ans < /dev/tty
+  elif [ -z "${VERIFY_NONINTERACTIVE:-}" ] && [ -r /dev/tty ]; then printf '  ? %s [y/n] ' "$3" > /dev/tty; read -r ans < /dev/tty
   else fail "$1" "'$2' needs an operator at a terminal"; return; fi
   case "$ans" in y|Y|yes) out "$1" OBSERVED "yes: $3";; *) out "$1" FAIL "no: $3"; FAILED=$((FAILED+1));; esac
 }
 read_code() { # -> the emailed code in $CODE (from the file VERIFY_CODE_FILE, else a hidden prompt); never echoed, never in an argument
   CODE=""
   if [ -n "${VERIFY_CODE_FILE:-}" ]; then CODE="$(tr -d '\r\n ' < "$VERIFY_CODE_FILE")"
-  elif [ -r /dev/tty ]; then printf '  Enter the verification code from the email (hidden): ' > /dev/tty; read -rs CODE < /dev/tty; echo > /dev/tty
+  elif [ -z "${VERIFY_NONINTERACTIVE:-}" ] && [ -r /dev/tty ]; then printf '  Enter the verification code from the email (hidden): ' > /dev/tty; read -rs CODE < /dev/tty; echo > /dev/tty
   else die "the code needs a terminal (or VERIFY_CODE_FILE=<a private file holding it>)"; fi
   [[ "$CODE" =~ ^[0-9]{4,8}$ ]] || die "that does not look like a Cognito verification code"
 }
