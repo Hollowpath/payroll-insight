@@ -2,7 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { PencilSquareIcon, TrashIcon } from '@heroicons/react/24/outline';
 import { ApiError, api } from '../api';
 import { useAuth } from '../auth';
-import { Dialog, Empty, ErrorState, Field, Loading, useLoad } from '../components';
+import { Dialog, Empty, ErrorState, Field, Loading, TableRegion, useLoad } from '../components';
 import type { BindingResult, Holiday, HolidayType, MandatoryKind } from '../types';
 
 /** Types an Admin may choose by hand; UNCLASSIFIED is legacy only and STATUTORY_SUBSTITUTE is derived by the system. */
@@ -107,6 +107,9 @@ export function CompanyCalendarPage() {
   const [statusFailure, setStatusFailure] = useState<string | null>(null);
   const [statusBusy, setStatusBusy] = useState(false);
   const complete = yearStatus.data?.status === 'COMPLETE';
+  // A Complete year is locked against adding, moving and removing ordinary holidays and adopting optional events. A binding Federal holiday and a
+  // name-only correction are still allowed. While the status is unknown nothing is disabled here; the server still refuses what it must.
+  const locked = complete;
 
   async function changeStatus(action: () => Promise<unknown>, done: string) {
     setStatusMessage(null);
@@ -192,7 +195,7 @@ export function CompanyCalendarPage() {
   const openAdd = () => {
     setFailure(null);
     setFieldErrors({});
-    setAddKind('holiday');
+    setAddKind(locked ? 'binding' : 'holiday');
     setAddOpen(true);
   };
   const closeAdd = () => setAddOpen(false);
@@ -297,6 +300,13 @@ export function CompanyCalendarPage() {
       {message && <p role="status" className="state">{message}</p>}
       {failure && !addOpen && !removing && <p role="alert" className="state state-error">{failure}</p>}
 
+      {locked && isAdmin && (
+        <p id="calendar-locked-note" className="state">
+          {year} is Complete, so holidays cannot be removed or moved, and ordinary holidays and optional events cannot be added. A holiday can still be renamed, and a
+          binding Federal holiday can still be recorded. Reopen {year} to change anything else.
+        </p>
+      )}
+
       {loading && <Loading label="Loading holidays…" />}
       {!loading && error != null && <ErrorState error={error} onRetry={reload} />}
       {!loading && !error && data && data.length === 0 && (
@@ -308,7 +318,7 @@ export function CompanyCalendarPage() {
       {!loading && !error && data && data.length > 0 && (
         <>
         <h2 id="holiday-list-h">Holidays in {year} <span className="badge badge-count" aria-label={`${data.length} ${data.length === 1 ? 'holiday' : 'holidays'}`}>{data.length}</span></h2>
-        <table className="table table--stacked" aria-labelledby="holiday-list-h">
+        <TableRegion><table className="table table--stacked" aria-labelledby="holiday-list-h">
           <thead><tr><th>Date</th><th>Name</th><th>Type</th><th><span className="visually-hidden">Actions</span></th></tr></thead>
           <tbody>
             {data.map((h) =>
@@ -316,7 +326,7 @@ export function CompanyCalendarPage() {
                 <tr key={h.id} className="slot">
                   <td colSpan={4}>
                     <form onSubmit={saveEdit} className="search">
-                      <input type="date" aria-label="Holiday date" value={editDate} onChange={(e) => setEditDate(e.target.value)} />
+                      <input type="date" aria-label="Holiday date" value={editDate} disabled={locked} aria-describedby={locked ? 'calendar-locked-note' : undefined} onChange={(e) => setEditDate(e.target.value)} />
                       <input aria-label="Holiday name" maxLength={100} value={editName} onChange={(e) => setEditName(e.target.value)} />
                       <button type="submit" className="button primary">Save</button>
                       <button type="button" className="button" onClick={() => setEditing(null)}>Cancel</button>
@@ -360,7 +370,7 @@ export function CompanyCalendarPage() {
                         <button type="button" className="button" aria-label={`Edit ${h.name}`} onClick={() => { setEditing(h); setEditDate(h.date); setEditName(h.name); }}>
                           <PencilSquareIcon className="size-5" aria-hidden="true" /> Edit
                         </button>
-                        <button type="button" className="button danger" aria-label={`Remove ${h.name}`} onClick={() => { setFailure(null); setRemoving(h); }}>
+                        <button type="button" className="button danger" aria-label={`Remove ${h.name}`} disabled={locked} aria-describedby={locked ? 'calendar-locked-note' : undefined} onClick={() => { setFailure(null); setRemoving(h); }}>
                           <TrashIcon className="size-5" aria-hidden="true" /> Remove
                         </button>
                       </div>
@@ -370,7 +380,7 @@ export function CompanyCalendarPage() {
               ),
             )}
           </tbody>
-        </table>
+        </table></TableRegion>
         </>
       )}
 
@@ -379,9 +389,10 @@ export function CompanyCalendarPage() {
           <fieldset className="segmented-fieldset">
             <legend>What are you adding?</legend>
             {([['holiday', 'Company holiday'], ['binding', 'Binding Federal holiday'], ['optional', 'Optional State event']] as const).map(([v, label]) => (
-              <label key={v}><input type="radio" name="add-kind" checked={addKind === v} onChange={() => setAddKind(v)} /> {label}</label>
+              <label key={v}><input type="radio" name="add-kind" checked={addKind === v} disabled={locked && v !== 'binding'} aria-describedby={locked && v !== 'binding' ? 'add-locked-note' : undefined} onChange={() => setAddKind(v)} /> {label}</label>
             ))}
           </fieldset>
+          {locked && <p id="add-locked-note" className="muted">{year} is Complete, so only a binding Federal holiday can be recorded. Reopen {year} to add a company holiday or adopt an optional State event.</p>}
           {addKind === 'holiday' && (
             <form onSubmit={add} noValidate>
               <Field id="holiday-date" label="Date" error={fieldErrors.date}>

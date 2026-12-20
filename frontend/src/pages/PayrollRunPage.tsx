@@ -4,7 +4,7 @@ import { ApiError, api } from '../api';
 import { plainText } from '../plainText';
 import { UNCERTAIN_NOTE, useGuardedAction } from '../actions';
 import { useAuth } from '../auth';
-import { ErrorState, Loading, money, useLoad } from '../components';
+import { ErrorState, Loading, TableRegion, money, useLoad } from '../components';
 import type { PayrollCheck, PayrollEmployeeLine, PayrollReadiness, PayrollRunDetail, PayrollRunList } from '../types';
 import { BlockedPanel, PaymentNotice, TransitionPanel, WindowExplanation } from './PayrollActions';
 import { CsvButton, statusText } from './PayrollPage';
@@ -205,6 +205,7 @@ export function PayrollRunPage() {
   const check = (code: string) => r?.checks.find((c) => c.code === code);
   const hasRevision = check('RUN')?.ok === true;
   const draft = r?.runStatus === 'DRAFT';
+  const paid = (run?.status ?? r?.runStatus) === 'PAID';
   const canAct = draft && hasRevision;
   const blocking = r?.checks.filter((c) => !c.ok) ?? [];
 
@@ -256,10 +257,18 @@ export function PayrollRunPage() {
           <WindowExplanation readiness={r} run={run} />
 
           <section className="card" aria-labelledby="ready-h">
-            <h2 id="ready-h">Readiness</h2>
-            <p role="status" className={r.ready ? 'state' : 'state state-error'}>
-              {r.ready ? 'Ready: every check is met.' : `Not ready: ${blocking.length} check${blocking.length === 1 ? '' : 's'} blocking.`}
-            </p>
+            <h2 id="ready-h">{paid ? 'Readiness (for reference)' : 'Readiness'}</h2>
+            {paid ? (
+              // Readiness is the gate for submitting a Draft run. A Paid run is past that gate, so a "Not ready" verdict would read as a problem with
+              // money that has already been paid. The checks are listed as the system evaluates them now; nothing about the paid run changes.
+              <p role="status" className="state">
+                This month is Paid, so readiness no longer decides anything here. It only gates submission of a Draft run. The checks below show what the system evaluates now, for reference.
+              </p>
+            ) : (
+              <p role="status" className={r.ready ? 'state' : 'state state-error'}>
+                {r.ready ? 'Ready: every check is met.' : `Not ready: ${blocking.length} check${blocking.length === 1 ? '' : 's'} blocking.`}
+              </p>
+            )}
             <p className="muted">
               Submission opens {when(r.submissionOpensAt)}; the payment window closes {when(r.windowClosesAt)}
               {r.registerDeadline ? `; wage register due ${r.registerDeadline}` : ''} (Asia/Kuala_Lumpur).
@@ -303,7 +312,7 @@ export function PayrollRunPage() {
                 </span>
               </div>
               {visibleLines.length === 0 && <p className="state state-empty">No employee in this run matches that name or number.</p>}
-              {visibleLines.length > 0 && <table className="table table--stacked">
+              {visibleLines.length > 0 && <TableRegion><table className="table table--stacked">
                 <thead>
                   <tr><th scope="col">No.</th><th scope="col">Name</th><th scope="col">Status</th><th scope="col">Gross</th><th scope="col">Net pay</th></tr>
                 </thead>
@@ -322,7 +331,7 @@ export function PayrollRunPage() {
                     </tr>
                   ))}
                 </tbody>
-              </table>}
+              </table></TableRegion>}
             </section>
           )}
           {run && <PayrollRevisions key={`${run.status}-${run.displayedRevisionNo}`} month={month} />}

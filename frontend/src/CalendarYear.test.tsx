@@ -199,19 +199,57 @@ describe('calendar year status on the company calendar page', () => {
     expect(within(section).getByText('Draft', { selector: '.badge' })).toBeInTheDocument();
   });
 
-  it('shows the server refusal when a holiday cannot be added to a Complete year', async () => {
-    mockApi({
+  it('locks what a Complete year does not allow, says why, and keeps the binding Federal holiday and a rename', async () => {
+    const calls = mockApi({
       'POST /api/auth/login': loginAs(admin),
       'GET /api/employees': () => ({ status: 200, body: employeeList }),
       'GET /api/leave/holidays': () => ({ status: 200, body: holidays }),
       [STATUS]: () => ({ status: 200, body: complete }),
+      'PUT /api/leave/holidays/h1': () => ({ status: 200, body: { ...holidays[0], name: 'Renamed Day', version: 1 } }),
+    });
+    const user = await signInAndOpen('/calendar');
+    await within(await statusSection()).findByText(/marked Complete by/);
+    const note = await screen.findByText(new RegExp(`${YEAR} is Complete, so holidays cannot be removed or moved`));
+    // Remove is off, and the reason is attached to it.
+    const remove = screen.getByRole('button', { name: 'Remove Synthetic Day' });
+    expect(remove).toBeDisabled();
+    expect(remove).toHaveAccessibleDescription(note.textContent!);
+    // Adding: only the binding Federal holiday stays available, and it is the one selected.
+    await user.click(screen.getByRole('button', { name: 'Add holiday' }));
+    const dialog = screen.getByRole('dialog');
+    expect(dialog).toContainElement(document.activeElement as HTMLElement);   // focus moved in even though the first radio is disabled
+    expect(within(dialog).getByRole('radio', { name: 'Company holiday' })).toBeDisabled();
+    expect(within(dialog).getByRole('radio', { name: 'Optional State event' })).toBeDisabled();
+    expect(within(dialog).getByRole('radio', { name: 'Binding Federal holiday' })).toBeEnabled();
+    expect(within(dialog).getByRole('radio', { name: 'Binding Federal holiday' })).toBeChecked();
+    expect(within(dialog).getByRole('radio', { name: 'Company holiday' })).toHaveAccessibleDescription(/only a binding Federal holiday can be recorded/);
+    expect(within(dialog).getByLabelText('Binding holiday date')).toBeInTheDocument();
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    // A rename is still allowed; the date is not.
+    await user.click(screen.getByRole('button', { name: 'Edit Synthetic Day' }));
+    expect(screen.getByLabelText('Holiday date')).toBeDisabled();
+    const name = screen.getByLabelText('Holiday name');
+    await user.clear(name);
+    await user.type(name, 'Renamed Day');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('Holiday updated.')).toBeInTheDocument();
+    expect(calls).toContain('PUT /api/leave/holidays/h1');
+  });
+
+  it('still shows the server refusal when the status is unknown and a holiday cannot be added', async () => {
+    mockApi({
+      'POST /api/auth/login': loginAs(admin),
+      'GET /api/employees': () => ({ status: 200, body: employeeList }),
+      'GET /api/leave/holidays': () => ({ status: 200, body: holidays }),
+      [STATUS]: () => ({ status: 500, body: { title: 'Error', detail: 'x' } }),
       'POST /api/leave/holidays': () => ({
         status: 409,
         body: { title: 'Conflict', detail: `The ${YEAR} holiday calendar is Complete, so a holiday cannot be added, deleted or moved in it.` },
       }),
     });
     const user = await signInAndOpen('/calendar');
-    await within(await statusSection()).findByText(/marked Complete by/);
+    await screen.findByText('The calendar status could not be loaded.');
     await user.click(screen.getByRole('button', { name: 'Add holiday' }));
     await user.type(screen.getByLabelText('Date'), `${YEAR}-05-01`);
     await user.type(screen.getByLabelText('Name'), 'Synthetic');
