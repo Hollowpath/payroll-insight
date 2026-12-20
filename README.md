@@ -78,9 +78,9 @@ assurance. It must not hold real data.** The limits that matter most:
   "being prepared".
 - The bundled payslip fonts (Noto Sans) cover **Latin, Greek and Cyrillic only**; a name in another script stays pending, never
   substituted.
-- Local authentication is development-only. A hosted (Cognito, cookie-session) mode now starts through the normal path (`docs/hosted-runbook.md`) and has been exercised once in that temporary AWS smoke test (Admin sign-in only), but is **not deployed as a standing service**; **no MFA or login throttling**.
-- **No standing AWS deployment exists.** Live AI output has been observed only through owner-run API smoke tests (Bedrock Mantle, plus London SQS delivery), not in a standing deployment. See [AWS and AI status](#aws-and-ai-status). A local-only container stack exists ([docs/containers.md](docs/containers.md)); it is not a deployment.
-- **No accessibility, load or backup/restore verification** has been done.
+- Local authentication is development-only. A hosted (Cognito, cookie-session) mode now starts through the normal path (`docs/hosted-runbook.md`) and was exercised in two temporary AWS runs: an earlier smoke test (Admin sign-in only) and the 2026-12-20 rehearsal, where the Administrator, Payroll Officer and Employee signed in and the account lifecycle (invitations, suspension, email change, reset, revocation) was used ([record](docs/deployment-verification-2026-12-20.md)). It is **not deployed as a standing service**; **no MFA or login throttling**.
+- **No standing AWS deployment exists.** Live AI output was observed through owner-run API smoke tests (Bedrock Mantle, plus London SQS delivery) and, on 2026-12-20, in the browser of a temporary AWS rehearsal, never in a standing deployment. See [AWS and AI status](#aws-and-ai-status). A local-only container stack exists ([docs/containers.md](docs/containers.md)); it is not a deployment.
+- **Verification is partial.** Accessibility has only automated checks in one browser (no screen reader); a matched database and volume snapshot pair was created in the 2026-12-20 rehearsal but **restore was not tested**; **no load or production-scale testing** has been done.
 
 See [docs/engineering-readiness.md](docs/engineering-readiness.md) for scope, evidence, gaps and deferred controls, and
 [docs/architecture.md](docs/architecture.md) for what is built.
@@ -95,8 +95,8 @@ See [docs/engineering-readiness.md](docs/engineering-readiness.md) for scope, ev
   PostgreSQL polling by default, or optionally SQS (off by default). Owner-observed live results: Nova Micro failed in Sydney (2026-12-05, HTTP 429) and
   London (2026-12-06, HTTP 403); **Bedrock Mantle (`openai.gpt-oss-20b`, London) succeeded** in API smoke tests of the synchronous path and the
   asynchronous flow (2026-12-09), and **London SQS delivery with Mantle passed** an API-level smoke test (2026-12-10). A saved SQS/Mantle result was
-  also viewed in the local browser (2026-12-10). These are single manual observations, not automated tests. **Still unverified: Nova Micro output,
-  browser submission and polling of the asynchronous flow, and billing (unconfirmed for every live attempt).** Runbook: [docs/bedrock-explanations.md](docs/bedrock-explanations.md).
+  also viewed in the local browser (2026-12-10). These are single manual observations, not automated tests. On 2026-12-20 an employee's AI-assisted explanation of February pay was requested and displayed in the browser of the temporary AWS rehearsal with the correct figures (the backend job diagnostics and the attempt-budget record were not checked; see the [record](docs/deployment-verification-2026-12-20.md)). **Still unverified: Nova Micro output,
+  polling of the asynchronous flow as a separate step, the backend diagnostics and budget for the rehearsal attempt, and billing (unconfirmed for every live attempt).** Runbook: [docs/bedrock-explanations.md](docs/bedrock-explanations.md).
   Provider attempts are capped by a **shared limit of 10 per UTC day** (configurable), counted in PostgreSQL and reserved in the same transaction as the
   attempt marker, so the polling and SQS workers draw from one budget. When it is used up, the record is saved as the breakdown with a "daily limit reached" label,
   no provider is called and nothing is retried. This is verified by automated tests only; no live use of the cap has been observed, and it bounds attempts, not billing.

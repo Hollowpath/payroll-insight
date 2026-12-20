@@ -2,7 +2,7 @@
 
 Status: the PostgreSQL-backed asynchronous flow (POST queues, a worker calls the provider, GET and polling read the saved result) is implemented
 and tested offline with a fake provider. The owner observed one live API smoke test of it on 2026-12-09 (see
-[London, Mantle, asynchronous flow](#london-mantle-asynchronous-flow-2026-12-09)); **browser submission and polling of the async flow is still outstanding** (viewing a saved result in the browser was observed on 2026-12-10). The provider seam itself was implemented earlier and tested offline with a fake Bedrock client. Live Nova Micro Runtime attempts failed in Sydney (2026-12-05, HTTP 429
+[London, Mantle, asynchronous flow](#london-mantle-asynchronous-flow-2026-12-09)); **browser submission and polling of the async flow was not separately verified** (viewing a saved result in the browser was observed on 2026-12-10, and on 2026-12-20 an employee's explanation of February pay was requested and displayed in the browser of a temporary AWS rehearsal, with its backend diagnostics and attempt budget not checked; see [the entry](#aws-rehearsal-browser-explanation-2026-12-20)). The provider seam itself was implemented earlier and tested offline with a fake Bedrock client. Live Nova Micro Runtime attempts failed in Sydney (2026-12-05, HTTP 429
 `ThrottlingException`) and London (2026-12-06, HTTP 403 `AccessDeniedException`). The owner then observed one successful end-to-end smoke test
 on 2026-12-09 using the opt-in Mantle API with `openai.gpt-oss-20b` in `eu-west-2` (see
 [Latest recorded live attempts](#latest-recorded-live-attempts)). The cause of the London Nova Micro 403 is unknown and an AWS Support case is
@@ -178,6 +178,11 @@ the asynchronous worker flow. The asynchronous flow has its own separate entry a
 - This is a single manual observation of viewing a saved result, not an automated test.
 - **Not verified:** browser submission and polling (the button, `POST` and `GET` polling), and the billing impact (unconfirmed).
 
+### AWS rehearsal, browser explanation (2026-12-20)
+- Owner-observed in the browser of a temporary AWS rehearsal (infrastructure in Singapore, Bedrock Mantle `openai.gpt-oss-20b` in London): an employee requested an AI-assisted explanation of February pay and the displayed result showed gross RM 3,900.00, deductions RM 469.90 and net RM 3,430.10, matching the payslip. The owner judged the explanation **insufficiently informative**.
+- **Observed:** the request and the displayed result in the browser. **Not checked:** the backend job record and diagnostics (status, delivery path, fallback label, error code) and the usage-budget record, so that the provider call ran and was counted against the daily cap is not verified here. Billing is pending.
+- This is a single manual observation, not an automated test. Record: [deployment-verification-2026-12-20.md](deployment-verification-2026-12-20.md).
+
 Account identifiers, request IDs, support case IDs and credentials are deliberately not recorded in this repository.
 
 ## Before enabling (owner)
@@ -186,7 +191,7 @@ model in the AWS account. Then set `hrpayroll.explanation.bedrock.enabled=true`,
 `hrpayroll.explanation.worker.enabled=true`.
 
 ## First live check of the asynchronous flow (owner)
-The API path was observed on 2026-12-09 (see above). Viewing a saved result in the browser was observed on 2026-12-10 (with the worker and Bedrock disabled). The browser submission and polling steps below, and the billing check, have **not** been done.
+The API path was observed on 2026-12-09 (see above). Viewing a saved result in the browser was observed on 2026-12-10 (with the worker and Bedrock disabled). A browser request and displayed result were observed on 2026-12-20 in an AWS rehearsal (see above), without checking the backend diagnostics. The step-by-step browser submission and polling check below, with the database queries, and the billing check, have **not** been done.
 
 0. **Setup:** apply any pending Flyway migrations (V19 creates `payslip_explanation`) to the demo database **before starting the async worker**.
    Without it, the first `GET` fails with HTTP 500 because the table is missing. Restart the app after applying.

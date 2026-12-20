@@ -7,7 +7,7 @@ A dated record of one temporary AWS rehearsal of Payroll Insight commit `963c5d0
 ## Scope
 
 - **Source:** commit `963c5d0` on the integration branch (the account-lifecycle and Cognito resend work merged on top of the hosted-demo scripts). 
-- **Region:** `ap-southeast-1` for the host, database and Cognito user pool. Bedrock was called in `eu-west-2` with the Mantle model `openai.gpt-oss-20b`.
+- **Regions (two):** the host, database and Cognito user pool ran in **Singapore** (`ap-southeast-1`). Bedrock was called in **London** (`eu-west-2`) with the Mantle model `openai.gpt-oss-20b`. The run is therefore not a single-region deployment; the explanation call crosses to the second region.
 - **Method:** the hosted-demo launch in [hosted-demo-runbook.md](hosted-demo-runbook.md): launch, Cognito pool, certificate, host stages, accounts, backup pair, teardown, then `95-verify-gone.sh`. The owner ran every AWS-touching step.
 - **Shape of the deployment:** one small EC2 host (Docker Compose: backend, frontend, TLS proxy), one private RDS PostgreSQL instance (engine 16.16), a separate data volume for generated payslip files, one Cognito user pool with invitations on and a real-address Administrator, the documents worker on, and AI-assisted explanations on through Bedrock Mantle.
 - **Conditions:** HTTPS only, reachable from the owner's single `/32` address, a locally issued certificate authority trusted on the owner's machine, synthetic data, and a teardown deadline about four hours after launch. A **rehearsal business clock** was aimed at 30 January 2026 before first boot and later at 27 February 2026, so that January and February payroll could be run inside one session. The backend refuses to start with the clock if its run marker is missing, belongs to another run or has expired.
@@ -30,7 +30,7 @@ From the host-stage output of this run (every line below was a PASS):
 - The database endpoint resolved to a **private** address. A master login over `verify-full` by host name succeeded over TLS 1.3. RDS **refused plaintext**, `verify-full` against the private IP (host name mismatch) and `verify-full` with a wrong CA.
 - Flyway applied: 26 history rows, all successful, highest version V26. The runtime and maintenance roles could log in over `verify-full`; neither had superuser, create-role, create-database, replication or bypass-RLS. The runtime role could read the rehearsal marker and could not write it.
 - The operator `provision-admin` command created the Administrator on first run and reported no change on the repeat.
-- **Password hygiene:** statement logging was off before any password was sent; the statistics view held no migration, runtime, maintenance or master password; container output contained none of them; no secret file remained on the host after provisioning.
+- **Password hygiene:** statement logging was off before any password was sent; the statistics view held no migration, runtime, maintenance or master password; container output contained none of them. The **temporary provisioning secrets were removed** from the host. The host **retained `stack.env` and `cleanup.env`**, both mode 600, and the run output reported that they hold no migration password variable. The retained files are restricted, not secret-free, and were not read for this record.
 - The generated-payslip volume was mounted with the application's owner.
 - Memory was tight on the small host (about 1.1 GiB available after start, the backend using about 330 MiB). It was enough for this run; it is a margin to watch, not a sizing recommendation.
 
@@ -69,9 +69,9 @@ Both comparison screens showed the differences correctly. All figures and record
 
 ## Bedrock (owner)
 
-- Employee A requested an **AI-assisted explanation** of February pay in the application. The displayed result carried the correct figures: gross RM 3,900.00, deductions RM 469.90, net RM 3,430.10.
+- **Observed in the browser (owner):** Employee A requested an **AI-assisted explanation** of February pay and the displayed result carried the correct figures: gross RM 3,900.00, deductions RM 469.90, net RM 3,430.10. Earlier live Bedrock output in this project was seen through API smoke tests or as a saved result, so this is the first recorded browser request of a live explanation on AWS.
 - **Finding:** the owner judged the explanation **insufficiently informative**. The figures were right; the wording gave little help to a reader.
-- **Not independently checked:** the backend job diagnostics and the daily usage-budget records for this attempt. The success above is the displayed result only. Billing for Bedrock is pending (below).
+- **Not independently checked (neither the owner nor Codex looked):** the backend job record and diagnostics for this attempt (its status, whether it was delivered by polling or SQS, any fallback label, any error code) and the daily attempt-budget record. So the displayed result is **observed**; that the job ran through the provider and was counted against the 10-per-day budget is **not verified**. Whether the browser polling steps of the asynchronous flow were exercised is not separated from the displayed result. Bedrock billing is pending (below).
 
 ## Visual QA
 
@@ -82,7 +82,12 @@ A separate Playwright review of the live site covered the three roles in isolate
   - Medium: disabled buttons look like wireframe placeholders and give no reason; unbalanced content width; a bulky mobile and tablet header where the notification panel and menu can stack; table headers falling to about 10 px on mobile; the Holidays page placing four admin forms far above the list.
   - Low-Medium and Low: flat visual hierarchy from uniformly heavy borders, small touch targets, no selected state on the Approvals filter, inconsistent field widths, sparse sign-in screens, a bare "not available for your role" banner, and one item to verify (a narrow strip beside the header, possibly a capture artefact).
 - **Worked well:** dark mode complete and consistent, keyboard focus clearly visible, and automated checks found no text-contrast failures, unlabelled controls, console errors or failed requests.
-- **Codex** reviewed representative screenshots independently and raised **additional consistency and responsiveness concerns** beyond the 13.
+- **Codex's additional visual findings** (from an independent review of representative screenshots, beyond the 13 above; the raw screenshots stay private):
+  - **Inconsistent payroll page styling.**
+  - **Weak information hierarchy.**
+  - **Inconsistent branding.**
+  - **Mobile table wrapping** (related to the High finding on the substitute-days table).
+  These are the reviewer's observations from screenshots, recorded here by name only; their detail is in the private screenshots and review notes, and none was fixed or re-measured in this rehearsal.
 - **Limits:** the first capture labelled light and dark the wrong way round and was corrected and spot-checked; email addresses were masked before capture, so those cells' widths are approximate; validation, success and confirmation states were not exercised; accessibility coverage is automated checks and Chrome only, no screen reader; the data set is too small to judge long lists; one mobile run left the notification panel open after Escape and was not isolated.
 
 ## Recovered problems and findings
@@ -95,7 +100,7 @@ A separate Playwright review of the live site covered the three roles in isolate
 | 4 | Employee **audit history did not refresh immediately** after some declaration changes. | **Open finding**, cause not investigated. |
 | 5 | First-password challenge failed once (invalid challenge transition). | Retry with the same invitation worked. Cause not diagnosed. |
 | 6 | Managed password reset produced a second code after an Administrator-triggered reset. | Worked, but confusing. **Open finding** (wording or flow). |
-| 7 | Visual QA findings (13, plus Codex's additions). | Reported; **no fixes were made in this rehearsal**. |
+| 7 | Visual QA findings (13, plus Codex's four additional areas). | Reported; **no fixes were made in this rehearsal**. |
 
 ## Backup
 
@@ -125,4 +130,4 @@ A separate Playwright review of the live site covered the three roles in isolate
 - **No production-scale or concurrent workload,** no load or throttling test, and one small instance with two employees. Nothing here says anything about performance or availability.
 - **Not exercised in the browser:** form validation and success states in the visual QA, and failed or denied actions beyond the account-lifecycle denials listed above. A negative-case sweep of the payroll flows (wrong inputs, blocked results, role boundaries) was not run.
 - **Bedrock:** backend job diagnostics, the daily attempt budget and billing were not checked; only one explanation was requested.
-- **One run, one operator, one address, one region, plain synthetic data.** Single manual observations by the owner, with Codex's independent look at the documents, the visual QA screenshots and the local teardown. It is not an automated test result and does not make a security, privacy or compliance claim.
+- **One run, one operator, one address, two regions (infrastructure in Singapore, Bedrock in London), synthetic data.** Single manual observations by the owner, with Codex's independent look at the documents, the visual QA screenshots and the local teardown. It is not an automated test result and does not make a security, privacy or compliance claim.
