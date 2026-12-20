@@ -3,7 +3,7 @@
 # ONE user pool in $FAKE_DIR/cog (users, pending email changes, the sign-out epoch, revoked tokens) so the verification harness can be exercised end to end WITHOUT contacting AWS. It models
 # what the application's contract expects Cognito to do; FAKE_COG_QUIRK=<comma list> makes it misbehave on purpose so the harness can be shown to REPORT a deviation:
 #   immediate-email (AdminUpdateUserAttributes applies at once)  dup-allowed (duplicates accepted)  no-scope-check (VerifyUserAttribute ignores the scope)
-#   refresh-survives (a disabled account's refresh token still works)  signout-noop (global sign-out changes nothing)  resend-refused (RESEND refuses everything)  resend-other-account (RESEND answers with another subject)  address-resolves-elsewhere (AdminGetUser by address names another subject)  address-unresolvable (AdminGetUser by address finds nothing)
+#   refresh-survives (a disabled account's refresh token still works)  signout-noop (global sign-out changes nothing)  resend-refused (RESEND refuses everything)  resend-other-account (RESEND answers with another subject)  address-resolves-elsewhere (AdminGetUser by address names another subject)  address-unresolvable (AdminGetUser by address finds nothing)  lookup-held (every address lookup finds an account)  lookup-fails (an address lookup errors)
 # REAL BEHAVIOUR, always modelled (seen against live Cognito): RESEND accepts the account's sign-in ADDRESS as Username and refuses its SUBJECT (InvalidParameterException).
 # Exit 99 = "not mine": fake-aws.sh then falls through to its own cases. Errors look like the real CLI's: "An error occurred (Class) when calling the Op operation: ...".
 C="$FAKE_DIR/cog"; mkdir -p "$C/users"
@@ -86,7 +86,10 @@ case "$CMD" in
     printf '%s' "$body" | grep -q SUPPRESS || echo "invite $s" >> "$C/mails"
     echo "$s" ;;
   admin-get-user)
-    un="$(opt --username)"; [ -n "$un" ] || un="$(jfile | jstr Username)"; s="$(user_or_die "$un" AdminGetUser)" || exit 254
+    un="$(opt --username)"; [ -n "$un" ] || un="$(jfile | jstr Username)"
+    if [[ "$un" == *@* ]] && q lookup-fails; then err InternalErrorException AdminGetUser "Internal error."; fi
+    if [[ "$un" == *@* ]] && q lookup-held; then un="$(basename "$(ls "$C"/users/* | head -1)")"; fi       # every address is held by the first account
+    s="$(user_or_die "$un" AdminGetUser)" || exit 254
     if [[ "$un" == *@* ]] && q address-unresolvable; then err UserNotFoundException AdminGetUser "User does not exist."; fi
     if [[ "$un" == *@* ]] && q address-resolves-elsewhere; then case "$a" in *UserStatus*) ;; *) echo "3c0ffee0-0000-4000-8000-888888888888"; exit 0 ;; esac; fi
     case "$a" in *UserStatus*) printf '%s\t%s\t%s\t%s\n' "$(uget "$s" enabled)" "$(uget "$s" status)" "$(uget "$s" email)" "$(uget "$s" verified)" ;; *sub*) echo "$s" ;; *) echo "$s" ;; esac ;;

@@ -128,7 +128,9 @@ check_duplicates() {
     else info Q4 "RAW PROBE: Cognito itself refused another account's address (class $(err_class))"; fi
   else info Q4 "Cognito's own duplicate update was NOT sent (set VERIFY_RAW_DUPLICATE_UPDATE=1 to re-observe it)"; fi
   st="$(user_state "$MEMBER_SUB")" || { fail Q4 "the member cannot be read afterwards"; return; }
-  [ "$(field "$st" 3)" = "$(member_email_now)" ] && pass Q4 "the member's own verified address is unchanged after the duplicate attempt" || fail Q4 "the member's address CHANGED after the duplicate attempt"
+  if [ "$(field "$st" 3)" = "$(member_email_now)" ] && [ "$(field "$st" 4)" = true ]; then pass Q4 "the member's own address is unchanged and email_verified is still true after the duplicate attempt"
+  elif [ "$(field "$st" 3)" = "$(member_email_now)" ]; then fail Q4 "the member's address is unchanged but email_verified is NO LONGER true after the duplicate attempt"
+  else fail Q4 "the member's address CHANGED after the duplicate attempt"; fi
 }
 
 # ---- Q7: plus addressing and the sender -------------------------------------------------------------------------------------------------------------------------
@@ -152,6 +154,10 @@ check_email_change_start() {
   [ "$(field "$st" 2)" = CONFIRMED ] || { fail Q1 "the member has not signed in yet (status $(field "$st" 2)): run login for the member first"; return; }
   [ "${EMAIL_CHANGE_STARTED:-}" != yes ] || die "a change is already started in this run (confirm it, or tear down and start over)"
   tag="c$(openssl rand -hex 3)"; new="$(plus_addr "$MEMBER_MAIL" "$tag")" || { fail Q1 "the member address is too long to derive a plus address"; return; }
+  # The backend's own guard first (AdminGetUser by the NEW address, private JSON): continue ONLY when Cognito answers UserNotFoundException. An account that holds the address, or a lookup that fails for any other reason, requests nothing.
+  if by_address "$new" "$Q_USER" >/dev/null; then fail Q1 "the new address is already held by an account (the application answers ADDRESS_IN_USE): nothing was requested"; return; fi
+  [ "$(err_class)" = UserNotFoundException ] || { fail Q1 "the lookup of the new address failed (class $(err_class)); nothing was requested"; return; }
+  pass Q1 "the new address is free: the lookup answered UserNotFoundException, as the application requires before it requests a change"
   rec CHANGE_TAG "$tag"; rec EMAIL_CHANGE_STARTED yes
   # email_verified is deliberately NOT sent: the pool's verify-before-update setting must make Cognito hold the change (the application relies on exactly this)
   if cog admin-update-user-attributes "{\"UserPoolId\":\"$COGNITO_POOL_ID\",\"Username\":\"$MEMBER_SUB\",\"UserAttributes\":[{\"Name\":\"email\",\"Value\":\"$new\"}]}" >/dev/null; then

@@ -1,7 +1,6 @@
 # Hosted account lifecycle: configuration contract (deployment side)
 
-Hosted mode only. **Status: scripts and docs implemented and covered by offline tests with a stand-in `aws`. Nothing here has run against AWS, real
-email or a real Cognito pool.** This page is the single place where the application's needs (backend and frontend, `docs/hosted-employee-invitations.md`)
+Hosted mode only. **Status: scripts and docs implemented and covered by offline tests with a stand-in `aws`. The Cognito-only verification harness (section 6) was run live once, as run `v2612200441-48bee5` (section 9); the launch scripts, the host stages and the application have not run against AWS, and the Q4 and email-change lookups were added after that run (section 8).** This page is the single place where the application's needs (backend and frontend, `docs/hosted-employee-invitations.md`)
 and the launch scripts (`ops/hosted-demo/`) meet. If either side changes one of these values, change this page and the matching offline test together.
 
 ## 1. What the application needs from the pool
@@ -61,7 +60,7 @@ Recovery of an expired or undelivered initial invitation is in `docs/hosted-demo
 
 ## 6. Cognito-only verification harness (deployment side)
 
-- `ops/hosted-demo/verify-accounts.sh`, `verify-checks.sh` and `verify-accounts-teardown.sh` check the plan's eight questions in `docs/hosted-account-management.md` against a throwaway pool (runbook, "Cognito-only account verification"). They make Cognito calls only and have run offline against stand-ins only.
+- `ops/hosted-demo/verify-accounts.sh`, `verify-checks.sh` and `verify-accounts-teardown.sh` check the plan's eight questions in `docs/hosted-account-management.md` against a throwaway pool (runbook, "Cognito-only account verification"). They make Cognito calls only have run offline against stand-ins and once live (section 9); changes made after that live run are proven offline only (section 8).
 - The pool and the client are created by the **same functions** the hosted launch uses (`ops/hosted-demo/pool-lib.sh`: `invitation_pool_create`, `app_client_create`, `LIFECYCLE_SCOPES`), and are read back. If the application needs a different pool or client setting, change `pool-lib.sh` once: the launch and the verification follow, and the offline suites compare them.
 - Address validation (`valid_real_email`/`norm_email` in `ops/hosted-demo/lib.sh`, and the shape check in `host-stages.sh`) now follows the backend: lower-case, at most 254 characters, local part 1 to 64 and domain 1 to 185 characters from `[a-z0-9._%+-]` and `[a-z0-9.-]`. If the backend regex changes, change these together.
 - The harness exercises exactly the eight actions of section 2 plus `VerifyUserAttribute` (holder's own access token with `aws.cognito.signin.user.admin`), `GetUser` (access-token liveness) and the token endpoint's refresh and revoke calls. It needs credentials that can create and delete a pool in the account; that is the owner's own, not the host role.
@@ -84,6 +83,7 @@ The harness does this in `resend_member` (`ops/hosted-demo/verify-checks.sh`). T
 **The safeguard (backend `6dedd9d`).** `requestEmailChange` first calls `AdminGetUser` with the new address; if **any** account holds it (including the requester's own, or one whose subject cannot be read), it refuses with `ADDRESS_IN_USE` and requests nothing; a failed lookup also requests nothing. The database claim checks are unchanged.
 
 **What the harness and stand-in do now.**
+- `check <id> email-change-start` first looks the new address up the same way and continues **only** on `UserNotFoundException`; an account that holds it, or any other answer, requests nothing and records no change. `check <id> duplicates` also confirms the member's `email_verified` is still `true`.
 - `check <id> duplicates` performs the same lookup (private JSON file, never an argument) for the Administrator's address, requires it to resolve to the Administrator's subject, and **does not send** the duplicate update. A lookup that finds nothing is a FAIL.
 - The raw Cognito behaviour can be re-observed with `VERIFY_RAW_DUPLICATE_UPDATE=1` (it mails a verification code to the held address). Accepted is recorded as INFO; the member's verified address must stay unchanged or Q4 fails.
 - `tests/fake-cognito.sh` models the live behaviour (a duplicate update is accepted and left pending; the verified address stays). The quirks `address-unresolvable` and `immediate-email` make it misbehave, and `test-verify-accounts-offline.sh` proves no `admin-update-user-attributes` call is made by the default check.
@@ -103,4 +103,4 @@ This is the second live run, after the RESEND and verify fixes of sections 7 and
 | Q5 suspension and reinstatement; Q6 recovery; Q8 global sign-out; Q10 refresh-token revocation | PASS |
 | Sign-in that stopped on a state mismatch | rejected as designed, nothing stored; repeated successfully |
 
-**Teardown.** The owner ran `verify-accounts-teardown.sh` for this run and reported it successful. The run directory under `.local/hosted-demo/` holds only the report and the state file; the private directory (tokens, client secret, address) is gone, which the script does only after it has verified that the pool and domain are gone. These results are from the owner's live run; the offline suites do not reproduce them. The section 8 guard itself has been proven offline only, until the harness is run again with the new lookup.
+**Teardown.** The owner ran `verify-accounts-teardown.sh` for this run and reported it successful. The run directory under `.local/hosted-demo/` holds only the report and the state file; the private directory (tokens, client secret, address) is gone, which the script does only after it has verified that the pool and domain are gone. These results are from the owner's live run; the offline suites do not reproduce them. The section 8 guard (the Q4 lookup in `check duplicates` and the same lookup in `email-change-start`) was **implemented AFTER live run `v2612200441-48bee5`**, so that run did not exercise it and it has been proven offline only until the harness is run live again.
