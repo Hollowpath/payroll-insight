@@ -194,8 +194,8 @@ export function Dialog({ title, onClose, children, role = 'dialog', describedBy 
     const root = box.current;
     const siblings = root?.parentElement?.parentElement ? [...root.parentElement.parentElement.children].filter((n) => n !== root.parentElement) : [];
     siblings.forEach((n) => n.setAttribute('aria-hidden', 'true'));
-    // First field or button inside the dialog; the dialog itself when it holds nothing focusable.
-    const first = root?.querySelector<HTMLElement>('input:not([type=hidden]), select, textarea') ?? root?.querySelector<HTMLElement>(FOCUSABLE);
+    // First enabled field or button inside the dialog (a disabled control cannot take focus); the dialog itself when it holds nothing focusable.
+    const first = root?.querySelector<HTMLElement>('input:not([type=hidden]):not(:disabled), select:not(:disabled), textarea:not(:disabled)') ?? root?.querySelector<HTMLElement>(FOCUSABLE);
     (first ?? root)?.focus();
     return () => {
       siblings.forEach((n) => n.removeAttribute('aria-hidden'));
@@ -232,6 +232,49 @@ export function Dialog({ title, onClose, children, role = 'dialog', describedBy 
       </div>
     </div>,
     document.body,
+  );
+}
+
+/**
+ * A table that may be wider than its room. It scrolls inside this box, never the page. Only while it really overflows does the box become a
+ * keyboard-reachable, named region (arrow keys scroll it) and show a hint plus edge shadows, so a table that fits adds no tab stop and no hint.
+ * The name is the table's own (aria-label, aria-labelledby or caption).
+ */
+export function TableRegion({ children }: { children: ReactNode }) {
+  const box = useRef<HTMLDivElement>(null);
+  const hintId = useId();
+  const [name, setName] = useState<string | null>(null);   // set only while the table overflows
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return undefined;
+    const measure = () => {
+      if (el.scrollWidth <= el.clientWidth + 1) { setName(null); return; }
+      const table = el.querySelector('table');
+      const labelledBy = table?.getAttribute('aria-labelledby');
+      const text = table?.getAttribute('aria-label') ?? (labelledBy ? document.getElementById(labelledBy)?.textContent : null) ?? table?.querySelector('caption')?.textContent;
+      // a table with no name of its own is named after the heading above it
+      const heading = [...document.querySelectorAll('h1, h2, h3')].filter((h) => h.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING).pop()?.textContent;
+      setName(text?.trim() || heading?.trim() || 'Table');
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return undefined;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    if (el.firstElementChild) observer.observe(el.firstElementChild);
+    return () => observer.disconnect();
+  }, []);
+  const overflowing = name !== null;
+  return (
+    <div className="table-region" data-overflowing={overflowing || undefined}>
+      <div
+        ref={box}
+        className="table-scroll"
+        {...(overflowing ? { role: 'region', 'aria-label': `${name}, scrolls sideways`, 'aria-describedby': hintId, tabIndex: 0 } : {})}
+      >
+        {children}
+      </div>
+      {overflowing && <p id={hintId} className="scroll-hint">This table is wider than the screen. Scroll sideways, or focus it and use the arrow keys, to see every column.</p>}
+    </div>
   );
 }
 

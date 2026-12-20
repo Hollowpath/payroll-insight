@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { ApiError, api } from '../api';
-import { Empty, ErrorState, Field, Loading, roleLabel, useLoad } from '../components';
+import { Empty, ErrorState, Field, Loading, TableRegion, roleLabel, useLoad } from '../components';
 import type { AllocationHistoryEntry, AllocationRow } from '../types';
 
 /** Admin: assign or change each person's yearly annual-leave entitlement (reason required, history kept). */
@@ -70,7 +70,7 @@ export function AllocationsPage() {
       {!loading && error != null && <ErrorState error={error} onRetry={reload} />}
       {!loading && !error && data && data.length === 0 && <Empty>No employees yet.</Empty>}
       {!loading && !error && data && data.length > 0 && (
-        <table className="table table--stacked">
+        <TableRegion><table className="table table--stacked">
           <thead>
             <tr><th>Employee</th><th>Entitlement</th><th>Approved / used</th><th>Pending / reserved</th><th>Available</th><th /></tr>
           </thead>
@@ -95,7 +95,7 @@ export function AllocationsPage() {
               </tr>
             ))}
           </tbody>
-        </table>
+        </table></TableRegion>
       )}
 
       {target && (
@@ -118,7 +118,7 @@ export function AllocationsPage() {
       {history && (
         <div className="card">
           <h2>History: {history.row.employeeName}, {year}</h2>
-          <table className="table table--stacked">
+          <TableRegion><table className="table table--stacked">
             <thead><tr><th>When</th><th>Change</th><th>Reason</th><th>By</th></tr></thead>
             <tbody>
               {history.entries.map((h) => (
@@ -130,7 +130,7 @@ export function AllocationsPage() {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </table></TableRegion>
           <button type="button" className="button" onClick={() => setHistory(null)}>Close history</button>
         </div>
       )}

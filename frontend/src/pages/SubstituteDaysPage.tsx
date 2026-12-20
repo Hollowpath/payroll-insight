@@ -1,7 +1,7 @@
 import { useRef, useState, type FormEvent } from 'react';
 import { ApiError, api } from '../api';
 import { useAuth } from '../auth';
-import { Empty, ErrorState, Loading, useLoad, statusTone } from '../components';
+import { Empty, ErrorState, Loading, TableRegion, statusTone, useLoad } from '../components';
 import type { SubstituteHoliday } from '../types';
 
 const statusLabel: Record<string, string> = { ENTITLED: 'Not scheduled yet', SCHEDULED: 'Scheduled' };
@@ -100,7 +100,7 @@ function ScheduleRow({ item, rows }: { item: SubstituteHoliday; rows: RowState }
 
 function Table({ items, canSchedule, showEmployee, rows }: { items: SubstituteHoliday[]; canSchedule: boolean; showEmployee: boolean; rows: RowState }) {
   return (
-    <table className="table table--stacked">
+    <TableRegion><table className="table table--stacked">
       <thead>
         <tr>
           {showEmployee && <th scope="col">Employee</th>}
@@ -120,7 +120,7 @@ function Table({ items, canSchedule, showEmployee, rows }: { items: SubstituteHo
           </tr>
         ))}
       </tbody>
-    </table>
+    </table></TableRegion>
   );
 }
 

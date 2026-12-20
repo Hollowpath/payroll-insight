@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { ApiError, api } from '../api';
-import { ErrorState, Field, Loading, residencyLabel, useLoad } from '../components';
+import { ErrorState, Field, Loading, TableRegion, residencyLabel, useLoad } from '../components';
 import type {
   CompanyJurisdiction,
   ContributionAct,
@@ -125,7 +125,7 @@ function JurisdictionPanel({ load, employeeId, canEdit, onChanged }: { load: () 
           </p>
           {!data.current && <p className="muted">Payroll cannot be calculated for this employee until a work jurisdiction is declared.</p>}
           {data.history.length > 0 && (
-            <table className="table table--stacked">
+            <TableRegion><table className="table table--stacked">
               <caption className="visually-hidden">Work jurisdiction history</caption>
               <thead><tr><th>Effective from</th><th>Jurisdiction</th><th>Reason</th></tr></thead>
               <tbody>
@@ -137,7 +137,7 @@ function JurisdictionPanel({ load, employeeId, canEdit, onChanged }: { load: () 
                   </tr>
                 ))}
               </tbody>
-            </table>
+            </table></TableRegion>
           )}
           {!canEdit && <p className="muted">Read-only. Only the Admin can declare a work jurisdiction.</p>}
         </>

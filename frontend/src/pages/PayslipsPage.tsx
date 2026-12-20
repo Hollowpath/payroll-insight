@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { ApiError, api } from '../api';
-import { Empty, ErrorState, Loading, money, useLoad } from '../components';
+import { Empty, ErrorState, Loading, TableRegion, money, useLoad } from '../components';
 import { saveDownloaded } from '../download';
 import type { OwnPayslip, OwnPayslipList, OwnPayslipSummary } from '../types';
 
@@ -287,7 +287,7 @@ export function PayslipsPage() {
         list.payslips.length === 0 ? (
           <Empty>You have no payslips yet. A month appears here after its payment has been recorded.</Empty>
         ) : (
-          <table className="table table--stacked">
+          <TableRegion><table className="table table--stacked">
             <thead>
               <tr>
                 <th scope="col">Month</th><th scope="col">Payment recorded</th><th scope="col" className="num">Net pay</th><th scope="col">Document</th><th scope="col" />
@@ -320,7 +320,7 @@ export function PayslipsPage() {
                 </Fragment>
               ))}
             </tbody>
-          </table>
+          </table></TableRegion>
         )
       )}
       {pending && !pollFailure && !gaveUp && <p role="status" className="muted">Checking whether your payslip is ready…</p>}

@@ -41,6 +41,7 @@
   --pend-bg: #fff1c9; --pend-ink: #5a3a00; --pend-line: #a76a00;
   --ok-bg: #dff1e5;   --ok-ink: #0c4a21;   --ok-line: #2c7a48;
   --bad-bg: #fde8e6;  --bad-ink: #8a1c14;  --bad-line: #b42318;
+  --bad-hover-bg: #b42318; --bad-hover-ink: #ffffff;   /* a destructive button under the pointer: filled, with text that keeps 4.5:1 */
   --shadow: 0 10px 30px rgba(15, 23, 42, 0.16);
   --sans: "Inter", "Helvetica Neue", Helvetica, Arial, "Segoe UI", sans-serif;
   --space-1: 0.25rem;
@@ -85,6 +86,7 @@
     --pend-bg: #3a2b05; --pend-ink: #ffdd8f; --pend-line: #c8921c;
     --ok-bg: #11331f;   --ok-ink: #a6e6bd;   --ok-line: #43a468;
     --bad-bg: #3b1412;  --bad-ink: #ffb4ac;  --bad-line: #d9534a;
+    --bad-hover-bg: #ffb4ac; --bad-hover-ink: #2a0d0b;
     --shadow: 0 10px 30px rgba(0, 0, 0, 0.6);
     color-scheme: dark;
   }
@@ -105,6 +107,7 @@
     --pend-bg: #3a2b05; --pend-ink: #ffdd8f; --pend-line: #c8921c;
     --ok-bg: #11331f;   --ok-ink: #a6e6bd;   --ok-line: #43a468;
     --bad-bg: #3b1412;  --bad-ink: #ffb4ac;  --bad-line: #d9534a;
+    --bad-hover-bg: #ffb4ac; --bad-hover-ink: #2a0d0b;
     --shadow: 0 10px 30px rgba(0, 0, 0, 0.6);
   color-scheme: dark;
 }
@@ -112,7 +115,7 @@
 /* Reserve the vertical scrollbar's space on every page, so a short page and a long one lay out at the same width. */
 html { scrollbar-gutter: stable; }
 * { box-sizing: border-box; }
-body { margin: 0; background: var(--bg); color: var(--ink); line-height: 1.5; font-variant-numeric: tabular-nums lining-nums; -webkit-font-smoothing: antialiased; overflow-x: hidden; }
+body { margin: 0; background: var(--bg); color: var(--ink); line-height: 1.5; font-variant-numeric: tabular-nums lining-nums; -webkit-font-smoothing: antialiased; }
 
 /* ---- type: five steps. Page title, section, sub-section, body, small. Nothing the person has to read is under 13px. */
 a { color: var(--accent); text-underline-offset: 0.2em; text-decoration-thickness: 1px; }
@@ -211,7 +214,7 @@ input::placeholder { color: var(--ink-2); opacity: 1; }
 .button.primary, .explain-page .button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 .button.primary:hover, .explain-page .button.primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); color: var(--on-accent); }
 .button.danger { background: var(--bad-bg); border-color: var(--bad-line); color: var(--bad-ink); }
-.button.danger:hover { background: var(--bad-line); color: #fff; }
+.button.danger:hover, .explain-page .button.danger:hover, .payslips-page .button.danger:hover { background: var(--bad-hover-bg); border-color: var(--bad-hover-bg); color: var(--bad-hover-ink); }
 .button.quiet { background: transparent; border-color: transparent; color: var(--accent); }
 .button:disabled, .explain-page button:disabled, .payslips-page button:disabled, .button[aria-disabled="true"] { background: var(--paper-sunken); border-color: var(--rule-soft); color: var(--ink-2); opacity: 0.75; cursor: not-allowed; }
 .button.primary:disabled { background: var(--paper-sunken); color: var(--ink-2); border-color: var(--rule-soft); }
@@ -260,7 +263,8 @@ main .state, main .warning { max-width: none; }
 .table tbody th { font-weight: 600; }
 .table td.num + td { padding-left: var(--space-4); }
 .table td.num, .table th.num { text-align: right; padding-right: var(--space-4); white-space: nowrap; }
-.table tbody tr:hover > * { background: var(--accent-wash); }
+@media (hover: hover) { .table:not(.table--stacked) tbody tr:hover > * { background: var(--accent-wash); } }
+@media (hover: hover) and (min-width: 40.01rem) { .table--stacked tbody tr:hover > * { background: var(--accent-wash); } }
 .table--runs td a { white-space: nowrap; }
 .table td a { display: inline-block; padding: 0.35rem 0; }
 .evidence a { display: inline-flex; align-items: center; min-height: 2.25rem; }
@@ -277,8 +281,25 @@ main .state, main .warning { max-width: none; }
 .badge.badge-count::before { content: none; }
 
 /* the comparison's employee table scrolls inside its labelled region; Employee, Net-pay change and Result stay at the left */
-.table-scroll { overflow-x: auto; max-width: 100%; border: 1px solid var(--rule-soft); border-radius: var(--radius); }
+.table-region { --edge: var(--bg); margin: var(--space-3) 0; max-width: 100%; }
+.card .table-region, .dialog .table-region { --edge: var(--paper); }
+.table-scroll { overflow-x: auto; max-width: 100%; border-radius: var(--radius); }
 .table-scroll > .table { margin: 0; }
+/* While a table really overflows: a frame, shadows at the edge that still has more to show (they follow the scroll position), and a hint. */
+.table-region[data-overflowing] .table-scroll {
+  border: 1px solid var(--rule); background-color: var(--edge);
+  background-image: linear-gradient(to right, var(--edge) 30%, transparent), linear-gradient(to left, var(--edge) 30%, transparent),
+    linear-gradient(to right, rgba(15, 18, 23, 0.35), transparent), linear-gradient(to left, rgba(15, 18, 23, 0.35), transparent);
+  background-position: left center, right center, left center, right center;
+  background-repeat: no-repeat;
+  background-size: 2.5rem 100%, 2.5rem 100%, 0.875rem 100%, 0.875rem 100%;
+  background-attachment: local, local, scroll, scroll;
+}
+:root[data-theme="dark"] .table-region[data-overflowing] .table-scroll { background-image: linear-gradient(to right, var(--edge) 30%, transparent), linear-gradient(to left, var(--edge) 30%, transparent), linear-gradient(to right, rgba(127, 169, 255, 0.45), transparent), linear-gradient(to left, rgba(127, 169, 255, 0.45), transparent); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .table-region[data-overflowing] .table-scroll { background-image: linear-gradient(to right, var(--edge) 30%, transparent), linear-gradient(to left, var(--edge) 30%, transparent), linear-gradient(to right, rgba(127, 169, 255, 0.45), transparent), linear-gradient(to left, rgba(127, 169, 255, 0.45), transparent); } }
+.table-region[data-overflowing] .table-scroll:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+.scroll-hint { margin: var(--space-2) 0 0; font-size: 0.875rem; color: var(--muted); }
+.scroll-hint::before { content: "↔"; margin-right: 0.4rem; }
 .table--figures { --c1: 11.5rem; --c2: 9rem; --c3: 9rem; border-collapse: separate; border-spacing: 0; }
 .table--figures :is(th, td) { padding-left: var(--space-3); }
 .table--figures td { font-size: 0.9375rem; }
@@ -338,7 +359,11 @@ main .state, main .warning { max-width: none; }
 .insight { border: 1px solid var(--rule-soft); border-left: 4px solid var(--accent); border-radius: var(--radius); background: var(--paper); padding: var(--space-3) var(--space-4); }
 .insight h3 { margin: 0 0 var(--space-1); font-size: 1rem; }
 .insight p { margin: 0 0 var(--space-2); }
-.insight .evidence { list-style: none; margin: var(--space-2) 0 0; padding: var(--space-2) 0 0; border-top: 1px solid var(--rule-soft); display: grid; gap: var(--space-1); font-size: 0.9375rem; color: var(--muted); }
+.insight-links { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4); margin: 0 0 var(--space-2); font-weight: 600; }
+.evidence-details { margin-top: var(--space-2); border-top: 1px solid var(--rule-soft); }
+.evidence-details > summary { cursor: pointer; padding: var(--space-2) 0; min-height: 2.5rem; display: flex; align-items: center; color: var(--ink-2); font-size: 0.9375rem; font-weight: 600; }
+.evidence-details > summary:hover { color: var(--ink); }
+.insight .evidence { list-style: none; margin: 0; padding: 0 0 var(--space-1); display: grid; gap: var(--space-1); font-size: 0.9375rem; color: var(--muted); }
 .evidence li { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--space-3); }
 .evidence li > span { flex: 1 1 14rem; }
 
@@ -362,7 +387,6 @@ main .state, main .warning { max-width: none; }
   .table--stacked thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   .table--stacked, .table--stacked tbody, .table--stacked tr, .table--stacked td, .table--stacked tbody th { display: block; width: 100%; }
   .table--stacked tr { border: 1px solid var(--rule-soft); border-radius: var(--radius-lg); background: var(--paper); padding: var(--space-2) var(--space-4); margin-bottom: var(--space-3); }
-  .table--stacked tr:hover > * { background: transparent; }
   .table--stacked td.num + td { padding-left: 0; }
   .table--stacked td { border: none; padding: var(--space-1) 0; text-align: left !important; }
   .table--stacked td::before { content: attr(data-label); display: block; color: var(--muted); font-size: 0.8125rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; }
@@ -403,11 +427,16 @@ main .state, main .warning { max-width: none; }
 details { overflow-wrap: anywhere; }
 details ul { max-width: 100%; }
 
-/* Unlayered on purpose: Tailwind has a `table` display utility with the same class name, and a layered rule would lose to it.
-   A table wider than the screen keeps its columns and scrolls inside its own width; the page never does. */
-@media (max-width: 64rem) {
-  .table:not(.table--figures) { display: block; max-width: 100%; overflow-x: auto; }
-}
+/* A table wider than its room keeps its columns: every cell has a minimum width, so the table grows and its TableRegion scrolls. The page never does.
+   Unlayered on purpose: Tailwind has a `table` display utility with the same class name, so a layered rule here could lose to it. */
 @media (min-width: 40.01rem) and (max-width: 64rem) {
   .table:not(.table--figures):not(.table--totals) :is(th, td):not(.num) { min-width: 7.5rem; }
 }
+
+/* ---- the warning before a session ends: a band inside the sticky header, so it stays in view while the page scrolls */
+.session-banner { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: var(--space-2) var(--space-4); padding: var(--space-3) var(--gutter); background: var(--pend-bg); color: var(--pend-ink); border-top: 1px solid var(--pend-line); border-bottom: 2px solid var(--pend-line); }
+.session-banner p { margin: 0; max-width: 60rem; }
+.session-banner .session-clock { font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.session-banner .button.primary { background: var(--pend-ink); border-color: var(--pend-ink); color: var(--pend-bg); }
+.session-banner .button.primary:hover { background: var(--pend-ink); border-color: var(--pend-ink); color: var(--pend-bg); filter: brightness(1.15); }
+.table-region[data-overflowing] .table :is(th, td):first-child { padding-left: var(--space-3); }

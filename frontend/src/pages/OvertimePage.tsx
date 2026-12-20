@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { ApiError, api } from '../api';
-import { Empty, ErrorState, Field, Loading, useLoad, statusTone } from '../components';
+import { Empty, ErrorState, Field, Loading, TableRegion, statusTone, useLoad } from '../components';
 
 export const overtimeStatusLabel: Record<string, string> = {
   PENDING: 'Pending',
@@ -92,7 +92,7 @@ export function OvertimePage() {
       {!entries.loading && entries.error != null && <ErrorState error={entries.error} onRetry={entries.reload} />}
       {!entries.loading && !entries.error && entries.data && entries.data.length === 0 && <Empty>No overtime entries yet.</Empty>}
       {!entries.loading && !entries.error && entries.data && entries.data.length > 0 && (
-        <table className="table table--stacked" aria-label="My overtime">
+        <TableRegion><table className="table table--stacked" aria-label="My overtime">
           <thead>
             <tr><th>Date</th><th>Time</th><th>Reason</th><th>Status</th><th>Decision note</th><th>Submitted</th><th>Decided</th></tr>
           </thead>
@@ -109,7 +109,7 @@ export function OvertimePage() {
               </tr>
             ))}
           </tbody>
-        </table>
+        </table></TableRegion>
       )}
     </section>
   );

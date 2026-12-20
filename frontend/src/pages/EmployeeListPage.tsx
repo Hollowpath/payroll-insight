@@ -2,7 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../api';
 import { useAuth } from '../auth';
-import { Empty, ErrorState, Loading, SupportBadge, roleLabel, useLoad } from '../components';
+import { Empty, ErrorState, Loading, SupportBadge, TableRegion, roleLabel, useLoad } from '../components';
 
 const PAGE_SIZE = 20;
 
@@ -53,7 +53,7 @@ export function EmployeeListPage() {
       )}
       {!loading && !error && data && data.items.length > 0 && (
         <>
-          <table className="table table--stacked">
+          <TableRegion><table className="table table--stacked">
             <thead>
               <tr>
                 <th>Employee no.</th>
@@ -80,7 +80,7 @@ export function EmployeeListPage() {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </table></TableRegion>
           <nav className="pager" aria-label="Pagination">
             <button type="button" className="button" disabled={page === 0} onClick={() => setPage(page - 1)}>
               Previous

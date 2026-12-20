@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { ApiError, api } from '../api';
 import { plainText } from '../plainText';
-import { ErrorState, Loading, money, useLoad } from '../components';
+import { ErrorState, Loading, TableRegion, money, useLoad } from '../components';
 import type { PayrollComparison } from '../types';
 
 const CHANGE_LABEL: Record<string, string> = { CHANGED: 'Changed', ADDED: 'Added', REMOVED: 'Removed', SAME: 'Same' };
@@ -46,7 +46,7 @@ export function PayrollRevisions({ month }: { month: string }) {
   return (
     <section aria-labelledby="rev-h">
       <h2 id="rev-h">Revisions</h2>
-      <table className="table table--stacked">
+      <TableRegion><table className="table table--stacked">
         <thead>
           <tr><th scope="col">Revision</th><th scope="col">Calculated</th><th scope="col">Employees</th><th scope="col">Net pay</th><th scope="col">State</th></tr>
         </thead>
@@ -61,7 +61,7 @@ export function PayrollRevisions({ month }: { month: string }) {
             </tr>
           ))}
         </tbody>
-      </table>
+      </table></TableRegion>
       {list.length > 1 && (
         <div className="card">
           <h3>Compare two revisions</h3>

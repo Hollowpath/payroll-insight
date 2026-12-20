@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import { ArrowLeftIcon, DocumentTextIcon } from '@heroicons/react/24/outline';
 import { Link, useParams } from 'react-router-dom';
 import { ApiError, api } from '../api';
-import { ErrorState, Loading, useLoad } from '../components';
+import { ErrorState, Loading, TableRegion, useLoad } from '../components';
 import { monthNames } from '../months';
 import type { PayslipChange, PayslipChangeLine } from '../types';
 import { NOT_AVAILABLE, UUID } from './PayslipsPage';
@@ -23,13 +23,13 @@ function Row({ line, from, to }: { line: PayslipChangeLine; from: string; to: st
 
 function Table({ caption, lines, from, to }: { caption: string; lines: PayslipChangeLine[]; from: string; to: string }) {
   return (
-    <table className="table table--stacked">
+    <TableRegion><table className="table table--stacked">
       <caption>{caption}</caption>
       <thead>
         <tr><th scope="col">Component</th><th scope="col">Comparison ({from})</th><th scope="col">Selected ({to})</th><th scope="col">Change (selected minus comparison)</th></tr>
       </thead>
       <tbody>{lines.map((l) => <Row key={l.code} line={l} from={from} to={to} />)}</tbody>
-    </table>
+    </table></TableRegion>
   );
 }
 

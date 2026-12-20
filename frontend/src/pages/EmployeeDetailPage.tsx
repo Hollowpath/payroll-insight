@@ -4,21 +4,7 @@ import { ApiError, api } from '../api';
 import { useAuth } from '../auth';
 import { EmployeeAccessSection } from './EmployeeAccess';
 import { PayrollDeclarationsSection } from './PayrollDeclarations';
-import {
-  BreakableText,
-  DefinitionList,
-  Empty,
-  ErrorState,
-  Field,
-  Loading,
-  SupportBadge,
-  dependantsLabel,
-  maritalLabel,
-  money,
-  residencyLabel,
-  roleLabel,
-  useLoad,
-} from '../components';
+import { BreakableText, DefinitionList, Empty, ErrorState, Field, Loading, SupportBadge, TableRegion, dependantsLabel, maritalLabel, money, residencyLabel, roleLabel, useLoad } from '../components';
 import type {
   AdminEmployeeView,
   ClassificationView,
@@ -119,7 +105,7 @@ function ClassificationSection({ employeeId, canEdit, onChanged }: { employeeId:
             <p className="muted">Overtime cannot be submitted until a classification is declared. Only standard non-manual employees are supported.</p>
           )}
           {data.history.length > 0 && (
-            <table className="table table--stacked">
+            <TableRegion><table className="table table--stacked">
               <caption className="visually-hidden">Classification history</caption>
               <thead>
                 <tr><th>Effective from</th><th>Classification</th><th>Reason</th></tr>
@@ -133,7 +119,7 @@ function ClassificationSection({ employeeId, canEdit, onChanged }: { employeeId:
                   </tr>
                 ))}
               </tbody>
-            </table>
+            </table></TableRegion>
           )}
           {!canEdit && <p className="muted">Read-only. Only the Admin can declare a classification.</p>}
         </>
@@ -183,7 +169,7 @@ function SalaryHistory({ rows }: { rows: SalaryVersion[] }) {
       {rows.length === 0 ? (
         <Empty>No salary recorded.</Empty>
       ) : (
-        <table className="table table--stacked">
+        <TableRegion><table className="table table--stacked">
           <thead>
             <tr>
               <th>Effective from</th>
@@ -200,7 +186,7 @@ function SalaryHistory({ rows }: { rows: SalaryVersion[] }) {
               </tr>
             ))}
           </tbody>
-        </table>
+        </table></TableRegion>
       )}
     </section>
   );

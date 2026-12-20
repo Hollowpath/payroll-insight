@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { ApiError, api } from '../api';
 import { useApprovalsCount } from '../approvalsCount';
-import { Empty, ErrorState, Loading, roleLabel, useLoad, statusTone } from '../components';
+import { Empty, ErrorState, Loading, TableRegion, roleLabel, statusTone, useLoad } from '../components';
 import type { LeaveRequestView, OvertimeApprovalView } from '../types';
 import { MonthBreakdown, statusLabel, typeLabel } from './LeavePage';
 import { formatWhen, minutesLabel, overtimeStatusLabel } from './OvertimePage';
@@ -95,7 +95,7 @@ export function ApprovalsPage() {
       {!loading && error != null && <ErrorState error={error} onRetry={reload} />}
       {!loading && !error && data && data.items.length === 0 && <Empty>Nothing to show here.</Empty>}
       {!loading && !error && data && data.items.length > 0 && (
-        <table className="table table--stacked" aria-label="Leave approvals">
+        <TableRegion><table className="table table--stacked" aria-label="Leave approvals">
           <thead>
             <tr><th>Requester</th><th>Type</th><th>Dates</th><th>Days</th><th>Reason</th><th>Status</th><th>Decision</th></tr>
           </thead>
@@ -131,7 +131,7 @@ export function ApprovalsPage() {
               </tr>
             ))}
           </tbody>
-        </table>
+        </table></TableRegion>
       )}
 
       <h2>Overtime{overtime.data ? ` (${overtime.data.pendingCount} pending)` : ''}</h2>
@@ -141,7 +141,7 @@ export function ApprovalsPage() {
       {!overtime.loading && overtime.error != null && <ErrorState error={overtime.error} onRetry={overtime.reload} />}
       {!overtime.loading && !overtime.error && overtime.data && overtime.data.items.length === 0 && <Empty>No overtime to show here.</Empty>}
       {!overtime.loading && !overtime.error && overtime.data && overtime.data.items.length > 0 && (
-        <table className="table table--stacked" aria-label="Overtime approvals">
+        <TableRegion><table className="table table--stacked" aria-label="Overtime approvals">
           <thead>
             <tr><th>Requester</th><th>Date</th><th>Time</th><th>Reason</th><th>Status</th><th>Decision</th></tr>
           </thead>
@@ -178,7 +178,7 @@ export function ApprovalsPage() {
               </tr>
             ))}
           </tbody>
-        </table>
+        </table></TableRegion>
       )}
     </section>
   );

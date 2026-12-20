@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { ApiError, api } from '../api';
-import { Empty, ErrorState, Field, Loading, useLoad, statusTone } from '../components';
+import { Empty, ErrorState, Field, Loading, TableRegion, statusTone, useLoad } from '../components';
 import type { LeavePreview, LeaveRequestView, LeaveType } from '../types';
 
 export const statusLabel: Record<string, string> = {
@@ -113,7 +113,7 @@ export function LeavePage() {
         {!balance.loading && !balance.error && b && (
           <>
             {!b.allocated && <p className="warning">No annual entitlement has been assigned for {b.year} yet.</p>}
-            <table className="table table--stacked table--balance" aria-label="Annual leave balance">
+            <TableRegion><table className="table table--stacked table--balance" aria-label="Annual leave balance">
               <thead>
                 <tr><th>Entitlement</th><th>Approved / used</th><th>Pending / reserved</th><th>Available</th></tr>
               </thead>
@@ -122,7 +122,7 @@ export function LeavePage() {
                   <td data-label="Entitlement">{b.entitlement}</td><td data-label="Approved / used">{b.used}</td><td data-label="Pending / reserved">{b.reserved}</td><td data-label="Available"><strong>{b.available}</strong></td>
                 </tr>
               </tbody>
-            </table>
+            </table></TableRegion>
           </>
         )}
       </div>
@@ -170,7 +170,7 @@ export function LeavePage() {
       {!requests.loading && requests.error != null && <ErrorState error={requests.error} onRetry={requests.reload} />}
       {!requests.loading && !requests.error && requests.data && requests.data.length === 0 && <Empty>No leave requests yet.</Empty>}
       {!requests.loading && !requests.error && requests.data && requests.data.length > 0 && (
-        <table className="table table--stacked">
+        <TableRegion><table className="table table--stacked">
           <thead>
             <tr><th>Type</th><th>Dates</th><th>Days</th><th>Status</th><th>Decision</th><th /></tr>
           </thead>
@@ -192,7 +192,7 @@ export function LeavePage() {
               </tr>
             ))}
           </tbody>
-        </table>
+        </table></TableRegion>
       )}
     </section>
   );

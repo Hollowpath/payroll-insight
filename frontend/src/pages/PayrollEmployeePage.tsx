@@ -1,7 +1,7 @@
 import { Link, useParams } from 'react-router-dom';
 import { ApiError, api } from '../api';
 import { useAuth } from '../auth';
-import { ErrorState, Loading, money, useLoad } from '../components';
+import { ErrorState, Loading, TableRegion, money, useLoad } from '../components';
 import type { PayrollEmployeeBreakdown } from '../types';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -70,7 +70,7 @@ export function PayrollEmployeePage() {
           </section>
           <section aria-labelledby="comp-h">
             <h2 id="comp-h">Components</h2>
-            <table className="table table--stacked">
+            <TableRegion><table className="table table--stacked">
               <thead><tr><th scope="col">Component</th><th scope="col">Side</th><th scope="col">Amount</th><th scope="col">Facts</th></tr></thead>
               <tbody>
                 {data.components.map((c, i) => (
@@ -82,7 +82,7 @@ export function PayrollEmployeePage() {
                   </tr>
                 ))}
               </tbody>
-            </table>
+            </table></TableRegion>
           </section>
           <section className="card" aria-labelledby="res-h">
             <h2 id="res-h">Stored calculation</h2>

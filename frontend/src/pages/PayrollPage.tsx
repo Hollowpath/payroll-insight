@@ -2,7 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ApiError, api } from '../api';
 import { useAuth } from '../auth';
-import { Empty, ErrorState, Field, Loading, money, useLoad } from '../components';
+import { Empty, ErrorState, Field, Loading, TableRegion, money, useLoad } from '../components';
 import { UNCERTAIN_NOTE, useGuardedAction } from '../actions';
 import { saveDownloaded } from '../download';
 import type { PayrollRunSummary } from '../types';
@@ -126,7 +126,7 @@ export function PayrollPage() {
           {data.runs.length === 0 ? (
             <Empty>No payroll run has been prepared yet.</Empty>
           ) : (
-            <table className="table table--stacked">
+            <TableRegion><table className="table table--stacked">
               <thead>
                 <tr>
                   <th scope="col">Month</th><th scope="col">Status</th><th scope="col">Revision</th><th scope="col">Employees</th>
@@ -134,7 +134,7 @@ export function PayrollPage() {
                 </tr>
               </thead>
               <tbody>{data.runs.map((r) => <RunRow key={r.id} run={r} />)}</tbody>
-            </table>
+            </table></TableRegion>
           )}
           {user?.role === 'PAYROLL_OFFICER' && (
             <PrepareForm existing={new Set(data.runs.map((r) => r.wageMonth))} onPrepared={(m) => navigate(`/payroll/${m}`)} />
