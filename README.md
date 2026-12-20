@@ -102,11 +102,12 @@ See [docs/engineering-readiness.md](docs/engineering-readiness.md) for scope, ev
   no provider is called and nothing is retried. This is verified by automated tests only; no live use of the cap has been observed, and it bounds attempts, not billing.
 - **Historical hosted smoke test (separate from the above):** an owner-run temporary AWS demo with synthetic data reached Cognito Admin sign-in over verified
   HTTPS, and the owner verified teardown afterwards (reported by the owner; [section 17 of the hosted demo runbook](docs/hosted-demo-runbook.md#17-fifth-live-run-admin-sign-in-and-https-reached-two-host-fixes-made-permanent-no-identifiers)). Its date is unspecified, and it was not a
-  standing deployment. **Sign-out and billing remain unconfirmed.** Nothing else was verified on AWS.
-- **Full verification of the current app on AWS: pending.** The hosted smoke test above (Admin sign-in, HTTPS, teardown) predates the current interface, and the
-  Bedrock and SQS results above are API smoke tests. Still to do: a temporary deployment with synthetic data, each module tested by role, browser
-  submission and polling of the asynchronous explanation, verified teardown and a billing review. Results will be recorded in a dated verification record under `docs/`
-  (modelled on the Counterline project's deployment-verification record); until then none of this is claimed.
+  standing deployment. **Sign-out and billing remain unconfirmed.** Nothing else was verified on AWS in that run (the 2026-12-20 rehearsal below covers the current app).
+- **Temporary AWS rehearsal of the current app (2026-12-20, commit `963c5d0`): recorded.** An owner-run temporary deployment with synthetic data was exercised by all three roles
+  (sign-in, the account lifecycle, leave, overtime and substitute days, January and February payroll with a comparison, a payslip PDF and summary CSV checked by an independent reviewer,
+  and an AI-assisted explanation through Bedrock Mantle), then torn down with `95-verify-gone.sh` reporting 30 PASS. Recovered problems, open findings and the visual QA are in
+  [docs/deployment-verification-2026-12-20.md](docs/deployment-verification-2026-12-20.md). **Still pending: billing verification and the 24-hour AWS recheck. Not tested: backup restore,
+  an outside-the-allowed-address connection, production-scale load, and the Bedrock backend diagnostics and budget records.** This is one manual run, not an automated test result.
 
 **Repository status (historical, checked 2026-11-17; superseded for CI results: see [Current checks](#tests-and-checks)).** Pull request #7 (the payroll workflow, merge commit `4421c78`) and pull request #8
 (Maven wrapper line-ending normalisation, merge commit `d4257d8`) were both merged into `main` on 2026-11-16, and GitHub CI passed on
@@ -281,5 +282,5 @@ a test-fixture string, not a real credential. The *CI* scan does not repeat that
 ## Documentation
 [Architecture](docs/architecture.md) · [Configuration](docs/configuration.md) · [Containers](docs/containers.md) · [Testing](docs/testing.md) · [Browser flows](docs/browser-flows.md) ·
 [Third-party notices](docs/third-party-notices.md) ·
-[Engineering readiness](docs/engineering-readiness.md) · [Dependency advisories](docs/dependency-advisories.md) ·
+[Engineering readiness](docs/engineering-readiness.md) · [Deployment verification, 2026-12-20](docs/deployment-verification-2026-12-20.md) · [Dependency advisories](docs/dependency-advisories.md) ·
 [Security policy](SECURITY.md)
