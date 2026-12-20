@@ -176,6 +176,7 @@ describe('hosted sign-in and restore', () => {
     });
     const user = open('/employees');
     await screen.findByRole('navigation', { name: 'Main' });
+    await screen.findByText('There are no employees yet.');       // the first list has loaded; only then does the session "expire"
     expired = true;
     await user.type(screen.getByLabelText('Search by name or employee number'), 'x');
     await user.click(screen.getByRole('button', { name: 'Search' }));

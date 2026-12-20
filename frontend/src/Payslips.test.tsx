@@ -490,7 +490,9 @@ describe('Why did my net pay change? (selected month minus a chosen comparison m
 
     expect(await screen.findByRole('heading', { name: 'Why did my net pay change?' })).toBeInTheDocument();
     const page = screen.getByRole('heading', { name: 'Why did my net pay change?' }).closest('section')!;
-    expect(screen.getByRole('note')).toHaveTextContent('Based on saved payroll figures');
+    // The heading is static; the figures arrive with the response. Wait for them before asserting synchronously (a busy machine made this race).
+    expect(await screen.findByRole('note')).toHaveTextContent('Based on saved payroll figures');
+    await within(page).findByText('Selected month');
     expect(within(page).getByText('Selected month').nextSibling).toHaveTextContent('2026-02');
     expect(within(page).getByText('Comparison month').nextSibling).toHaveTextContent('2026-01');
     expect(within(page).getByText('Changes are the selected payslip minus the comparison payslip.')).toBeInTheDocument();

@@ -145,25 +145,26 @@ describe('the warnings before a session ends', () => {
     await waitFor(() => expect(calls.filter((c) => c.key === 'POST /api/auth/activity').length).toBe(1));
   });
 
-  it('ignores a slower, older timing answer that arrives after a newer one, and a poll is not started while one is pending', async () => {
+  it('ignores a slower, older timing answer that arrives after a newer one, and starts no poll while one is pending', async () => {
     let polls = 0;
     let releaseFirst: (v: ReturnType<ReturnType<typeof timing>>) => void = () => {};
     const calls = mockApi({
       ...base,
-      'GET /api/auth/session': (i) => {
+      'GET /api/auth/session': () => {
         polls += 1;
-        if (polls === 1) return new Promise((r) => { releaseFirst = r; });          // slow, and says the end is four minutes away
-        return timing(25, 400)(i);
+        return new Promise((r) => { if (polls === 1) releaseFirst = r; });         // the first poll is slow; any later one never answers
       },
       'POST /api/auth/activity': timing(30, 400),
     });
-    open();
+    const user = open();
     await screen.findByRole('navigation', { name: 'Main' });
-    await new Promise((r) => setTimeout(r, 120));                                    // several poll intervals pass while the first is pending
+    await new Promise((r) => setTimeout(r, 120));                                    // several intervals pass with the first still pending
     expect(calls.filter((c) => c.key === 'GET /api/auth/session').length).toBe(1);
-    releaseFirst(timing(1, 400)(undefined));
-    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(/inactive/i));   // it is the newest answer so far: applied
-    await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());       // and the next poll replaces it
+    await user.keyboard('a');                                                        // fresh input: a newer answer arrives first (30 minutes left)
+    await waitFor(() => expect(calls.some((c) => c.key === 'POST /api/auth/activity')).toBe(true));
+    releaseFirst(timing(1, 400)(undefined));                                         // the older answer, which says one minute, arrives late
+    await new Promise((r) => setTimeout(r, 100));
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();                     // and is ignored
   });
 
   it('an answer for a session that has since ended is not applied to the next one', async () => {
