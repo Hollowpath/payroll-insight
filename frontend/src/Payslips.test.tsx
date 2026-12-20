@@ -328,13 +328,14 @@ describe('Explain my pay (one guided, fixed-wording question)', () => {
     expect(cited[0]).toHaveTextContent('Gross pay: RM 4000.00');
     expect(cited[1]).toHaveTextContent('Net pay: RM 3482.35');
     // Only the link to this payslip's own route is a link; a foreign link from the response is shown as text only.
-    expect(within(cited[0]).getAllByRole('link', { name: 'View in payslip' })).toHaveLength(2);
-    expect(within(cited[1]).queryByRole('link')).not.toBeInTheDocument();
+    expect(within(cited[0].closest('li')!).getAllByRole('link', { name: 'View in payslip' })).toHaveLength(1);
+    expect(within(page).getByRole('heading', { name: 'How your gross pay is made up' })).toBeInTheDocument();
+    expect(within(cited[1].closest('li')!).queryByRole('link')).not.toBeInTheDocument();
     expect(page.querySelector('a[href*="example.invalid"]')).toBeNull();
     // The saved breakdown is still there, and the page made only the one GET.
     expect(within(page).getByText('EPF').nextSibling).toHaveTextContent('RM 440.00');
     expect(calls.filter((c) => c.key.includes('/explanation')).map((c) => c.key)).toEqual([`GET /api/me/payslips/${RUN}/explanation`]);
-    await user.click(within(cited[0]).getAllByRole('link', { name: 'View in payslip' })[0]);
+    await user.click(within(cited[0].closest('li')!).getByRole('link', { name: 'View in payslip' }));
     expect(await screen.findByRole('heading', { name: 'Payslip details' })).toBeInTheDocument();
   });
 

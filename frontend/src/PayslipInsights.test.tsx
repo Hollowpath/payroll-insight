@@ -1,7 +1,7 @@
 import { screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { setAccessToken } from './api';
-import { figure } from './pages/PayslipExplanationPage';
+import { figure, statementHeading } from './pages/PayslipExplanationPage';
 import { employee, loginAs, mockApi, open, signIn, start } from './test-harness';
 import type { ExplanationEvidence, PayslipExplanation } from './types';
 
@@ -24,6 +24,15 @@ describe('how a cited value is shown', () => {
     expect(figure(ev({ unit: 'DAYS', amount: '1' }))).toBe('1 day');
     expect(figure(ev({ unit: 'MINUTES', amount: '210' }))).toBe('210 minutes');
     expect(figure(ev({ unit: 'COUNT', amount: '2' }))).toBe('2');
+  });
+});
+
+describe('what each point is about', () => {
+  it('gives every known kind of statement a descriptive heading, and an unknown kind a neutral one, never a code name', () => {
+    expect(statementHeading('BASIC_PAY_DERIVATION')).toBe('How your basic pay was worked out');
+    expect(statementHeading('PCB_CONTEXT')).toBe('Your monthly tax deduction (PCB)');
+    expect(statementHeading('NET_PAY_SUMMARY')).toBe('Your net pay');
+    expect(statementHeading('SOMETHING_NEW')).toBe('About your pay');
   });
 });
 
@@ -56,6 +65,9 @@ describe('the insights on Explain my pay', () => {
     const insights = await within(page).findByRole('list', { name: 'Insights' });
     expect(within(page).getByRole('heading', { name: 'What your saved payslip shows' })).toBeInTheDocument();
     expect(within(insights).getByText('In 2026-03 you had 19 scheduled working days.')).toBeInTheDocument();
+    expect(within(insights).getByRole('heading', { name: 'Working days and leave' })).toBeInTheDocument();
+    expect(within(insights).getByRole('heading', { name: 'Overtime you were paid for' })).toBeInTheDocument();
+    expect(within(insights).getByText('Saved figures behind this point (2)')).toBeInTheDocument();
     const cited = within(insights).getAllByRole('list', { name: 'Saved figures behind this point' });
     expect(cited[0]).toHaveTextContent('Paid working days: 18 days');
     expect(cited[1]).toHaveTextContent('Approved overtime: 210 minutes');
@@ -68,8 +80,10 @@ describe('the insights on Explain my pay', () => {
     expect(page).toHaveTextContent(view.explanation);
     expect(within(page).getByText('EPF').nextSibling).toHaveTextContent('RM 395.00');
     // Only this payslip's own route is a link; a foreign link from the response is text.
-    expect(within(cited[0]).getByRole('link', { name: 'View in payslip' })).toBeInTheDocument();
-    expect(within(cited[2]).queryByRole('link')).not.toBeInTheDocument();
+    // One link to the payslip per point, not one per figure; a foreign link from the response is neither a link nor a card link.
+    expect(within(cited[0].closest('li')!).getAllByRole('link', { name: 'View in payslip' })).toHaveLength(1);
+    expect(within(cited[0]).queryByRole('link')).not.toBeInTheDocument();
+    expect(within(cited[2].closest('li')!).queryByRole('link')).not.toBeInTheDocument();
     expect(page.querySelector('a[href*="example.invalid"]')).toBeNull();
   });
 
@@ -78,15 +92,23 @@ describe('the insights on Explain my pay', () => {
     const page = await show({ ...view, insights: [{ type: 'MONTH_COMPARISON', text: 'Net pay is RM 3040.49.', evidence: [
       ev({ id: 'total.net', label: 'Net pay in 2026-03', amount: '3040.49', unit: 'MYR' }),
       ev({ id: 'prev.net', label: 'Net pay in 2026-02', amount: '3382.35', unit: 'MYR', link: `/payslips?payslip=${OTHER}` }),
+      ev({ id: 'cmp.netChange', label: 'Change in net pay', amount: '-341.86', unit: 'MYR' }),
       ev({ id: 'x', label: 'Elsewhere', amount: '1.00', unit: 'MYR', link: '/employees' }),
     ] }] });
     const cited = await within(page).findByRole('list', { name: 'Saved figures behind this point' });
-    const links = within(cited).getAllByRole('link', { name: 'View in payslip' });
-    expect(links.map((l) => l.getAttribute('href'))).toEqual([link, `/payslips?payslip=${OTHER}`]);
+    const card = cited.closest('li')!;
+    // This payslip once, the earlier month's own payslip once (on its figure), and the comparison once; a foreign link stays text.
+    expect(within(card).getAllByRole('link', { name: 'View in payslip' }).map((l) => l.getAttribute('href'))).toEqual([link]);
+    expect(within(cited).getAllByRole('link', { name: 'View earlier payslip' }).map((l) => l.getAttribute('href'))).toEqual([`/payslips?payslip=${OTHER}`]);
     expect(within(cited).getByText(/Elsewhere/).closest('li')!.querySelector('a')).toBeNull();
-    // The earlier month also leads to the comparison of the two months; this month's own figures do not.
-    const compare = within(cited).getAllByRole('link', { name: 'Compare the two months' });
-    expect(compare.map((l) => l.getAttribute('href'))).toEqual([`/payslips/${RUN}/compare/${OTHER}`]);
+    expect(within(card).getAllByRole('link', { name: 'Compare the two months' }).map((l) => l.getAttribute('href')))
+      .toEqual([`/payslips/${RUN}/compare/${OTHER}`]);
+    // Net pay and its change from the previous month lead the page, with the comparison one click away; no cause is claimed.
+    const hero = page.querySelector('.figure-hero')!;
+    expect(hero).toHaveTextContent('Net pay: RM 3040.49');
+    expect(hero).toHaveTextContent('Change from 2026-02');
+    expect(hero).not.toHaveTextContent(/because|due to|caused/i);
+    expect(within(hero as HTMLElement).getByRole('link', { name: 'Compare the two months' })).toHaveAttribute('href', `/payslips/${RUN}/compare/${OTHER}`);
   });
 
   it('shows no insights section for a response without any (an older server, or nothing to say)', async () => {

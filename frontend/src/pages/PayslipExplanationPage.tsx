@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { ApiError, api } from '../api';
 import { ErrorState, Loading, useLoad } from '../components';
-import type { ExplanationEvidence, PayslipExplanation } from '../types';
+import type { ExplanationEvidence, ExplanationStatement, PayslipExplanation } from '../types';
 import { NOT_AVAILABLE, UUID } from './PayslipsPage';
 
 /**
@@ -42,21 +42,80 @@ function breakdownLabel(serverLabel: string): string {
   return serverLabel.startsWith('Sample explanation') ? 'Based on your saved payslip' : serverLabel;
 }
 
+/** What each kind of statement is about, as a heading. Unknown kinds (a newer server) get a neutral heading rather than a code name. */
+const HEADINGS: Record<string, string> = {
+  DAYS_SUMMARY: 'Working days and leave',
+  BASIC_PAY_DERIVATION: 'How your basic pay was worked out',
+  OVERTIME_SUMMARY: 'Overtime you were paid for',
+  CONTRIBUTION_BASIS: 'What your contributions were based on',
+  PCB_CONTEXT: 'Your monthly tax deduction (PCB)',
+  MONTH_COMPARISON: 'Compared with the previous month',
+  DEDUCTION_GLOSSARY: 'What each deduction is',
+  NET_PAY_SUMMARY: 'Your net pay',
+  GROSS_PAY_COMPOSITION: 'How your gross pay is made up',
+  DEDUCTIONS_COMPOSITION: 'What was deducted',
+};
+export const statementHeading = (type: string) => HEADINGS[type] ?? 'About your pay';
+
+const PAYSLIP_ID = /^\/payslips\?payslip=([0-9a-fA-F-]{36})$/;
+
+/** The id of another of the caller's payslips that this evidence points at, if it is a followable payslip route and not this payslip. */
+function earlierPayslip(e: ExplanationEvidence, runId: string): string | undefined {
+  if (!payslipLink(e.link, runId)) return undefined;
+  const other = PAYSLIP_ID.exec(e.link)?.[1];
+  return other && other.toLowerCase() !== runId.toLowerCase() ? other : undefined;
+}
+
 /**
- * One cited figure with where it came from: a link to this payslip, or, for the earlier month, to that month's own payslip and to the
- * comparison of the two months. Only the caller's own payslip routes are followed (see payslipLink); anything else is plain text.
+ * One point: a heading that says what it is about, the sentence, and the way on. The saved figures behind it sit in an expandable section,
+ * so the card reads as a sentence first. There is one link to this payslip per card, not one per figure; a figure that belongs to another
+ * month links to that month's own payslip, and the two months to their comparison. Only the caller's own payslip routes are followed
+ * (see payslipLink); anything else is plain text.
  */
-function EvidenceItem({ e, runId }: { e: ExplanationEvidence; runId: string }) {
-  const followable = payslipLink(e.link, runId);
-  const other = followable ? /^\/payslips\?payslip=([0-9a-fA-F-]{36})$/.exec(e.link)?.[1] : undefined;
-  const earlier = other && other.toLowerCase() !== runId.toLowerCase() ? other : undefined;
+function StatementCard({ st, runId, evidenceLabel }: { st: ExplanationStatement; runId: string; evidenceLabel: string }) {
+  const own = st.evidence.some((e) => payslipLink(e.link, runId) && !earlierPayslip(e, runId));
+  const earlierId = st.evidence.map((e) => earlierPayslip(e, runId)).find((id) => id !== undefined);
   return (
-    <li>
-      <span>{e.label}: {figure(e)}</span>
-      {followable ? <Link to={e.link}>View in payslip</Link> : null}
-      {earlier ? <Link to={`/payslips/${encodeURIComponent(runId)}/compare/${encodeURIComponent(earlier)}`}>Compare the two months</Link> : null}
+    <li className="insight">
+      <h3>{statementHeading(st.type)}</h3>
+      <p>{st.text}</p>
+      {(own || earlierId) && (
+        <p className="insight-links">
+          {own && <Link to={`/payslips?payslip=${encodeURIComponent(runId)}`}>View in payslip</Link>}
+          {earlierId && <Link to={`/payslips/${encodeURIComponent(runId)}/compare/${encodeURIComponent(earlierId)}`}>Compare the two months</Link>}
+        </p>
+      )}
+      <details className="evidence-details">
+        <summary>Saved figures behind this point ({st.evidence.length})</summary>
+        <ul aria-label={evidenceLabel} className="evidence">
+          {st.evidence.map((e) => {
+            const other = earlierPayslip(e, runId);
+            return (
+              <li key={e.id}>
+                <span>{e.label}: {figure(e)}</span>
+                {other ? <Link to={e.link}>View earlier payslip</Link> : null}
+              </li>
+            );
+          })}
+        </ul>
+      </details>
     </li>
   );
+}
+
+/**
+ * Net pay's change from the previous Paid month, from the server's own comparison point (saved figures only; no cause is given).
+ * Absent when the payslip has no comparison point.
+ */
+function monthChange(view: PayslipExplanation, runId: string) {
+  const st = [...(view.insights ?? []), ...(view.statements ?? [])].find((s) => s.type === 'MONTH_COMPARISON');
+  const change = st?.evidence.find((e) => e.id === 'cmp.netChange');
+  const prev = st?.evidence.find((e) => e.id === 'prev.net');
+  if (!st || !change || !prev) return undefined;
+  const earlier = earlierPayslip(prev, runId);
+  const month = prev.label.replace(/^Net pay in /, '');
+  const sign = change.amount.startsWith('-') ? 'lower' : change.amount.startsWith('+') || Number(change.amount) > 0 ? 'higher' : 'the same';
+  return { change, month, earlier, sign, zero: Number(change.amount) === 0 };
 }
 
 export function PayslipExplanationPage() {
@@ -91,6 +150,7 @@ function ExplanationLoader({ runId }: { runId: string }) {
   const view = live ?? data;
   const queued = view?.jobState === 'QUEUED';
   const unavailable = error instanceof ApiError && error.status === 404;
+  const change = view ? monthChange(view, runId) : undefined;
 
   // Bounded polling: only while queued; stops on unmount, on a refusal, at the attempt limit, and as soon as the job is no longer queued.
   useEffect(() => {
@@ -166,6 +226,13 @@ function ExplanationLoader({ runId }: { runId: string }) {
               <span className="label">Your pay for the month</span>
               <strong className="value">Net pay: {rm(view.netPay)}</strong>
             </div>
+            {change && (
+              <div>
+                <span className="label">Change from {change.month}</span>
+                <strong className="value sm">{figure(change.change)}</strong>
+                <span className="note">{change.zero ? `The same as ${change.month}.` : `${change.sign === 'lower' ? 'Lower' : 'Higher'} than ${change.month}.`}{change.earlier && <>{' '}<Link to={`/payslips/${encodeURIComponent(runId)}/compare/${encodeURIComponent(change.earlier)}`}>Compare the two months</Link></>}</span>
+              </div>
+            )}
           </div>
           <dl className="details">
             <div><dt>Pay month</dt><dd>{view.wageMonth}</dd></div>
@@ -174,28 +241,14 @@ function ExplanationLoader({ runId }: { runId: string }) {
           {view.statements && view.statements.length > 0 ? (
             // Server-rendered statements replace the paragraph (their text is that explanation), so it is never shown twice.
             <ul className="insight-list" aria-label="Explanation">
-              {view.statements.map((st, i) => (
-                <li key={`${st.type}-${i}`} className="insight">
-                  <p>{st.text}</p>
-                  <ul aria-label="Saved figures cited" className="evidence">
-                    {st.evidence.map((e) => <EvidenceItem key={e.id} e={e} runId={runId} />)}
-                  </ul>
-                </li>
-              ))}
+              {view.statements.map((st, i) => <StatementCard key={`${st.type}-${i}`} st={st} runId={runId} evidenceLabel="Saved figures cited" />)}
             </ul>
           ) : <p>{view.explanation}</p>}
           {view.insights && view.insights.length > 0 && (
             <section aria-labelledby="insights-h">
               <h2 id="insights-h">What your saved payslip shows</h2>
               <ul className="insight-list" aria-label="Insights">
-                {view.insights.map((st, i) => (
-                  <li key={`${st.type}-${i}`} className="insight">
-                    <p>{st.text}</p>
-                    <ul aria-label="Saved figures behind this point" className="evidence">
-                      {st.evidence.map((e) => <EvidenceItem key={e.id} e={e} runId={runId} />)}
-                    </ul>
-                  </li>
-                ))}
+                {view.insights.map((st, i) => <StatementCard key={`${st.type}-${i}`} st={st} runId={runId} evidenceLabel="Saved figures behind this point" />)}
               </ul>
             </section>
           )}
