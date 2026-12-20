@@ -43,8 +43,11 @@ import software.amazon.awssdk.services.cognitoidentityprovider.model.UsernameExi
  * as the sign-in name. The address is marked verified so the pool's verified-email recovery works from the first day. The pool's own
  * invitation message carries the temporary password and the person chooses their own on first sign-in.
  *
- * <p>The account's {@code sub} is its stable identity. Resends and cleanup address it by subject (a pool that signs in by e-mail also
- * accepts the subject as the admin username), never by address, so an edited address cannot reach or create another account. On a first
+ * <p>The account's {@code sub} is its stable identity. Lookups and cleanup address it by subject (a pool that signs in by e-mail also
+ * accepts the subject as the admin username for {@code AdminGetUser}/{@code AdminDeleteUser}), so an edited address on the employee record
+ * cannot reach or create another account. Live Cognito rejects the subject as the username of a RESEND, so a resend reads the pending
+ * account by subject, takes the sign-in e-mail from that account (never from the employee record), sends the RESEND to it, and fails
+ * closed unless the subject that comes back is the one asked for. On a first
  * send, an address that already has an account is never taken over, in any state: the application fails closed and the owner reconciles it. A resend re-sends the invitation, which restarts the temporary password's
  * expiry. One attempt per call (no SDK retries): the caller decides whether to retry. A failure becomes a fixed code; the SDK
  * exception (which can carry service text and the address) is not kept or logged.
@@ -89,14 +92,32 @@ public class CognitoInvitationProvider implements EmployeeInvitationProvider, Ac
     @Override
     public Invited resend(String subject) throws ProviderFailure {
         try {
-            Invited existing = waitingAccount(subject);
+            // Cognito accepts the subject for AdminGetUser but rejects it as the username of a RESEND (InvalidParameterException), so the
+            // sign-in name is resolved from the pending account that this subject owns, and the subject is verified again on the way back.
+            AdminGetUserResponse found = waitingUser(subject);
+            Invited existing = invited(found.userAttributes());
             if (!existing.subject().equals(subject)) throw new ProviderFailure(Failure.IDENTITY_MISMATCH);
-            client.adminCreateUser(AdminCreateUserRequest.builder()
+            String email = found.userAttributes().stream().filter(a -> "email".equals(a.name())).map(AttributeType::value)
+                    .filter(v -> v != null && !v.isBlank()).findFirst().orElseThrow(() -> new ProviderFailure(Failure.REJECTED));
+            boolean verified = found.userAttributes().stream().anyMatch(a -> "email_verified".equals(a.name()) && "true".equalsIgnoreCase(a.value()));
+            if (!verified) throw new ProviderFailure(Failure.REJECTED);       // an unverified address is never trusted as the destination
+            // The address must resolve, in the pool, to this same pending account before anything is sent to it.
+            AdminGetUserResponse byAddress;
+            try {
+                byAddress = client.adminGetUser(AdminGetUserRequest.builder().userPoolId(userPoolId).username(email).build());
+            } catch (UserNotFoundException gone) {
+                throw new ProviderFailure(Failure.IDENTITY_MISMATCH);
+            }
+            if (byAddress.userStatus() != UserStatusType.FORCE_CHANGE_PASSWORD) throw new ProviderFailure(Failure.NOT_PENDING);
+            if (!invited(byAddress.userAttributes()).subject().equals(subject)) throw new ProviderFailure(Failure.IDENTITY_MISMATCH);
+            AdminCreateUserResponse sent = client.adminCreateUser(AdminCreateUserRequest.builder()
                     .userPoolId(userPoolId)
-                    .username(subject)
+                    .username(email)
                     .messageAction(MessageActionType.RESEND)
                     .desiredDeliveryMediums(DeliveryMediumType.EMAIL)
                     .build());
+            Invited reached = invited(sent.user() == null ? List.of() : sent.user().attributes());
+            if (!reached.subject().equals(subject)) throw new ProviderFailure(Failure.IDENTITY_MISMATCH);
             return existing;
         } catch (UnsupportedUserStateException e) {
             throw new ProviderFailure(Failure.NOT_PENDING);
@@ -210,15 +231,15 @@ public class CognitoInvitationProvider implements EmployeeInvitationProvider, Ac
     }
 
     /** The provider account behind this address or subject, which must still be waiting for its first sign-in. */
-    private Invited waitingAccount(String usernameOrSubject) throws ProviderFailure {
+    private AdminGetUserResponse waitingUser(String subject) throws ProviderFailure {
         AdminGetUserResponse existing;
         try {
-            existing = client.adminGetUser(AdminGetUserRequest.builder().userPoolId(userPoolId).username(usernameOrSubject).build());
+            existing = client.adminGetUser(AdminGetUserRequest.builder().userPoolId(userPoolId).username(subject).build());
         } catch (UserNotFoundException gone) {
             throw new ProviderFailure(Failure.PROVIDER_ACCOUNT_MISSING);
         }
         if (existing.userStatus() != UserStatusType.FORCE_CHANGE_PASSWORD) throw new ProviderFailure(Failure.NOT_PENDING);
-        return invited(existing.userAttributes());
+        return existing;
     }
 
     private static Invited invited(List<AttributeType> attributes) throws ProviderFailure {
