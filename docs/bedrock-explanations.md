@@ -179,7 +179,7 @@ the asynchronous worker flow. The asynchronous flow has its own separate entry a
 - **Not verified:** browser submission and polling (the button, `POST` and `GET` polling), and the billing impact (unconfirmed).
 
 ### AWS rehearsal, browser explanation (2026-12-20)
-- Owner-observed in the browser of a temporary AWS rehearsal (infrastructure in Singapore, Bedrock Mantle `openai.gpt-oss-20b` in London): an employee requested an AI-assisted explanation of February pay and the displayed result showed gross RM 3,900.00, deductions RM 469.90 and net RM 3,430.10, matching the payslip. The owner judged the explanation **insufficiently informative**.
+- Owner-observed in the browser of a temporary AWS rehearsal (infrastructure in Singapore, Bedrock Mantle `openai.gpt-oss-20b` configured for London): an employee requested an AI-assisted explanation of February pay and the displayed result showed gross RM 3,900.00, deductions RM 469.90 and net RM 3,430.10, matching the payslip. The owner judged the explanation **insufficiently informative**.
 - **Observed:** the request and the displayed result in the browser. **Not checked:** the backend job record and diagnostics (status, delivery path, fallback label, error code) and the usage-budget record, so that the provider call ran and was counted against the daily cap is not verified here. Billing is pending.
 - This is a single manual observation, not an automated test. Record: [deployment-verification-2026-12-20.md](deployment-verification-2026-12-20.md).
 
