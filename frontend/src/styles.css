@@ -224,7 +224,7 @@ input::placeholder { color: var(--ink-2); opacity: 1; }
 input, select, textarea { font: inherit; color: var(--ink); background: var(--paper); padding: 0.45rem 0.7rem; min-height: var(--touch); border: 1px solid var(--rule); border-radius: var(--radius); width: 100%; max-width: var(--field-w); }
 input:hover, select:hover, textarea:hover { border-color: var(--ink-2); }
 input:disabled, select:disabled, textarea:disabled { background: var(--paper-sunken); color: var(--ink-2); border-color: var(--rule-soft); cursor: not-allowed; }
-input[type='checkbox'], input[type='radio'] { width: 1.25rem; height: 1.25rem; min-height: 0; padding: 0; flex: none; vertical-align: -0.2em; accent-color: var(--accent); }
+input[type='checkbox'], input[type='radio'] { width: 1.5rem; height: 1.5rem; min-height: 0; padding: 0; flex: none; vertical-align: -0.2em; accent-color: var(--accent); }
 label:has(> input[type='radio']), label:has(> input[type='checkbox']) { display: inline-flex; align-items: center; gap: 0.6rem; min-height: var(--touch); margin-right: var(--space-4); }
 fieldset { border: 1px solid var(--rule-soft); border-radius: var(--radius); margin: var(--space-4) 0; padding: var(--space-3) var(--space-4); }
 legend { font-weight: 600; padding: 0 var(--space-1); }
@@ -359,8 +359,6 @@ main .state, main .warning { max-width: none; }
   .table:not(.table--totals):not(.table--figures) td { overflow-wrap: anywhere; }
   .table td.nowrap { overflow-wrap: normal; white-space: nowrap; }
   .table th, .table td { padding: 0.6rem 0.3rem 0.6rem 0; font-size: 0.9375rem; }
-  /* any other table keeps its columns and scrolls inside its own width; the page never does */
-  .table:not(.table--stacked):not(.table--figures) { display: block; max-width: 100%; overflow-x: auto; }
   .table--stacked thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   .table--stacked, .table--stacked tbody, .table--stacked tr, .table--stacked td, .table--stacked tbody th { display: block; width: 100%; }
   .table--stacked tr { border: 1px solid var(--rule-soft); border-radius: var(--radius-lg); background: var(--paper); padding: var(--space-2) var(--space-4); margin-bottom: var(--space-3); }
@@ -404,3 +402,12 @@ main .state, main .warning { max-width: none; }
 /* Stored-calculation trees hold long rule identifiers: wrap them inside the card instead of widening the page. */
 details { overflow-wrap: anywhere; }
 details ul { max-width: 100%; }
+
+/* Unlayered on purpose: Tailwind has a `table` display utility with the same class name, and a layered rule would lose to it.
+   A table wider than the screen keeps its columns and scrolls inside its own width; the page never does. */
+@media (max-width: 64rem) {
+  .table:not(.table--figures) { display: block; max-width: 100%; overflow-x: auto; }
+}
+@media (min-width: 40.01rem) and (max-width: 64rem) {
+  .table:not(.table--figures):not(.table--totals) :is(th, td):not(.num) { min-width: 7.5rem; }
+}

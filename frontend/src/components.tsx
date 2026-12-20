@@ -238,7 +238,7 @@ export function Dialog({ title, onClose, children, role = 'dialog', describedBy 
 /** The colour of a status pill: amber while something awaits a decision, green once it is approved, scheduled or paid, red when refused. */
 export function statusTone(status: string): string {
   if (['APPROVED', 'SCHEDULED', 'PAID', 'COMPLETE', 'CURRENT'].includes(status)) return 'badge-supported';
-  if (['PENDING', 'UNSCHEDULED', 'DRAFT', 'AWAITING'].includes(status)) return 'badge-incomplete';
+  if (['PENDING', 'ENTITLED', 'DRAFT'].includes(status)) return 'badge-incomplete';
   if (['REJECTED', 'INVALIDATED', 'BLOCKED'].includes(status)) return 'badge-unsupported';
   return '';
 }

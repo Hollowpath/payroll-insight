@@ -68,13 +68,13 @@ function EmployeeRow({ e, data }: { e: PayrollEmployeeChange; data: PayrollCompa
         {/* Each month's record on its own line, captioned with the role that month plays, so the two are told apart by more than a date. */}
         {e.selectedStatus !== null && (
           <div className="flex items-baseline gap-2 whitespace-nowrap">
-            <span className="w-[4.9rem] text-[0.68rem] font-bold tracking-wide text-ink2 uppercase">Selected</span>
+            <span className="w-[6.25rem] text-[0.8125rem] font-bold tracking-wide text-ink2 uppercase">Selected</span>
             <Link to={`/payroll/${data.selected.wageMonth}/employees/${e.employeeId}`} aria-label={`Breakdown for ${e.fullName} in ${data.selected.wageMonth}`}>{data.selected.wageMonth}</Link>
           </div>
         )}
         {e.comparisonStatus !== null && (
           <div className="flex items-baseline gap-2 whitespace-nowrap">
-            <span className="w-[4.9rem] text-[0.68rem] font-bold tracking-wide text-ink2 uppercase">Comparison</span>
+            <span className="w-[6.25rem] text-[0.8125rem] font-bold tracking-wide text-ink2 uppercase">Comparison</span>
             <Link to={`/payroll/${data.comparison.wageMonth}/employees/${e.employeeId}`} aria-label={`Breakdown for ${e.fullName} in ${data.comparison.wageMonth}`}>{data.comparison.wageMonth}</Link>
           </div>
         )}
