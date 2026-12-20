@@ -3,7 +3,8 @@
 # questions that the application's tests can only answer with a fake provider: real-email bootstrap, invitations and resend, verified login-email change (verify-before-update, the step-up
 # scope and VerifyUserAttribute), duplicate-address rejection, suspension and reinstatement, password recovery, and token revocation. It makes Cognito calls ONLY (plus the account check):
 # no EC2, RDS, S3, IAM or SSM. It does NOT repeat the visual preview of preview-cognito.sh (no branding review; Cognito's own provided style is used so managed login v2 works).
-# STATUS: written and tested OFFLINE against stand-ins only (tests/test-verify-accounts-offline.sh). It has never run against AWS: running it is the owner's decision.
+# STATUS: tested OFFLINE against stand-ins (tests/test-verify-accounts-offline.sh) and RUN LIVE by the owner once as run v2612200441-48bee5 (results: docs/hosted-account-lifecycle-contract.md section 9). The Q4 duplicate-address
+# lookup (check duplicates) and the same lookup in email-change-start were implemented AFTER that run, so they have been proven offline only. Running it is the owner's decision.
 #
 # SAME SETTINGS AS THE DEPLOYMENT: the pool and the confidential app client come from pool-lib.sh, the very functions 20-cognito.sh uses for the hosted invitations launch (email sign-in,
 # admin-create-only, verified-email recovery, verify-before-update for email, openid + aws.cognito.signin.user.admin, 5-minute tokens, revocation on). After creating them the script READS

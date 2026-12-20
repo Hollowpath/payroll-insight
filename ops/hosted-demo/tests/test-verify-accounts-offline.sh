@@ -105,12 +105,14 @@ dologin "$ID" member 0
 yes_ "the invited member signs in (first sign-in sets a password): CONFIRMED afterwards" '[ "$LRC" = 0 ] && [ -s "$RD/private/tokens-member.json" ]'
 V "$TMP/obs-yes" - -- "$VER" check "$ID" invite
 yes_ "invite again after sign-in: CONFIRMED, and RESEND for a confirmed user is reported (information, not a failure)" '[ "$RC" -eq 0 ] && printf "%s" "$OUT" | grep -q "PASS I status CONFIRMED"'
+UPD0="$(grep -c "admin-update-user-attributes" "$LOG")"
 V - - -- "$VER" check "$ID" duplicates
-yes_ "Q4 duplicates: create refused (UsernameExistsException), an upper-case variant handled, an update to another account's address refused (AliasExistsException), the member's own address untouched" '[ "$RC" -eq 0 ] && printf "%s" "$OUT" | grep -q "PASS Q4 AdminCreateUser for an address that already has an account is refused by Cognito (class UsernameExistsException)" && printf "%s" "$OUT" | grep -q "PASS Q4 AdminUpdateUserAttributes to an address another account owns is refused (class AliasExistsException)" && printf "%s" "$OUT" | grep -q "PASS Q4 the member.s own address is unchanged"'
+UPD1="$(grep -c "admin-update-user-attributes" "$LOG")"
+yes_ "Q4 duplicates: create refused (UsernameExistsException); the backend-style lookup of the held address finds that account and the duplicate update is NOT sent; the member's verified address untouched" '[ "$RC" -eq 0 ] && printf "%s" "$OUT" | grep -q "PASS Q4 AdminCreateUser for an address that already has an account is refused by Cognito (class UsernameExistsException)" && printf "%s" "$OUT" | grep -q "PASS Q4 the lookup of an address another account holds finds that account" && printf "%s" "$OUT" | grep -q "INFO Q4 Cognito.s own duplicate update was NOT sent" && printf "%s" "$OUT" | grep -q "PASS Q4 the member.s own address is unchanged and email_verified is still true" && ! printf "%s" "$OUT" | grep -q "AdminUpdateUserAttributes accepted ANOTHER" && [ "$UPD1" = "$UPD0" ]'
 V - - -- "$VER" check "$ID" plus
 yes_ "Q7 plus addressing: accepted as a separate account and cleaned up; the sender is named" '[ "$RC" -eq 0 ] && printf "%s" "$OUT" | grep -q "PASS Q7 a plus-addressed login" && printf "%s" "$OUT" | grep -q "COGNITO_DEFAULT"'
 V "$TMP/obs-yes" - -- "$VER" check "$ID" email-change-start
-yes_ "Q1 verify-before-update: the update is accepted but the OLD address stays in force and verified" '[ "$RC" -eq 0 ] && printf "%s" "$OUT" | grep -q "PASS Q1 verify-before-update applies to AdminUpdateUserAttributes"'
+yes_ "Q1 verify-before-update: the update is accepted but the OLD address stays in force and verified" '[ "$RC" -eq 0 ] && printf "%s" "$OUT" | grep -q "PASS Q1 verify-before-update applies to AdminUpdateUserAttributes" && printf "%s" "$OUT" | grep -q "PASS Q1 the new address is free: the lookup answered UserNotFoundException"'
 yes_ "Q2 control: an ordinary token (no step-up scope) cannot verify (NotAuthorizedException), shown as information" 'printf "%s" "$OUT" | grep -q "INFO Q2 control: VerifyUserAttribute with an ORDINARY token" && printf "%s" "$OUT" | grep -q "class NotAuthorizedException"'
 V "$TMP/obs-yes" - -- "$VER" check "$ID" email-change-confirm
 yes_ "confirm without a step-up token stops with the exact next step (no tokens are invented)" '[ "$RC" -ne 0 ] && printf "%s" "$OUT" | grep -q "login $ID member --step-up"'
@@ -212,14 +214,29 @@ yes_ "a step-up that signs in as ANOTHER account (the Administrator) FAILS on su
 DLOBS="$TMP/obs-no"; dologin "$ID2" member 1; DLOBS="$TMP/obs-yes"
 yes_ "Q9: if the page did NOT ask for the password again, the observation FAILS the sign-in (a stale session was reused) and the tokens are deleted" '[ "$LRC" -ne 0 ] && printf "%s" "$LOUT" | grep -q "FAIL Q9 no: Did the page ask for the email and password AGAIN" && [ ! -e "$RD2/private/tokens-member-stepup.json" ]'
 dologin "$ID2" member 1
+UF3x="$FDIR2/cog/users/$(sget "$ID2" MEMBER_SUB)"
 V - dup-allowed -- "$VER" check "$ID2" duplicates; R2="$RC"; O2="$OUT"
-yes_ "a provider that accepts a duplicate address FAILS Q4 on both paths" '[ "$R2" -ne 0 ] && printf "%s" "$O2" | grep -q "FAIL Q4 AdminCreateUser created a SECOND user" && printf "%s" "$O2" | grep -q "FAIL Q4 AdminUpdateUserAttributes accepted ANOTHER ACCOUNT"'
+yes_ "a provider that accepts a duplicate address on creation FAILS Q4" '[ "$R2" -ne 0 ] && printf "%s" "$O2" | grep -q "FAIL Q4 AdminCreateUser created a SECOND user"'
+sed -i 's/^verified=.*/verified=false/' "$UF3x"; V - - -- "$VER" check "$ID2" duplicates; R2="$RC"; O2="$OUT"; sed -i 's/^verified=.*/verified=true/' "$UF3x"
+yes_ "Q4: a member whose email_verified is no longer true after the duplicate attempt FAILS" '[ "$R2" -ne 0 ] && printf "%s" "$O2" | grep -q "FAIL Q4 the member.s address is unchanged but email_verified is NO LONGER true"'
+V - address-unresolvable -- "$VER" check "$ID2" duplicates; R2="$RC"; O2="$OUT"
+yes_ "a lookup that cannot find the held address FAILS Q4 (the guard would let a duplicate request through) and still sends nothing" '[ "$R2" -ne 0 ] && printf "%s" "$O2" | grep -q "FAIL Q4 the lookup of an address another account holds found nothing"'
+UPD2="$(grep -c "admin-update-user-attributes" "$LOG")"; V - - VERIFY_RAW_DUPLICATE_UPDATE=1 -- "$VER" check "$ID2" duplicates; R2="$RC"; O2="$OUT"
+yes_ "RAW PROBE (opt-in), live behaviour modelled: Cognito ACCEPTS another account's address as an email-change request, the existing verified address stays, and Q4 still passes" '[ "$R2" -eq 0 ] && printf "%s" "$O2" | grep -q "INFO Q4 RAW PROBE: Cognito itself ACCEPTED another account.s address" && printf "%s" "$O2" | grep -q "PASS Q4 the member.s own address is unchanged and email_verified is still true" && [ "$(grep -c "admin-update-user-attributes" "$LOG")" = "$((UPD2+1))" ]'
+MS3="$(sget "$ID2" MEMBER_SUB)"; UF3="$FDIR2/cog/users/$MS3"
+V - immediate-email VERIFY_RAW_DUPLICATE_UPDATE=1 -- "$VER" check "$ID2" duplicates; R2="$RC"; O2="$OUT"; sed -i "s/^email=.*/email=$MB/" "$UF3"; sed -i '/^pending=/d' "$UF3"
+yes_ "a provider that APPLIES the duplicate address at once FAILS Q4 (the verified address changed)" '[ "$R2" -ne 0 ] && printf "%s" "$O2" | grep -q "FAIL Q4 the member.s address CHANGED after the duplicate attempt"'
 V - signout-noop -- "$VER" check "$ID2" global-signout; R3="$RC"; O3="$OUT"
 yes_ "a global sign-out that does not revoke FAILS Q8" '[ "$R3" -ne 0 ] && printf "%s" "$O3" | grep -q "FAIL Q8 the refresh token STILL works after AdminUserGlobalSignOut"'
 dologin "$ID2" member 1
 V - refresh-survives -- "$VER" check "$ID2" suspend; R4="$RC"; O4="$OUT"
 yes_ "a disabled account whose refresh token still works FAILS Q5" '[ "$R4" -ne 0 ] && printf "%s" "$O4" | grep -q "FAIL Q5 the refresh token STILL produces tokens for a disabled account"'
 V - - -- "$VER" check "$ID2" reinstate >/dev/null 2>&1
+UPD5="$(grep -c "admin-update-user-attributes" "$LOG")"
+V - lookup-held -- "$VER" check "$ID2" email-change-start; R6="$RC"; O6="$OUT"
+yes_ "OCCUPIED: an address that an account already holds FAILS email-change-start with nothing requested and no change recorded" '[ "$R6" -ne 0 ] && printf "%s" "$O6" | grep -q "FAIL Q1 the new address is already held by an account" && [ "$(grep -c "admin-update-user-attributes" "$LOG")" = "$UPD5" ] && ! grep -q "^EMAIL_CHANGE_STARTED=" "$RD2/state.env"'
+V - lookup-fails -- "$VER" check "$ID2" email-change-start; R6="$RC"; O6="$OUT"
+yes_ "FAILED LOOKUP: any answer other than UserNotFoundException (here InternalErrorException) FAILS email-change-start with nothing requested and no change recorded" '[ "$R6" -ne 0 ] && printf "%s" "$O6" | grep -q "FAIL Q1 the lookup of the new address failed (class InternalErrorException); nothing was requested" && [ "$(grep -c "admin-update-user-attributes" "$LOG")" = "$UPD5" ] && ! grep -q "^EMAIL_CHANGE_STARTED=" "$RD2/state.env"'
 V - immediate-email -- "$VER" check "$ID2" email-change-start; R5="$RC"; O5="$OUT"
 yes_ "a provider that applies the new address at once FAILS Q1 (verify-before-update not holding)" '[ "$R5" -ne 0 ] && printf "%s" "$O5" | grep -q "FAIL Q1 Cognito applied the NEW address at once"'
 yes_ "a failing check does not hide the others: the report lists the failures and the run is still tearable" 'grep -c " FAIL " "$RD2/report.txt" | grep -qE "^[1-9]" '
@@ -255,7 +272,7 @@ yes_ "teardown makes no call outside Cognito" '! grep -qE "^(--region [a-z0-9-]+
 echo "=== I. static checks"
 yes_ "the harness and its checks are Cognito-only: no EC2, RDS, S3, IAM or SSM call anywhere in them" '! grep -nE "awsr (ec2|rds|s3|iam|ssm)|aws (ec2|rds|s3|iam|ssm)" "$OPS/verify-accounts.sh" "$OPS/verify-checks.sh" "$OPS/verify-accounts-teardown.sh"'
 yes_ "the verification is part of run-all.sh" 'grep -q "test-verify-accounts-offline.sh" "$HERE/run-all.sh"'
-yes_ "the status line says it has only been tested offline" 'grep -q "has never run against AWS" "$OPS/verify-accounts.sh"'
+yes_ "the status line records the live run v2612200441-48bee5 and that the Q4 and email-change guards came AFTER it (no stale 'never run' claim)" 'grep -q "v2612200441-48bee5" "$OPS/verify-accounts.sh" && grep -q "AFTER" "$OPS/verify-accounts.sh" && ! grep -q "has never run against AWS" "$OPS/verify-accounts.sh" "$ROOT/docs/hosted-demo-runbook.md" "$ROOT/docs/hosted-account-lifecycle-contract.md"'
 
 echo; echo "verify-accounts offline tests: $PASSES passed, $FAILS failed"
 [ "$FAILS" -eq 0 ]
