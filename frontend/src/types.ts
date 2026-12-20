@@ -511,6 +511,8 @@ export interface SubstituteHoliday {
   scheduledDate: string | null;
   scheduledAt: string | null;
   version: number;
+  /** The one year the server accepts a substitute day in. Absent from older servers: then only the server checks it. */
+  scheduleYear?: number;
 }
 
 export interface BindingResult {

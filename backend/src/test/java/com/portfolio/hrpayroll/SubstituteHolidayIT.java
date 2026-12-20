@@ -161,10 +161,11 @@ class SubstituteHolidayIT extends Step4TestBase {
 
         // States: 409.
         holiday(LocalDate.of(2026, 9, 16));
-        schedule(e1, LocalDate.of(2026, 9, 16), 409);                       // a company holiday
+        // The SPA keeps the typed date and does not refresh when a refusal carries errors.scheduledDate: every business clash must.
+        assertThat(schedule(e1, LocalDate.of(2026, 9, 16), 409).get("errors").has("scheduledDate")).isTrue();   // a company holiday
         schedule(e1, H1, 409);                                              // the holiday it stands in for
         schedule(e1, H2, 409);                                              // another holiday
-        schedule(e1, L_MON, 409);                                           // inside the employee's own approved leave
+        assertThat(schedule(e1, L_MON, 409).get("errors").has("scheduledDate")).isTrue();                      // inside the employee's own approved leave
         JsonNode pendingLeave = leave(empA, "UNPAID", LocalDate.of(2026, 9, 1), LocalDate.of(2026, 9, 1), 201);
         schedule(e1, LocalDate.of(2026, 9, 1), 409);                        // pending leave
         call(post("/api/approvals/" + pendingLeave.get("id").asText() + "/approve"), officer, null, 200);
@@ -176,9 +177,11 @@ class SubstituteHolidayIT extends Step4TestBase {
         schedule(e1, LocalDate.of(2026, 9, 8), 200);
         schedule(e2, LocalDate.of(2026, 9, 8), 409);                        // already another substitute day
         assertThat(entitlements().get(1).get("status")).isEqualTo("ENTITLED");
-        // A stale version is refused too.
-        call(post("/api/substitute-holidays/" + e1 + "/schedule"), admin,
+        // A stale version is refused too, and WITHOUT a field error: that is how the SPA tells "refresh the list" from "choose another date".
+        JsonNode stale = call(post("/api/substitute-holidays/" + e1 + "/schedule"), admin,
                 Map.of("scheduledDate", "2026-09-10", "version", 0), 409);
+        assertThat(stale.has("errors")).isFalse();
+        assertThat(call(get("/api/substitute-holidays"), admin, null, 200).get(0).get("scheduleYear").asInt()).isEqualTo(2026);
         assertThat(entitlements().get(0).get("scheduled_date").toString()).isEqualTo("2026-09-08");
     }
 
