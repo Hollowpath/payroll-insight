@@ -206,10 +206,21 @@ public class CognitoInvitationProvider implements EmployeeInvitationProvider, Ac
     @Override
     public void requestEmailChange(String subject, String newEmail) throws ProviderFailure {
         try {
+            // Cognito itself accepts an email-change request for an address that already belongs to another account (the clash only
+            // surfaces, or silently never does, at confirmation), so the pool is asked first. Anything found there is refused: another
+            // subject's address, this account's own address, or an account whose identity cannot be read.
+            try {
+                client.adminGetUser(AdminGetUserRequest.builder().userPoolId(userPoolId).username(newEmail).build());
+                throw new ProviderFailure(Failure.ADDRESS_IN_USE);
+            } catch (UserNotFoundException free) {
+                // no account holds the address: the request may go on
+            }
             // email_verified is deliberately NOT sent: the pool's verify-before-update setting makes the provider hold the change until the
             // holder confirms the code it sends to the new address.
             client.adminUpdateUserAttributes(AdminUpdateUserAttributesRequest.builder().userPoolId(userPoolId).username(subject)
                     .userAttributes(List.of(attribute("email", newEmail))).build());
+        } catch (ProviderFailure e) {
+            throw e;
         } catch (AliasExistsException | UsernameExistsException taken) {
             throw new ProviderFailure(Failure.ADDRESS_IN_USE);
         } catch (UserNotFoundException gone) {
