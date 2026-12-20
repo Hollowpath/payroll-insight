@@ -17,7 +17,7 @@ and the launch scripts (`ops/hosted-demo/`) meet. If either side changes one of 
 
 | Provider method (`AccountProvider` / `EmployeeInvitationProvider`) | Cognito call | IAM action |
 |---|---|---|
-| send / resend invitation | `AdminCreateUser` (resend: `MessageAction=RESEND`, **`Username` = the account's sign-in address**, section 7) | `cognito-idp:AdminCreateUser` |
+| send / resend invitation | `AdminCreateUser` (resend: `MessageAction=RESEND`, **`Username` = the sign-in address**, after the checks in section 7) | `cognito-idp:AdminCreateUser` |
 | describe (state, resend lookup, cleanup check) | `AdminGetUser` | `cognito-idp:AdminGetUser` |
 | cancel invitation (remove unused account) | `AdminDeleteUser` | `cognito-idp:AdminDeleteUser` |
 | suspend | `AdminDisableUser` | `cognito-idp:AdminDisableUser` |
@@ -52,7 +52,6 @@ because it uses the same provider and the same permissions. The reconcile loop a
 
 ## 5. Outstanding for the application side
 
-- **`CognitoInvitationProvider.resend` must be changed (not done here).** It sends `RESEND` with the **subject** as `Username`, which live Cognito refused (`UserNotFoundException`); the account's address was accepted. Fix: `AdminGetUser` by subject (already done in `waitingAccount`), check the returned `sub`, then send `RESEND` with the email attribute **Cognito holds for that subject** (not the application's possibly edited address), and check the answer's `sub` equals the stored subject before treating it as sent. `CognitoInvitationProviderTest` and `docs/hosted-employee-invitations.md` (resend "never by the address", step 5a) change with it.
 - Nothing in the scripts depends on a new backend variable. If the backend adds one (for example a reconcile interval), add it to
   `docker-compose.hosted.yml`, `.env.hosted.example`, `invitation_kv` and the "the names written are names Compose passes" offline check.
 - The scripts assume the operator command `provision-admin` accepts any syntactically valid address in `APP_HOSTED_OPERATOR_ADMIN_EMAIL` and that the
@@ -70,8 +69,10 @@ Recovery of an expired or undelivered initial invitation is in `docs/hosted-demo
 
 ## 7. RESEND takes the address, not the subject (seen against live Cognito)
 
-`AdminCreateUser` with `MessageAction=RESEND` is **refused with `UserNotFoundException` when `Username` is the subject** and **accepted when it is the account's sign-in address**. Every other admin call in section 2 still takes the subject. Identity must not weaken because of this:
+**Correction to earlier versions of this page and the harness.** They assumed Cognito accepted the subject as the `Username` of a RESEND; that was only ever proven against the offline stand-in, and the live check was incomplete. The first live attempt showed `AdminCreateUser` with `MessageAction=RESEND` is **rejected with `InvalidParameterException` when `Username` is the subject** (an earlier note of this page named `UserNotFoundException`, which was wrong) and **accepted when it is the account's sign-in address**. Every other admin call in section 2 still takes the subject. The application's provider (`CognitoInvitationProvider.resend`, hardened in `e7b4a8c`) and the harness follow the same safeguards, so identity does not weaken:
 
-- Read the account **by subject** first and take the address **from Cognito's record for that subject**, never from the application's copy or from input.
-- Send it only inside a private JSON input file (never a command-line argument, log or report) and require the answer's `sub` to equal the subject. Mismatch means stop: a resend must never reach or create another account.
-- The harness does this in `resend_member` (`ops/hosted-demo/verify-checks.sh`); the stand-in (`tests/fake-cognito.sh`) always refuses a subject for RESEND, and `test-verify-accounts-offline.sh` fails if that is reversed. The Administrator recovery steps (runbook, "Initial Administrator invitation: recovery") use the address in the private file and check the returned `sub`.
+1. Read the account **by subject**: it carries that subject, is pending (`FORCE_CHANGE_PASSWORD`) and has `email_verified=true`. Take the address from Cognito's record for that subject, never from the application's copy or from input.
+2. **Look that address up** in the pool: it must resolve to an account that is pending and has the **same subject**. Any failure sends nothing.
+3. Send `RESEND` with the address, only inside a private JSON input file (never a command-line argument, log or report), and require the answer's `sub` to equal the subject.
+
+The harness does this in `resend_member` (`ops/hosted-demo/verify-checks.sh`). The stand-in (`tests/fake-cognito.sh`) always rejects a subject for RESEND, and `test-verify-accounts-offline.sh` fails if that is reversed or if a failed precondition still sends. The Administrator recovery steps (runbook, "Initial Administrator invitation: recovery") apply the same three checks by hand. The offline results still do not replace a live run of the whole harness, which has not happened.
