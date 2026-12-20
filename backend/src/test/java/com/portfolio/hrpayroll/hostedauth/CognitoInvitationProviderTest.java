@@ -207,6 +207,61 @@ class CognitoInvitationProviderTest {
         verify(client, never()).adminDeleteUser(any(AdminDeleteUserRequest.class));
     }
 
+    // ---- email change: Cognito itself accepts an update to an address another account holds, so the pool is asked first ----------
+
+    private static final String NEW_EMAIL = "new.address@example.invalid";
+
+    private Failure emailChangeFailure() {
+        try {
+            provider.requestEmailChange("sub-1", NEW_EMAIL);
+            throw new AssertionError("expected a failure");
+        } catch (ProviderFailure f) {
+            return f.failure();
+        }
+    }
+
+    @Test
+    void anEmailChangeToAnAddressAnotherAccountHoldsIsRefusedBeforeCognitoIsAskedToChangeAnything() {
+        // the stand-in accepts every update, duplicates included, as live Cognito does
+        when(client.adminUpdateUserAttributes(any(software.amazon.awssdk.services.cognitoidentityprovider.model.AdminUpdateUserAttributesRequest.class)))
+                .thenReturn(software.amazon.awssdk.services.cognitoidentityprovider.model.AdminUpdateUserAttributesResponse.builder().build());
+        for (UserStatusType state : UserStatusType.knownValues()) {
+            when(client.adminGetUser(any(AdminGetUserRequest.class))).thenReturn(existing(state, "sub-other"));
+            assertThat(emailChangeFailure()).as(state.name()).isEqualTo(Failure.ADDRESS_IN_USE);
+        }
+        verify(client, never()).adminUpdateUserAttributes(any(software.amazon.awssdk.services.cognitoidentityprovider.model.AdminUpdateUserAttributesRequest.class));
+    }
+
+    @Test
+    void anEmailChangeToTheAccountsOwnAddressOrAnUnreadableHolderIsAlsoRefused() {
+        when(client.adminGetUser(any(AdminGetUserRequest.class))).thenReturn(existing(UserStatusType.CONFIRMED, "sub-1"));
+        assertThat(emailChangeFailure()).as("held by the same subject").isEqualTo(Failure.ADDRESS_IN_USE);
+        when(client.adminGetUser(any(AdminGetUserRequest.class))).thenReturn(existingWithoutEmail(null));
+        assertThat(emailChangeFailure()).as("holder without a readable subject").isEqualTo(Failure.ADDRESS_IN_USE);
+        verify(client, never()).adminUpdateUserAttributes(any(software.amazon.awssdk.services.cognitoidentityprovider.model.AdminUpdateUserAttributesRequest.class));
+    }
+
+    @Test
+    void anEmailChangeToAFreeAddressIsLookedUpThenRequestedWithoutMarkingItVerified() throws Exception {
+        when(client.adminGetUser(any(AdminGetUserRequest.class))).thenThrow(UserNotFoundException.builder().message("synthetic").build());
+        provider.requestEmailChange("sub-1", NEW_EMAIL);
+
+        ArgumentCaptor<AdminGetUserRequest> looked = ArgumentCaptor.forClass(AdminGetUserRequest.class);
+        verify(client).adminGetUser(looked.capture());
+        assertThat(looked.getValue().username()).isEqualTo(NEW_EMAIL);
+        ArgumentCaptor<software.amazon.awssdk.services.cognitoidentityprovider.model.AdminUpdateUserAttributesRequest> sent = ArgumentCaptor.forClass(software.amazon.awssdk.services.cognitoidentityprovider.model.AdminUpdateUserAttributesRequest.class);
+        verify(client).adminUpdateUserAttributes(sent.capture());
+        assertThat(sent.getValue().username()).isEqualTo("sub-1");
+        assertThat(sent.getValue().userAttributes()).extracting(AttributeType::name).containsExactly("email");
+    }
+
+    @Test
+    void anEmailChangeIsNotRequestedWhenTheLookupItselfFails() {
+        when(client.adminGetUser(any(AdminGetUserRequest.class))).thenThrow(TooManyRequestsException.builder().message("slow").build());
+        assertThat(emailChangeFailure()).isEqualTo(Failure.UNAVAILABLE);
+        verify(client, never()).adminUpdateUserAttributes(any(software.amazon.awssdk.services.cognitoidentityprovider.model.AdminUpdateUserAttributesRequest.class));
+    }
+
     @Test
     void aProviderRefusalOfTheResendIsAFixedCode() {
         when(client.adminGetUser(any(AdminGetUserRequest.class))).thenReturn(existing(UserStatusType.FORCE_CHANGE_PASSWORD, "sub-1"));

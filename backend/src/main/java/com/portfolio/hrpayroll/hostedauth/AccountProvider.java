@@ -30,6 +30,10 @@ public interface AccountProvider {
      * Asks the provider to change the account's login address to {@code newEmail}. The pool requires verification before the update, so the
      * provider sends a code to the NEW address and keeps the old one in force until the account holder confirms it with
      * {@link #confirmEmail}. The application never marks the new address verified itself.
+     *
+     * <p>An implementation must not rely on the provider to reject an address that another account already holds (Cognito accepts such a
+     * request): it looks the address up first and fails with {@link EmployeeInvitationProvider.Failure#ADDRESS_IN_USE}, without asking for
+     * the change, if any account holds it.
      */
     void requestEmailChange(String subject, String newEmail) throws ProviderFailure;
 
