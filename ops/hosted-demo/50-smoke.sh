@@ -16,6 +16,11 @@ if [ "$METHOD" = local-ca ]; then
   # Domain-free option: the demo CA is not in this shell's curl bundle, so curl verifies against the PUBLIC demo CA certificate (the host name is still checked,
   # never -k). Normal system-store verification is proven by the Windows script below, which uses the Windows certificate store like the browser.
   : "${LOCAL_CA_CERT:?local-ca: export LOCAL_CA_CERT=<path of the PUBLIC demo CA certificate, ca.pem>}"; T+=(--cacert "$LOCAL_CA_CERT")
+  # Git for Windows' curl is built on Schannel, which also asks for REVOCATION status; a leaf from the private demo CA has no CRL or OCSP address, so Schannel answers
+  # "revocation status is unknown" (curl 60) although the chain and host name are fine (seen in the 2026-12-20 rehearsal). ONLY for a Schannel curl and ONLY here (the
+  # local CA), tolerate an unavailable revocation lookup: --ssl-revoke-best-effort. The chain, the trust anchor (--cacert) and the host name are still verified; -k and
+  # --ssl-no-revoke are never used, and the Windows-store check below stays independent. Public-CA runs never get the flag.
+  if curl --version 2>/dev/null | head -1 | grep -qi schannel; then T+=(--ssl-revoke-best-effort); echo "INFO curl uses Schannel: revocation status is best-effort for the private demo CA (chain, trust and host name still verified)"; fi
   # 0. the name reaches the Elastic IP through the hosts file (curl asks the Windows resolver)
   rip="$(curl -sS "${T[@]}" -o /dev/null -w '%{remote_ip}' "https://$DEMO_HOST/" 2>/dev/null)"
   [ -z "${ELASTIC_IP:-}" ] || { [ "$rip" = "$ELASTIC_IP" ] && ok "$DEMO_HOST reaches the Elastic IP (hosts mapping in place)" || no "$DEMO_HOST connected to '${rip:-nothing}', expected $ELASTIC_IP (hosts line missing, stale, or outside the allowed CIDR)"; }

@@ -132,6 +132,7 @@ cat > "$BIN/curl" <<'CEOF'
 #!/bin/sh
 echo "$*" >> "$CURL_LOG"
 case "$*" in
+  *--version*) printf 'curl 8.0.0 (x86_64-pc-mingw64) %s\n' "${STUB_CURL_SSL:-libcurl/8.0.0 OpenSSL/3.0.0}"; exit 0 ;;
   *"http://"*) exit 7 ;;
   *remote_ip*) printf '%s' "$STUB_IP" ;;
   *"-D -"*) printf 'HTTP/1.1 302 Found\r\nLocation: https://x.auth.ap-southeast-1.amazoncognito.com/oauth2/authorize?code_challenge_method=S256&redirect_uri=https%%3A%%2F%%2F%s%%2Fapi%%2Fauth%%2Fhosted%%2Fcallback\r\n\r\n' "$STUB_HOST" ;;
@@ -150,6 +151,19 @@ smoke pass
 yes_ "with the Windows-store check passing, every automated smoke item passes (exit 0)" '[ "$SRC" -eq 0 ] && ! printf "%s" "$SOUT" | grep -q "^FAIL"'
 yes_ "the Windows-store script was run for this host and the Elastic IP" 'grep -q -- "-DemoHost $HOSTN -ExpectedIp 198.51.100.7" "$CURL_LOG"'
 yes_ "curl verified against the demo CA certificate and never skipped verification (-k / --insecure)" 'grep -q -- "--cacert $CAPEM" "$CURL_LOG" && ! grep -qE -- "(^| )(-k|--insecure)( |$)" "$CURL_LOG"'
+echo "--- Schannel curl: revocation best-effort, verification kept"
+yes_ "an OpenSSL curl gets no --ssl-revoke-best-effort" '! grep -q -- "--ssl-revoke-best-effort" "$CURL_LOG" && ! printf "%s" "$SOUT" | grep -q "^INFO curl uses Schannel"'
+sch() { export CURL_LOG="$TMP/curl.log"; : > "$CURL_LOG"; SOUT="$(env HOSTED_DEMO_RUNS_DIR="$RUNS" PATH="$BIN:$PATH" CURL_LOG="$CURL_LOG" STUB_IP=198.51.100.7 STUB_HOST="$HOSTN" STUB_PS=pass STUB_CURL_SSL="${1:-Schannel}" LOCAL_CA_CERT="$CAPEM" bash "$OPS/50-smoke.sh" "$RID" 2>&1)"; SRC=$?; }
+sch Schannel
+yes_ "a Schannel curl with the local CA passes (exit 0)" '[ "$SRC" -eq 0 ] && ! printf "%s" "$SOUT" | grep -q "^FAIL"'
+yes_ "every curl call carries --ssl-revoke-best-effort AND --cacert, and none is -k, --insecure or --ssl-no-revoke" '[ "$(grep -c -- "--ssl-revoke-best-effort" "$CURL_LOG")" -ge 4 ] && [ "$(grep -c -- "--ssl-revoke-best-effort" "$CURL_LOG")" = "$(grep -c -- "--cacert $CAPEM" "$CURL_LOG")" ] && ! grep -qE -- "(^| )(-k|--insecure|--ssl-no-revoke)( |$)" "$CURL_LOG"'
+yes_ "the Schannel relaxation is announced as an INFO line" 'printf "%s" "$SOUT" | grep -q "^INFO curl uses Schannel"'
+yes_ "the independent Windows-store check still runs with a Schannel curl" 'grep -q -- "smoke-system-trust" "$CURL_LOG" || grep -q -- "-DemoHost" "$CURL_LOG"'
+sch schannel
+yes_ "the Schannel match is case-insensitive" 'grep -q -- "--ssl-revoke-best-effort" "$CURL_LOG"'
+export STUB_PS=fail; SOUT="$(env HOSTED_DEMO_RUNS_DIR="$RUNS" PATH="$BIN:$PATH" CURL_LOG="$CURL_LOG" STUB_IP=198.51.100.7 STUB_HOST="$HOSTN" STUB_PS=fail STUB_CURL_SSL=Schannel LOCAL_CA_CERT="$CAPEM" bash "$OPS/50-smoke.sh" "$RID" 2>&1)"; SRC=$?
+yes_ "a Schannel curl does not hide a failing Windows-store check (still FAILS)" '[ "$SRC" -ne 0 ] && printf "%s" "$SOUT" | grep -q "^FAIL"'
+yes_ "static: the flag appears only behind a Schannel test; 50-smoke.sh never uses -k, --insecure or --ssl-no-revoke" 'grep -q "curl --version.*schannel.*--ssl-revoke-best-effort" "$OPS/50-smoke.sh" && ! grep -v "^ *#" "$OPS/50-smoke.sh" | grep -E "(^| )(-k|--insecure|--ssl-no-revoke)( |$)" | grep -qv "never"'
 smoke fail
 yes_ "if the Windows store does not trust the certificate, the smoke test FAILS (exit non-zero)" '[ "$SRC" -ne 0 ] && printf "%s" "$SOUT" | grep -q "^FAIL"'
 smoke pass hidden
