@@ -241,13 +241,15 @@ describe('calendar: binding and optional holidays', () => {
     const calls = mockApi(base({ 'POST /api/leave/holidays/binding-federal': () => ({ status: 201, body: result() }) }));
     const user = start('/calendar');
     await signIn(user);
+    await user.click(await screen.findByRole('button', { name: 'Add holiday' }));
+    await user.click(screen.getByRole('radio', { name: 'Binding Federal holiday' }));
     const form = (await screen.findByRole('heading', { name: 'Record a binding Federal holiday' })).closest('form')!;
     await user.type(within(form).getByLabelText('Binding holiday date'), `${YEAR}-09-16`);
     await user.type(within(form).getByLabelText('Binding holiday name'), 'Added Day');
     expect(within(form).getByRole('button', { name: 'Record binding holiday' })).toBeDisabled();
     await user.click(within(form).getByRole('checkbox'));
     await user.click(within(form).getByRole('button', { name: 'Record binding holiday' }));
-    expect(await within(form).findByRole('status')).toHaveTextContent('2 leave request(s) recounted, 1 substitute entitlement(s) created, 0 overtime entry(ies) invalidated, 0 substitute day(s) displaced');
+    expect(await screen.findByText(/2 leave request\(s\) recounted, 1 substitute entitlement\(s\) created, 0 overtime entry\(ies\) invalidated, 0 substitute day\(s\) displaced/)).toBeInTheDocument();
     const [call] = only(calls, 'POST /api/leave/holidays/binding-federal');
     expect(JSON.parse(call.body!)).toEqual({ date: `${YEAR}-09-16`, name: 'Added Day', confirmed: true });
   });
@@ -256,6 +258,8 @@ describe('calendar: binding and optional holidays', () => {
     mockApi(base({ 'POST /api/leave/holidays/optional-adoption': () => ({ status: 409, body: { title: 'Conflict', detail: 'Payroll month 2026-01 is Submitted; return it to Draft first.' } }) }));
     const user = start('/calendar');
     await signIn(user);
+    await user.click(await screen.findByRole('button', { name: 'Add holiday' }));
+    await user.click(screen.getByRole('radio', { name: 'Optional State event' }));
     const form = (await screen.findByRole('heading', { name: 'Adopt an optional State event' })).closest('form')!;
     await user.type(within(form).getByLabelText('Optional holiday date'), `${YEAR}-01-20`);
     await user.type(within(form).getByLabelText('Optional holiday name'), 'State Event');

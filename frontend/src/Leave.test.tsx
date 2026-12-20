@@ -319,6 +319,7 @@ describe('Admin entitlements and holidays', () => {
     const user = start('/calendar');
     await signIn(user);
     await user.click(await screen.findByRole('button', { name: 'Remove Synthetic Day' }));
+    await user.click(await screen.findByRole('button', { name: 'Remove holiday' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('calendar cannot change');
     expect(screen.getByText('Synthetic Day')).toBeInTheDocument();
   });
