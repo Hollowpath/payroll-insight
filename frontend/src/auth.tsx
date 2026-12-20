@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { api, ApiError, setAccessToken, setUnauthorizedHandler } from './api';
 import { setHostedMode } from './http';
 import { browser } from './navigation';
-import type { Me } from './types';
+import type { Me, SessionTiming } from './types';
 
 /**
  * loading: asking the backend how users sign in (and, when hosted, who the session cookie belongs to).
@@ -13,6 +13,21 @@ export type AuthStatus = 'loading' | 'error' | 'local' | 'hosted';
 export const HOSTED_LOGIN_PATH = '/api/auth/hosted/login';
 const SESSION_ENDED = 'Your session has ended. Please sign in again.';
 
+/**
+ * How the browser keeps track of the session's two limits (the server enforces them; this only tells the person in time).
+ * pollMs: how often the end times are read (never counts as activity). warnMs: how long before an end the warning appears.
+ * reportMs: the least time between two reports of the person's own keyboard or pointer use, which is what keeps a form being filled in
+ * (no requests) from timing out as idle. Mutable so tests can shorten them.
+ */
+export const sessionTiming = { pollMs: 30_000, warnMs: 5 * 60_000, reportMs: 5 * 60_000 };
+
+/** idle: ends soon for lack of activity and "Stay signed in" prevents it. absolute: ends at the eight-hour limit whatever is done. */
+export interface SessionWarning {
+  kind: 'idle' | 'absolute';
+  /** Epoch milliseconds on the server's clock. */
+  endsAt: number;
+}
+
 interface AuthState {
   status: AuthStatus;
   user: Me | null;
@@ -22,6 +37,12 @@ interface AuthState {
   /** Hosted mode: leaves the SPA for the backend, which redirects to the provider. Only ever called from a user action. */
   startHostedSignIn: () => void;
   logout: () => void;
+  /** Hosted mode only: set while the session is about to end. */
+  sessionWarning: SessionWarning | null;
+  /** The person's own "Stay signed in": records activity now. Does nothing for the absolute limit. */
+  staySignedIn: () => Promise<void>;
+  /** The server's clock as the browser sees it, for showing the end time and a countdown. */
+  serverNow: () => number;
   logoutError: string | null;
   loggingOut: boolean;
   /** Repeats mode discovery and session restore after a failure. */
@@ -39,6 +60,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [attempt, setAttempt] = useState(0);
   const userRef = useRef<Me | null>(null);
   userRef.current = user;
+  const [sessionWarning, setSessionWarning] = useState<SessionWarning | null>(null);
+  const clockOffset = useRef(0);
+  const applyTiming = useRef<(t: SessionTiming) => void>(() => undefined);
+  const serverNow = useCallback(() => Date.now() + clockOffset.current, []);
 
   // Mode discovery, then (hosted only) restoring the user from the session cookie. Local mode has no restore: the bearer token is
   // memory-only, so a reload signs out by design.
@@ -76,6 +101,66 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setNotice(SESSION_ENDED);
     });
     return () => setUnauthorizedHandler(null);
+  }, []);
+
+  // Hosted mode: watch the two limits. The end times are read every pollMs with the background marker, so reading them never extends the session;
+  // the person's own keyboard or pointer use is reported (at most every reportMs) because a long form involves no requests and must not count as idle.
+  useEffect(() => {
+    if (status !== 'hosted' || !user) {
+      setSessionWarning(null);
+      return undefined;
+    }
+    let live = true;
+    let idleEnd = 0;
+    let absoluteEnd = 0;
+    let usedSinceReport = false;
+    let lastReport = Date.now();
+    const evaluate = () => {
+      const now = Date.now() + clockOffset.current;
+      if (absoluteEnd && absoluteEnd - now <= sessionTiming.warnMs) setSessionWarning({ kind: 'absolute', endsAt: absoluteEnd });
+      else if (idleEnd && idleEnd - now <= sessionTiming.warnMs) setSessionWarning({ kind: 'idle', endsAt: idleEnd });
+      else setSessionWarning(null);
+    };
+    applyTiming.current = (t) => {
+      if (!live) return;
+      clockOffset.current = Date.parse(t.serverTime) - Date.now();
+      idleEnd = Date.parse(t.idleExpiresAt);
+      absoluteEnd = Date.parse(t.absoluteExpiresAt);
+      evaluate();
+    };
+    const tick = async () => {
+      try {
+        if (usedSinceReport && Date.now() - lastReport >= sessionTiming.reportMs) {
+          usedSinceReport = false;
+          lastReport = Date.now();
+          applyTiming.current(await api.sessionActivity());
+        } else {
+          applyTiming.current(await api.sessionTiming());
+        }
+      } catch {
+        evaluate();      // a 401 is the shared handler's business; any other failure keeps the last known end times
+      }
+    };
+    const used = () => {
+      usedSinceReport = true;
+    };
+    const events = ['keydown', 'pointerdown', 'wheel', 'touchstart'] as const;
+    events.forEach((e) => window.addEventListener(e, used, { passive: true }));
+    const timer = setInterval(() => void tick(), sessionTiming.pollMs);
+    return () => {
+      live = false;
+      clearInterval(timer);
+      events.forEach((e) => window.removeEventListener(e, used));
+      setSessionWarning(null);
+    };
+  }, [status, user]);
+
+  const staySignedIn = useCallback(async () => {
+    try {
+      applyTiming.current(await api.sessionActivity());
+    } catch {
+      /* a 401 ended the session (handled elsewhere); anything else: the warning stays and the person can try again */
+    }
   }, []);
 
   const login = useCallback(async (email: string, password: string) => {
@@ -116,8 +201,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const retry = useCallback(() => setAttempt((n) => n + 1), []);
 
   const value = useMemo(
-    () => ({ status, user, notice, login, startHostedSignIn, logout, logoutError, loggingOut, retry }),
-    [status, user, notice, login, startHostedSignIn, logout, logoutError, loggingOut, retry],
+    () => ({ status, user, notice, login, startHostedSignIn, logout, sessionWarning, staySignedIn, serverNow, logoutError, loggingOut, retry }),
+    [status, user, notice, login, startHostedSignIn, logout, sessionWarning, staySignedIn, serverNow, logoutError, loggingOut, retry],
   );
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

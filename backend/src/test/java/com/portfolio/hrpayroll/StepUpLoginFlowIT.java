@@ -373,7 +373,7 @@ class StepUpLoginFlowIT extends IntegrationTestBase {
         assertThat(issuedSession(callback(up, "sub-A", now()))).isFalse();
 
         Initiator expiring = signedIn(accountA);
-        clock.advance(Duration.ofMinutes(14));                              // the session lives 15 minutes; the authentication itself is within its 10
+        clock.advance(Duration.ofMinutes(29));                              // the session ends 30 minutes after its last activity (none here); the authentication itself is within its 10
         Started up2 = stepUpFrom(expiring);
         clock.advance(Duration.ofMinutes(2));
         assertThat(issuedSession(callback(up2, "sub-A", now()))).as("the initiating session expired while the authentication was open").isFalse();

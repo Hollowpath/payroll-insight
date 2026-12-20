@@ -85,6 +85,11 @@ public class HostedSessions {
         });
     }
 
+    /** The end times of a live session (see {@link SessionStore#timing}); read only, never activity. */
+    public java.util.Optional<SessionStore.Timing> timing(java.util.UUID sessionId) {
+        return sessions.timing(sessionId);
+    }
+
     /** Whether the session is still live for this account (see {@link SessionStore#isLive}). */
     public boolean isLive(UUID sessionId, UUID accountId) {
         return sessions.isLive(sessionId, accountId, issuer);

@@ -4,6 +4,16 @@ export type MaritalStatus = 'SINGLE' | 'NOT_SINGLE' | 'NOT_DECLARED';
 export type Dependants = 'NONE' | 'ONE_OR_MORE' | 'NOT_DECLARED';
 export type PayrollSupport = 'SUPPORTED' | 'UNSUPPORTED' | 'INCOMPLETE';
 
+/** When the signed-in session ends, from the server (its own clock included, so the browser's is not trusted). */
+export interface SessionTiming {
+  /** Last activity + the idle timeout: the session ends here unless there is activity first. */
+  idleExpiresAt: string;
+  /** Eight hours after sign-in; activity never moves it. */
+  absoluteExpiresAt: string;
+  serverTime: string;
+  idleTimeoutSeconds: number;
+}
+
 export interface Me {
   userId: string;
   role: Role;

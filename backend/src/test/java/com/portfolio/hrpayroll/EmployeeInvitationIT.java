@@ -581,7 +581,7 @@ class EmployeeInvitationIT extends IntegrationTestBase {
 
         // Forgot password: the provider's recovery changes the password and keeps the same subject. The app sees only a normal sign-in.
         CLOCK.advance(Duration.ofHours(2));
-        assertThat(status(as(get("/api/auth/me"), first))).as("the old session simply expired").isEqualTo(401);
+        assertThat(status(as(get("/api/auth/me"), first))).as("the old session simply expired (idle for two hours)").isEqualTo(401);
         Browser recovered = signInAs(subject);
         assertThat(json(run(as(get("/api/auth/me"), recovered))).get("userId").asText()).isEqualTo(account.toString());
         assertThat(count("SELECT count(*) FROM identity_link WHERE user_identity_id = ?", account)).isEqualTo(1);

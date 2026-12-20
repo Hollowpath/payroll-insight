@@ -85,7 +85,7 @@ function ExplanationLoader({ runId }: { runId: string }) {
     const timer = setTimeout(async () => {
       attempts.current += 1;
       try {
-        const next = await api.myPayslipExplanation(runId);
+        const next = await api.myPayslipExplanation(runId, true);
         if (!cancelled) {
           setLive(next);
           setTick((t) => t + 1);

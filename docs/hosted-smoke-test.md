@@ -37,7 +37,7 @@ paths only; it contains no cookie values, codes, states, tokens or subjects.
 1. The backend reports hosted mode; opening a protected route unauthenticated shows the SPA's sign-in screen, no password form and no automatic provider redirect.
 2. Sign-in crosses to the provider site and back; the callback carries the Lax `__Host-hrp_tx` binder and no session cookie.
 3. Binder attributes: `__Host-`, Secure, HttpOnly, SameSite=Lax, Path=/, no Domain; cleared after the callback.
-4. Session cookie attributes in the browser: `__Host-hrp_session`, Secure, HttpOnly, SameSite=Strict, Path=/, host-only, about 15 minutes; `XSRF-TOKEN` Secure and readable by the SPA; nothing in local or session storage.
+4. Session cookie attributes in the browser: `__Host-hrp_session`, Secure, HttpOnly, SameSite=Strict, Path=/, host-only, 8 hours (the absolute limit; the server also ends the session after 30 minutes without activity); `XSRF-TOKEN` Secure and readable by the SPA; nothing in local or session storage.
 5. The first same-origin API call (`/api/auth/me`) carries the Strict session cookie and no Authorization header.
 6. SameSite=Strict is enforced: a top-level navigation started from a page on the provider site carries no session cookie.
 7. Reload restores the session without starting another sign-in.

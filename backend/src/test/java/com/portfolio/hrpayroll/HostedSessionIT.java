@@ -1,6 +1,7 @@
 package com.portfolio.hrpayroll;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
@@ -19,6 +20,7 @@ import com.portfolio.hrpayroll.security.HostedSecurityChain;
 import jakarta.servlet.http.Cookie;
 import java.net.URI;
 import java.time.Duration;
+import java.time.OffsetDateTime;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -32,6 +34,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
+import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.web.AuthenticationEntryPoint;
@@ -228,11 +231,171 @@ class HostedSessionIT extends IntegrationTestBase {
         assertThat(status(withCookie(get("/api/auth/me"), relinked))).isEqualTo(401);
         OWNER_JDBC.update("UPDATE user_identity SET active = true WHERE id = ?", officerId);
 
-        Signed timed = signIn(employeeBId, "sub-B");
+    }
+
+    // ---- inactivity and absolute lifetime ------------------------------------------------------------------------------
+
+    MockHttpServletRequestBuilder poll(Signed s) {
+        return withCookie(get("/api/auth/me"), s).header(HostedSessionFilter.BACKGROUND_HEADER, "1");
+    }
+
+    OffsetDateTime lastSeen(Signed s) {
+        return OWNER_JDBC.queryForObject("SELECT last_seen_at FROM auth_session WHERE id = ?", OffsetDateTime.class, s.sessionId());
+    }
+
+    @Test
+    void aSessionEndsAfterThirtyMinutesWithoutActivityButActivityKeepsItGoingUpToEightHours() throws Exception {
+        Signed idle = signIn(employeeBId, "sub-B");
+        CLOCK.advance(Duration.ofMinutes(29).plusSeconds(59));
+        assertThat(status(poll(idle))).as("the last second before the idle end").isEqualTo(200);
+        CLOCK.advance(Duration.ofMinutes(30));
+        assertThat(status(withCookie(get("/api/auth/me"), idle))).as("30 minutes with nothing but a background check").isEqualTo(401);
+
+        Signed busy = signIn(employeeId, "sub-A");
+        for (int i = 0; i < 15; i++) {                                                    // 15 x 25 minutes of use: far past the old fixed 15 minutes
+            CLOCK.advance(Duration.ofMinutes(25));
+            assertThat(status(withCookie(get("/api/auth/me"), busy))).as("use at minute " + (i + 1) * 25).isEqualTo(200);
+        }
+        CLOCK.advance(Duration.ofMinutes(25));
+        assertThat(status(withCookie(get("/api/auth/me"), busy))).as("still active at 6 h 40 min").isEqualTo(200);
+    }
+
+    @Test
+    void theAbsoluteLimitEndsAnActiveSessionAtExactlyEightHoursAndActivityNeverMovesIt() throws Exception {
+        Signed s = signIn(employeeBId, "sub-B");
+        OffsetDateTime end = OWNER_JDBC.queryForObject("SELECT expires_at FROM auth_session WHERE id = ?", OffsetDateTime.class, s.sessionId());
+        assertThat(end.toInstant()).isEqualTo(HostedAuthPersistenceIT.T0.plus(SessionStore.ABSOLUTE));
+        for (int i = 0; i < 31; i++) {
+            CLOCK.advance(Duration.ofMinutes(15));
+            assertThat(status(withCookie(get("/api/auth/me"), s))).isEqualTo(200);
+        }                                                                                 // 7 h 45 min
+        assertThat(OWNER_JDBC.queryForObject("SELECT expires_at FROM auth_session WHERE id = ?", OffsetDateTime.class, s.sessionId())).isEqualTo(end);
         CLOCK.advance(Duration.ofMinutes(14).plusSeconds(59));
-        assertThat(status(withCookie(get("/api/auth/me"), timed))).isEqualTo(200);
+        assertThat(status(withCookie(get("/api/auth/me"), s))).as("one second before eight hours, in constant use").isEqualTo(200);
         CLOCK.advance(Duration.ofSeconds(1));
-        assertThat(status(withCookie(get("/api/auth/me"), timed))).isEqualTo(401);       // absolute 15 minutes
+        assertThat(status(withCookie(get("/api/auth/me"), s))).as("eight hours").isEqualTo(401);
+    }
+
+    @Test
+    void backgroundChecksAndTheTimingEndpointNeverExtendAnAbandonedSession() throws Exception {
+        Signed s = signIn(employeeBId, "sub-B");
+        OffsetDateTime start = lastSeen(s);
+        for (int i = 0; i < 5; i++) {
+            CLOCK.advance(Duration.ofMinutes(5));
+            assertThat(status(poll(s))).isEqualTo(200);
+            assertThat(status(withCookie(get("/api/auth/session"), s).header(HostedSessionFilter.BACKGROUND_HEADER, "1"))).isEqualTo(200);
+            assertThat(status(withCookie(get("/api/auth/session"), s))).as("the timing endpoint is never activity, with or without the marker").isEqualTo(200);
+        }
+        assertThat(lastSeen(s)).as("25 minutes of polling recorded no activity").isEqualTo(start);
+        CLOCK.advance(Duration.ofMinutes(5));
+        assertThat(status(poll(s))).as("30 minutes after the last real activity").isEqualTo(401);
+    }
+
+    @Test
+    void ordinaryRequestsRecordActivityAtMostOncePerMinuteAndNeverBackwards() throws Exception {
+        Signed s = signIn(employeeBId, "sub-B");
+        OffsetDateTime issued = lastSeen(s);
+        CLOCK.advance(Duration.ofSeconds(59));
+        assertThat(status(withCookie(get("/api/auth/me"), s))).isEqualTo(200);
+        assertThat(lastSeen(s)).as("within the throttle: nothing written").isEqualTo(issued);
+        CLOCK.advance(Duration.ofSeconds(2));
+        assertThat(status(withCookie(get("/api/auth/me"), s))).isEqualTo(200);
+        assertThat(lastSeen(s).toInstant()).isEqualTo(HostedAuthPersistenceIT.T0.plusSeconds(61));
+        // A delayed update that carries an earlier time changes nothing (the SQL condition) and the database refuses to move it backwards.
+        CLOCK.set(HostedAuthPersistenceIT.T0.plusSeconds(10));
+        assertThat(sessions.touch(s.sessionId())).isFalse();
+        assertThat(lastSeen(s).toInstant()).isEqualTo(HostedAuthPersistenceIT.T0.plusSeconds(61));
+        assertThatThrownBy(() -> OWNER_JDBC.update("UPDATE auth_session SET last_seen_at = last_seen_at - interval '1 second' WHERE id = ?", s.sessionId()))
+                .hasMessageContaining("only moves forward");
+    }
+
+    @Test
+    void aRefusedRequestIsNotActivityAndNeitherIsOneWithoutASession() throws Exception {
+        Signed s = signIn(employeeBId, "sub-B");
+        OffsetDateTime issued = lastSeen(s);
+        CLOCK.advance(Duration.ofMinutes(10));
+        assertThat(status(withCookie(post("/api/auth/logout"), s).header(HttpHeaders.ORIGIN, ORIGIN))).as("no CSRF token").isEqualTo(403);
+        assertThat(status(withCookie(post("/api/auth/logout"), s).header(HttpHeaders.ORIGIN, "https://evil.example.invalid"))).isEqualTo(403);
+        assertThat(lastSeen(s)).isEqualTo(issued);
+        assertThat(status(get("/api/auth/me"))).isEqualTo(401);
+        assertThat(lastSeen(s)).isEqualTo(issued);
+    }
+
+    @Test
+    void staySignedInIsAnExplicitActivityThatCannotPassTheAbsoluteEndOrReviveAnythingEnded() throws Exception {
+        Signed s = signIn(employeeBId, "sub-B");
+        CLOCK.advance(Duration.ofMinutes(29));
+        JsonNode before = mapper.readTree(body(hosted.perform(withCookie(get("/api/auth/session"), s)).andReturn()));
+        assertThat(java.time.Instant.parse(before.get("idleExpiresAt").asText())).isEqualTo(HostedAuthPersistenceIT.T0.plus(SessionStore.IDLE));
+        assertThat(java.time.Instant.parse(before.get("absoluteExpiresAt").asText())).isEqualTo(HostedAuthPersistenceIT.T0.plus(SessionStore.ABSOLUTE));
+        assertThat(before.get("idleTimeoutSeconds").asLong()).isEqualTo(1800);
+        JsonNode after = mapper.readTree(body(hosted.perform(unsafe("/api/auth/activity", s, "{}")).andReturn()));
+        assertThat(java.time.Instant.parse(after.get("idleExpiresAt").asText())).isEqualTo(HostedAuthPersistenceIT.T0.plus(Duration.ofMinutes(59)));
+        assertThat(after.get("absoluteExpiresAt")).isEqualTo(before.get("absoluteExpiresAt"));
+        // Without the CSRF token it is refused and records nothing.
+        CLOCK.advance(Duration.ofMinutes(1));
+        assertThat(status(withCookie(post("/api/auth/activity"), s).header(HttpHeaders.ORIGIN, ORIGIN))).isEqualTo(403);
+        // Near the absolute end the idle end is clamped by it in what the person is told: both are reported, the earlier one governs.
+        CLOCK.set(HostedAuthPersistenceIT.T0.plus(SessionStore.ABSOLUTE).minusSeconds(60));
+        sessions.touch(s.sessionId());                                                      // (the idle window would have passed long ago: nothing changes)
+        assertThat(status(unsafe("/api/auth/activity", s, "{}"))).isEqualTo(401);
+        // A session that has ended cannot be revived by an activity request.
+        Signed gone = signIn(employeeId, "sub-A");
+        CLOCK.advance(Duration.ofMinutes(31));
+        assertThat(status(unsafe("/api/auth/activity", gone, "{}"))).isEqualTo(401);
+        assertThat(status(withCookie(get("/api/auth/me"), gone))).isEqualTo(401);
+    }
+
+    @Test
+    void anActivityUpdateCannotReviveARevokedOrExpiredSessionAndLosesARaceWithRevocation() throws Exception {
+        Signed revoked = signIn(employeeBId, "sub-B");
+        CLOCK.advance(Duration.ofMinutes(5));
+        assertThat(status(unsafe("/api/auth/logout", revoked, "{}"))).isEqualTo(200);
+        CLOCK.advance(Duration.ofMinutes(5));
+        assertThat(sessions.touch(revoked.sessionId())).as("revoked").isFalse();
+        assertThatThrownBy(() -> OWNER_JDBC.update("UPDATE auth_session SET last_seen_at = now() + interval '1 hour' WHERE id = ?", revoked.sessionId()))
+                .hasMessageContaining("revoked session is immutable");
+        assertThat(status(withCookie(get("/api/auth/me"), revoked))).isEqualTo(401);
+
+        Signed expired = signIn(employeeId, "sub-A");
+        CLOCK.advance(Duration.ofMinutes(31));
+        assertThat(sessions.touch(expired.sessionId())).as("idle-expired").isFalse();
+        assertThat(status(withCookie(get("/api/auth/me"), expired))).isEqualTo(401);
+        // The database backstop refuses what the SQL condition would have: activity after the idle end, or after the absolute end.
+        assertThatThrownBy(() -> OWNER_JDBC.update("UPDATE auth_session SET last_seen_at = last_seen_at + interval '31 minutes' WHERE id = ?", expired.sessionId()))
+                .hasMessageContaining("idle expiry");
+        assertThatThrownBy(() -> OWNER_JDBC.update("UPDATE auth_session SET last_seen_at = expires_at WHERE id = ?", expired.sessionId())).isInstanceOf(DataAccessException.class);
+
+        // Concurrent: many activity updates racing one revocation. Whatever the interleaving, a revoked session is never live again and never changes.
+        Signed raced = signIn(officerId, "sub-O");
+        CLOCK.advance(Duration.ofMinutes(2));
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(8);
+        java.util.concurrent.CountDownLatch go = new java.util.concurrent.CountDownLatch(1);
+        List<java.util.concurrent.Future<?>> work = new java.util.ArrayList<>();
+        for (int i = 0; i < 6; i++) work.add(pool.submit(() -> { go.await(); for (int k = 0; k < 20; k++) sessions.touch(raced.sessionId()); return null; }));
+        work.add(pool.submit(() -> { go.await(); return sessions.revoke(raced.cookie(), "LOGOUT"); }));
+        go.countDown();
+        for (java.util.concurrent.Future<?> f : work) f.get();
+        pool.shutdown();
+        OffsetDateTime frozen = lastSeen(raced);
+        assertThat(OWNER_JDBC.queryForObject("SELECT revoked_at IS NOT NULL FROM auth_session WHERE id = ?", Boolean.class, raced.sessionId())).isTrue();
+        CLOCK.advance(Duration.ofMinutes(5));
+        assertThat(sessions.touch(raced.sessionId())).isFalse();
+        assertThat(lastSeen(raced)).isEqualTo(frozen);
+        assertThat(status(withCookie(get("/api/auth/me"), raced))).isEqualTo(401);
+    }
+
+    @Test
+    void stepUpStillRequiresTheSessionThatStartedItToBeLiveAndRevocationIsStillImmediate() throws Exception {
+        Signed s = signIn(employeeBId, "sub-B");
+        UUID account = employeeBId;
+        assertThat(sessions.isLive(s.sessionId(), account, ISSUER, true)).isTrue();
+        CLOCK.advance(Duration.ofMinutes(31));
+        assertThat(sessions.isLive(s.sessionId(), account, ISSUER, true)).as("idle-expired: a step-up cannot complete on it").isFalse();
+        Signed t = signIn(employeeId, "sub-A");
+        assertThat(sessions.isLive(t.sessionId(), employeeId, ISSUER)).isTrue();
+        assertThat(status(unsafe("/api/auth/logout", t, "{}"))).isEqualTo(200);
+        assertThat(sessions.isLive(t.sessionId(), employeeId, ISSUER)).as("revocation is immediate, whatever the idle clock says").isFalse();
     }
 
     // ---- CSRF and origin ----------------------------------------------------------------------------------------------

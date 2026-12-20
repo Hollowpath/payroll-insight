@@ -96,7 +96,7 @@ A separate Playwright review of the live site covered the three roles in isolate
 |---|---|---|
 | 1 | Git Bash curl (Schannel) could not establish certificate revocation status for the demo certificate. | A **scoped** `--ssl-revoke-best-effort` allowed all **13 smoke checks to pass with TLS verification still enabled**. Not a general workaround; no `-k`. |
 | 2 | An invalid substitute-day scheduling attempt **cleared both date inputs** with no useful visible message. | Valid dates were then scheduled. **Open finding:** the form needs a clear validation message. |
-| 3 | The fixed **15-minute application session** repeatedly interrupted active use. | Work continued after signing in again. **Open finding.** |
+| 3 | The fixed **15-minute application session** repeatedly interrupted active use. | Work continued after signing in again. **Fixed in the application after this rehearsal** (30-minute inactivity expiry, 8-hour absolute limit, warnings before both; not yet re-verified on AWS). |
 | 4 | Employee **audit history did not refresh immediately** after some declaration changes. | **Open finding**, cause not investigated. |
 | 5 | First-password challenge failed once (invalid challenge transition). | Retry with the same invitation worked. Cause not diagnosed. |
 | 6 | Managed password reset produced a second code after an Administrator-triggered reset. | Worked, but confusing. **Open finding.** Follow-up (wording only, no Cognito change, not live-verified): the Admin's confirmation and the sign-in help now say a second code may arrive and to use the newest email. Whether the first code still works, and whether the flow should change, needs a live check on a throwaway pool. |

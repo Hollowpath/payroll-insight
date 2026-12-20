@@ -42,6 +42,31 @@ public class HostedSessionEndpoints {
         return ResponseEntity.ok().header(HttpHeaders.CACHE_CONTROL, "no-store").body(me.forUser(s.resolved().userIdentityId()));
     }
 
+    /**
+     * When this session ends, for the SPA's warnings: the idle end (30 minutes after the last activity) and the absolute end, plus the server's
+     * clock so the browser does not trust its own. Never counts as activity (see {@link HostedSessionFilter#TIMING_PATH}), so it can be polled.
+     */
+    @GetMapping("/session")
+    public ResponseEntity<?> timing(HttpServletRequest request) {
+        HostedSessionFilter.HostedSession s = (HostedSessionFilter.HostedSession) request.getAttribute(HostedSessionFilter.SESSION_ATTRIBUTE);
+        if (s == null) return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        return sessions.timing(s.resolved().sessionId())
+                .<ResponseEntity<?>>map(t -> ResponseEntity.ok().header(HttpHeaders.CACHE_CONTROL, "no-store").body(Map.of(
+                        "idleExpiresAt", t.idleExpiresAt().toInstant().toString(), "absoluteExpiresAt", t.absoluteExpiresAt().toInstant().toString(),
+                        "serverTime", t.serverTime().toInstant().toString(), "idleTimeoutSeconds", SessionStore.IDLE.toSeconds())))
+                .orElseGet(() -> ResponseEntity.status(HttpStatus.UNAUTHORIZED).build());
+    }
+
+    /**
+     * "Stay signed in": an explicit, CSRF-protected sign of activity. The filter has already recorded it (this is an unsafe request without the
+     * background marker); this returns the new end times. It cannot extend the absolute end or revive an expired or revoked session: those never
+     * reach here, because the filter would not have authenticated them.
+     */
+    @PostMapping("/activity")
+    public ResponseEntity<?> activity(HttpServletRequest request) {
+        return timing(request);
+    }
+
     /** Revokes the session first (with its SIGN_OUT audit, atomically); only then are the cookies cleared and the logout URL returned. */
     @PostMapping("/logout")
     public ResponseEntity<?> logout(HttpServletRequest request) {

@@ -1,4 +1,5 @@
 import type {
+  SessionTiming,
   EmailChange,
   AllocationHistoryEntry,
   AllocationRow,
@@ -52,7 +53,7 @@ import type {
   SelfProfileView,
 } from './types';
 
-import { ApiError, idempotent, json, request, requestBlob, setAccessToken, setUnauthorizedHandler } from './http';
+import { ApiError, background, idempotent, json, request, requestBlob, setAccessToken, setUnauthorizedHandler } from './http';
 
 export { ApiError, setAccessToken, setUnauthorizedHandler };
 export type { Downloaded } from './http';
@@ -63,6 +64,10 @@ export const api = {
   /** Hosted mode: the signed-in user for the session cookie (401 when there is none). */
   sessionMe: () => request<Me>('/auth/me'),
   /** Hosted mode: CSRF-protected; resolves with the provider logout URL only after the session was revoked. */
+  /** When this session ends (idle and absolute). Never counts as activity. */
+  sessionTiming: () => request<SessionTiming>('/auth/session', background()),
+  /** "Stay signed in": an explicit sign of activity. It cannot extend the absolute end. */
+  sessionActivity: () => request<SessionTiming>('/auth/activity', { method: 'POST' }),
   hostedLogout: () => request<{ logoutUrl?: string }>('/auth/logout', { method: 'POST' }),
   login: (email: string, password: string) =>
     request<LoginResponse>('/auth/login', { method: 'POST', ...json({ email, password }) }),
@@ -216,9 +221,11 @@ export const api = {
   markNotificationRead: (id: string) => request<NotificationItem>(`/notifications/${id}/read`, { method: 'POST' }),
 
   // Employee self-service payslips
-  myPayslips: () => request<OwnPayslipList>('/me/payslips'),
+  /** `poll`: a periodic status check, not something the person did, so it does not count as session activity. */
+  myPayslips: (poll = false) => request<OwnPayslipList>('/me/payslips', poll ? background() : {}),
   myPayslip: (runId: string) => request<OwnPayslip>(`/me/payslips/${runId}`),
-  myPayslipExplanation: (runId: string) => request<PayslipExplanation>(`/me/payslips/${runId}/explanation`),
+  myPayslipExplanation: (runId: string, poll = false) =>
+    request<PayslipExplanation>(`/me/payslips/${runId}/explanation`, poll ? background() : {}),
   /** Queues the explanation (idempotent). 202 while queued; 200 with the saved result or the UNAVAILABLE state. The provider is called later, by the server's worker. */
   requestPayslipExplanation: (runId: string) =>
     request<PayslipExplanation>(`/me/payslips/${runId}/explanation`, { method: 'POST' }),

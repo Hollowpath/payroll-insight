@@ -247,7 +247,7 @@ export function PayslipsPage() {
     const timer = setTimeout(async () => {
       attempts.current += 1;
       try {
-        const next = await api.myPayslips();
+        const next = await api.myPayslips(true);
         if (!cancelled) {
           setList(next);
           setTick((t) => t + 1);

@@ -12,9 +12,17 @@ import org.springframework.jdbc.core.JdbcTemplate;
 
 /** Server-side sessions behind an opaque cookie. A plain class (not a bean); see {@link IdentityLinkStore}. */
 public class SessionStore {
-    public static final Duration LIFETIME = Duration.ofMinutes(15);
+    /** A session ends after this long without activity. */
+    public static final Duration IDLE = Duration.ofMinutes(30);
+    /** A session ends this long after sign-in whatever the activity; fixed when it is issued and never extended. */
+    public static final Duration ABSOLUTE = Duration.ofHours(8);
+    /** Activity is recorded at most this often per session, so a burst of requests is one write. */
+    public static final Duration TOUCH_INTERVAL = Duration.ofSeconds(60);
     /** A session must be issued within this long of its transaction being consumed (V16 enforces the same 15 s in the database). */
     public static final Duration ISSUE_DEADLINE = Duration.ofSeconds(15);
+
+    /** When a session ends: it is over at the earlier of the idle end (last activity + {@link #IDLE}) and the absolute end. */
+    public record Timing(OffsetDateTime idleExpiresAt, OffsetDateTime absoluteExpiresAt, OffsetDateTime serverTime) {}
 
     /** The authenticated principal, built from the database only. */
     public record Resolved(UUID sessionId, UUID userIdentityId, UUID identityLinkId, Role role, UUID employeeId) {}
@@ -36,15 +44,15 @@ public class SessionStore {
         String raw = OpaqueValue.generate();
         OffsetDateTime now = now();
         int rows = jdbc.update("""
-                INSERT INTO auth_session (id, token_hash, user_identity_id, identity_link_id, login_transaction_id, created_at, expires_at)
-                SELECT ?, ?, l.user_identity_id, l.id, ?, ?, ?
+                INSERT INTO auth_session (id, token_hash, user_identity_id, identity_link_id, login_transaction_id, created_at, expires_at, last_seen_at)
+                SELECT ?, ?, l.user_identity_id, l.id, ?, ?, ?, ?
                 FROM identity_link l JOIN user_identity u ON u.id = l.user_identity_id
                 WHERE l.id = ? AND l.status = 'ACTIVE' AND u.active
                   AND NOT EXISTS (SELECT 1 FROM account_suspension sp WHERE sp.user_identity_id = u.id AND sp.reinstated_at IS NULL)
                   AND NOT EXISTS (SELECT 1 FROM auth_login_transaction t
                                   WHERE t.id = ? AND t.consumed_at IS NOT NULL AND ? > t.consumed_at + make_interval(secs => ?))
                 ON CONFLICT (login_transaction_id) DO NOTHING""",
-                UUID.randomUUID(), OpaqueValue.hash(raw), loginTransactionId, now, now.plus(LIFETIME), identityLinkId, loginTransactionId, now, (double) ISSUE_DEADLINE.toSeconds());
+                UUID.randomUUID(), OpaqueValue.hash(raw), loginTransactionId, now, now.plus(ABSOLUTE), now, identityLinkId, loginTransactionId, now, (double) ISSUE_DEADLINE.toSeconds());
         return rows == 1 ? Optional.of(raw) : Optional.empty();
     }
 
@@ -59,13 +67,13 @@ public class SessionStore {
                 FROM auth_session s
                 JOIN identity_link l ON l.id = s.identity_link_id AND l.user_identity_id = s.user_identity_id
                 JOIN user_identity u ON u.id = s.user_identity_id
-                WHERE s.token_hash = ? AND s.revoked_at IS NULL AND s.expires_at > ?
+                WHERE s.token_hash = ? AND s.revoked_at IS NULL AND s.expires_at > ? AND s.last_seen_at > ?
                   AND l.status = 'ACTIVE' AND l.issuer = ? AND u.active
                   AND NOT EXISTS (SELECT 1 FROM account_suspension sp WHERE sp.user_identity_id = u.id AND sp.reinstated_at IS NULL)""",
                 (rs, n) -> new Resolved(rs.getObject("id", UUID.class), rs.getObject("user_identity_id", UUID.class),
                         rs.getObject("identity_link_id", UUID.class), Role.valueOf(rs.getString("role")),
                         rs.getObject("employee_id", UUID.class)),
-                OpaqueValue.hash(rawCookie), now(), configuredIssuer);
+                OpaqueValue.hash(rawCookie), now(), idleCutoff(), configuredIssuer);
         return rows.stream().findFirst();
     }
 
@@ -86,11 +94,51 @@ public class SessionStore {
                 SELECT s.id FROM auth_session s
                 JOIN identity_link l ON l.id = s.identity_link_id AND l.user_identity_id = s.user_identity_id
                 JOIN user_identity u ON u.id = s.user_identity_id
-                WHERE s.id = ? AND s.user_identity_id = ? AND s.revoked_at IS NULL AND s.expires_at > ?
+                WHERE s.id = ? AND s.user_identity_id = ? AND s.revoked_at IS NULL AND s.expires_at > ? AND s.last_seen_at > ?
                   AND l.status = 'ACTIVE' AND l.issuer = ? AND u.active
                   AND NOT EXISTS (SELECT 1 FROM account_suspension sp WHERE sp.user_identity_id = u.id AND sp.reinstated_at IS NULL)""" + (lock ? " FOR SHARE OF s" : ""),
-                UUID.class, sessionId, accountId, now(), configuredIssuer);
+                UUID.class, sessionId, accountId, now(), idleCutoff(), configuredIssuer);
         return rows.size() == 1;
+    }
+
+    /**
+     * Records activity on a live session: one conditional UPDATE, so it cannot revive anything. It changes a row only if the session is still
+     * unrevoked, before its absolute end and inside its idle window at the moment the row is locked and re-read, so a logout, suspension or expiry that
+     * wins a race leaves it untouched (zero rows), and a late or repeated call with an earlier time can never move last_seen_at backwards (the database
+     * guard also refuses that). Throttled: nothing is written if activity was recorded less than {@link #TOUCH_INTERVAL} ago. Never throws: a failure
+     * to record activity must not fail the request that caused it.
+     *
+     * @return whether a row was updated
+     */
+    public boolean touch(UUID sessionId) {
+        try {
+            OffsetDateTime now = now();
+            return jdbc.update("""
+                    UPDATE auth_session SET last_seen_at = ?
+                    WHERE id = ? AND revoked_at IS NULL AND expires_at > ? AND last_seen_at > ? AND last_seen_at < ?""",
+                    now, sessionId, now, idleCutoff(), now.minus(TOUCH_INTERVAL)) == 1;
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
+    /** The end times of a live session, or empty if it is revoked, expired or idle. Read only: asking never counts as activity. */
+    public Optional<Timing> timing(UUID sessionId) {
+        OffsetDateTime now = now();
+        List<Timing> rows = jdbc.query("""
+                SELECT s.last_seen_at, s.expires_at FROM auth_session s
+                WHERE s.id = ? AND s.revoked_at IS NULL AND s.expires_at > ? AND s.last_seen_at > ?""",
+                (rs, n) -> {
+                    OffsetDateTime seen = rs.getObject("last_seen_at", OffsetDateTime.class);
+                    OffsetDateTime end = rs.getObject("expires_at", OffsetDateTime.class);
+                    OffsetDateTime idle = seen.plus(IDLE);
+                    return new Timing(idle, end, now);
+                }, sessionId, now, idleCutoff());
+        return rows.stream().findFirst();
+    }
+
+    private OffsetDateTime idleCutoff() {
+        return now().minus(IDLE);
     }
 
     /** Server-side revocation (logout). Idempotent: returns false if there was nothing live to revoke. */

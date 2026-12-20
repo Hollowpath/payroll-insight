@@ -117,6 +117,18 @@ export async function request<T>(path: string, init: RequestInit = {}): Promise<
   return (await response.json()) as T;
 }
 
+/**
+ * Marks a request as a periodic check the person did not make. The server still authenticates it but does NOT count it as activity, so
+ * background polling can never keep an abandoned session alive (see HostedSessionFilter.BACKGROUND_HEADER). Safe methods only.
+ */
+export const BACKGROUND_HEADER = 'X-Background-Poll';
+
+export function background(init: RequestInit = {}): RequestInit {
+  const headers = new Headers(init.headers);
+  headers.set(BACKGROUND_HEADER, '1');
+  return { ...init, headers };
+}
+
 /** A downloaded file: its bytes, the type the server declared and the file name it suggested (sanitized), if any. */
 export interface Downloaded {
   blob: Blob;

@@ -61,9 +61,9 @@ public class HostedAuthEndpoints {
         // The binder cookie is cleared on every outcome.
         String clearBinder = cookie(BINDER_COOKIE, "", "Lax", Duration.ZERO).toString();
         if (outcome instanceof HostedLoginService.SignedIn ok) {
-            ResponseCookie session = cookie(SESSION_COOKIE, ok.sessionCookieValue(), "Strict", SessionStore.LIFETIME);
+            ResponseCookie session = cookie(SESSION_COOKIE, ok.sessionCookieValue(), "Strict", SessionStore.ABSOLUTE);
             ResponseCookie csrf = ResponseCookie.from(CSRF_COOKIE, ok.csrfToken()).secure(true).path("/").sameSite("Strict")
-                    .maxAge(SessionStore.LIFETIME).build();      // readable by the SPA (not HttpOnly) so it can echo it in a header
+                    .maxAge(SessionStore.ABSOLUTE).build();      // readable by the SPA (not HttpOnly) so it can echo it in a header
             return ResponseEntity.status(HttpStatus.FOUND).header(HttpHeaders.LOCATION, ok.returnPath())
                     .header(HttpHeaders.SET_COOKIE, clearBinder).header(HttpHeaders.SET_COOKIE, session.toString())
                     .header(HttpHeaders.SET_COOKIE, csrf.toString())

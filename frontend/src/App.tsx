@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, NavLink, Navigate, Outlet, Route, Routes, useLocation } from 'react-router-dom';
 import { api } from './api';
 import { useAuth } from './auth';
+import { SessionWarningBanner } from './SessionWarning';
 import { roleLabel } from './components';
 import { EmployeeDetailPage } from './pages/EmployeeDetailPage';
 import { EmployeeCreatePage, EmployeeEditPage } from './pages/EmployeeFormPage';
@@ -156,6 +157,7 @@ function Shell() {
           <AccountMenu name={user.displayName} roleName={roleLabel[user.role]} hasProfile={user.role !== 'ADMIN'} hasLoginEmail={status === 'hosted'} onSignOut={logout} signingOut={loggingOut} />
         </div>
       </header>
+      <SessionWarningBanner />
       {logoutError && (
         <p role="alert" className="state state-error" style={{ margin: 0, textAlign: 'center' }}>
           {logoutError}
