@@ -7,6 +7,7 @@ import { AuthProvider } from './auth';
 import { setAccessToken, setHostedMode } from './http';
 import { browser } from './navigation';
 import { admin, count, mockApi, only, type Handler } from './test-harness';
+import { RESET_ADMIN_STARTED } from './passwordResetText';
 import type { EmailChange, EmployeeAccess } from './types';
 
 const decl = { taxResidency: 'RESIDENT', maritalStatus: 'SINGLE', dependants: 'NONE' };
@@ -266,7 +267,9 @@ describe('Employee sign-in access (hosted, Admin)', () => {
     const user = open();
     const panel = await section();
     await user.click(await panel.findByRole('button', { name: 'Send password reset' }));
-    expect(await panel.findByText(/sends a code to the person’s verified email/)).toBeInTheDocument();
+    expect(await panel.findByText(RESET_ADMIN_STARTED)).toBeInTheDocument();
+    expect(RESET_ADMIN_STARTED).toMatch(/second code/);
+    expect(RESET_ADMIN_STARTED).toMatch(/newest email/);
     expect(count(calls, 'POST /api/employees/e2/access/reset-password')).toBe(1);
   });
 

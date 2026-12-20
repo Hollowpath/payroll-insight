@@ -1,3 +1,4 @@
+import { RESET_ADMIN_STARTED } from '../passwordResetText';
 import { useState, type FormEvent } from 'react';
 import { ApiError, api } from '../api';
 import { ErrorState, Loading, useLoad } from '../components';
@@ -215,7 +216,7 @@ export function EmployeeAccessSection({ employeeId, onChanged }: { employeeId: s
               )}
               {view.canResetPassword && (
                 <button type="button" className="button" disabled={busy}
-                  onClick={() => simple(() => api.resetEmployeePassword(employeeId), 'Password reset started. The sign-in provider sends a code to the person’s verified email.', 'The password reset could not be started.')}>
+                  onClick={() => simple(() => api.resetEmployeePassword(employeeId), RESET_ADMIN_STARTED, 'The password reset could not be started.')}>
                   Send password reset
                 </button>
               )}

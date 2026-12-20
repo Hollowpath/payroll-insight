@@ -1,3 +1,4 @@
+import { RESET_SIGN_IN_HELP } from '../passwordResetText';
 import { useState, type FormEvent } from 'react';
 import { Navigate } from 'react-router-dom';
 import { ApiError } from '../api';
@@ -30,6 +31,7 @@ export function LoginPage() {
         <div className="muted" style={{ marginTop: 'var(--space-4)' }}>
           <p><strong>First time?</strong> Sign in with the temporary password from your invitation email.</p>
           <p><strong>Forgot your password?</strong> Choose that option on the next screen.</p>
+          <p>{RESET_SIGN_IN_HELP}</p>
         </div>
       </main>
     );

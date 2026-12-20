@@ -99,7 +99,7 @@ A separate Playwright review of the live site covered the three roles in isolate
 | 3 | The fixed **15-minute application session** repeatedly interrupted active use. | Work continued after signing in again. **Open finding.** |
 | 4 | Employee **audit history did not refresh immediately** after some declaration changes. | **Open finding**, cause not investigated. |
 | 5 | First-password challenge failed once (invalid challenge transition). | Retry with the same invitation worked. Cause not diagnosed. |
-| 6 | Managed password reset produced a second code after an Administrator-triggered reset. | Worked, but confusing. **Open finding** (wording or flow). |
+| 6 | Managed password reset produced a second code after an Administrator-triggered reset. | Worked, but confusing. **Open finding.** Follow-up (wording only, no Cognito change, not live-verified): the Admin's confirmation and the sign-in help now say a second code may arrive and to use the newest email. Whether the first code still works, and whether the flow should change, needs a live check on a throwaway pool. |
 | 7 | Visual QA findings (13, plus Codex's four additional areas). | Reported; **no fixes were made in this rehearsal**. |
 
 ## Backup

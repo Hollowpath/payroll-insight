@@ -16,7 +16,7 @@ How hosted-mode accounts are invited, suspended, reinstated, revoked and given a
 | Suspend (reason required) | Every application session ends; sign-in refused; provider user disabled and signed out | **database first**, then provider (best effort; a failure is recorded as `FAILED` and shown) |
 | Reinstate (reason required) | Sign-in allowed again; earlier sessions never return | **provider enabled first**, then database; a provider failure leaves the person suspended |
 | Revoke (reason required) | Permanent. Link ended, sessions ended, provider disabled best effort | database, then provider |
-| Reset password | Provider starts its own recovery (`AdminResetUserPassword`) for an active person | provider only; sends a code only if the person has a verified email |
+| Reset password | Provider starts its own recovery (`AdminResetUserPassword`) for an active person | provider only; sends a code only if the person has a verified email. The person may then receive a **second** code from the sign-in page's own recovery step; the app tells the Admin and the person to use the newest email (wording only, see [rehearsal-fixes-proposal.md](rehearsal-fixes-proposal.md) section 4). Whether the earlier code still works is **unverified** |
 | Re-check provider | Re-derives desired provider state (enabled only while the link is `ACTIVE` and no suspension is open), up to 3 passes | provider reads and writes |
 
 Provider state is tracked in `account_provider_sync` (`IN_SYNC`, `PENDING`, `FAILED`). The Administrator cannot be suspended (trigger) and the last active Administrator link cannot be ended without a replacement in the same transaction (deferred constraint trigger `admin_link_must_remain`).

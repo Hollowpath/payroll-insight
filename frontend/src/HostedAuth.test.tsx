@@ -1,3 +1,4 @@
+import { RESET_SIGN_IN_HELP } from './passwordResetText';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
@@ -107,6 +108,7 @@ describe('hosted sign-in and restore', () => {
     expect(within(page).getAllByRole('button')).toHaveLength(1);
     expect(page).toHaveTextContent('First time? Sign in with the temporary password from your invitation email.');
     expect(page).toHaveTextContent('Forgot your password? Choose that option on the next screen.');
+    expect(page).toHaveTextContent(RESET_SIGN_IN_HELP);
     expect(page).not.toHaveTextContent(/use the link/i);                       // the invitation carries a temporary password, not a link
     expect(within(page).queryByLabelText('Email')).not.toBeInTheDocument();
     expect(within(page).queryByLabelText('Password')).not.toBeInTheDocument();
