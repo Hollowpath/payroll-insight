@@ -272,7 +272,7 @@ yes_ "teardown makes no call outside Cognito" '! grep -qE "^(--region [a-z0-9-]+
 echo "=== I. static checks"
 yes_ "the harness and its checks are Cognito-only: no EC2, RDS, S3, IAM or SSM call anywhere in them" '! grep -nE "awsr (ec2|rds|s3|iam|ssm)|aws (ec2|rds|s3|iam|ssm)" "$OPS/verify-accounts.sh" "$OPS/verify-checks.sh" "$OPS/verify-accounts-teardown.sh"'
 yes_ "the verification is part of run-all.sh" 'grep -q "test-verify-accounts-offline.sh" "$HERE/run-all.sh"'
-yes_ "the status line records the live run v2612200441-48bee5 and that the Q4 and email-change guards came AFTER it (no stale 'never run' claim)" 'grep -q "v2612200441-48bee5" "$OPS/verify-accounts.sh" && grep -q "AFTER" "$OPS/verify-accounts.sh" && ! grep -q "has never run against AWS" "$OPS/verify-accounts.sh" "$ROOT/docs/hosted-demo-runbook.md" "$ROOT/docs/hosted-account-lifecycle-contract.md"'
+yes_ "the status line records the live run v2612200441-48bee5 and that the Q4 and email-change guards came AFTER it (no stale 'never run' claim)" 'grep -q "v2612200441-48bee5" "$OPS/verify-accounts.sh" && grep -q "AFTER" "$OPS/verify-accounts.sh" && grep -q "v2612200545-c18d46" "$OPS/verify-accounts.sh" && grep -q "v2612200545-c18d46" "$ROOT/docs/hosted-account-lifecycle-contract.md" && grep -q "v2612200545-c18d46" "$ROOT/docs/hosted-demo-runbook.md" && grep -q "Q4 FAIL AdminUpdateUserAttributes accepted ANOTHER ACCOUNT" "$ROOT/docs/hosted-account-lifecycle-contract.md" && ! grep -q "has never run against AWS" "$OPS/verify-accounts.sh" "$ROOT/docs/hosted-demo-runbook.md" "$ROOT/docs/hosted-account-lifecycle-contract.md"'
 
 echo; echo "verify-accounts offline tests: $PASSES passed, $FAILS failed"
 [ "$FAILS" -eq 0 ]
