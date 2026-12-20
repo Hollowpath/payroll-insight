@@ -84,6 +84,9 @@ describe('the insights on Explain my pay', () => {
     const links = within(cited).getAllByRole('link', { name: 'View in payslip' });
     expect(links.map((l) => l.getAttribute('href'))).toEqual([link, `/payslips?payslip=${OTHER}`]);
     expect(within(cited).getByText(/Elsewhere/).closest('li')!.querySelector('a')).toBeNull();
+    // The earlier month also leads to the comparison of the two months; this month's own figures do not.
+    const compare = within(cited).getAllByRole('link', { name: 'Compare the two months' });
+    expect(compare.map((l) => l.getAttribute('href'))).toEqual([`/payslips/${RUN}/compare/${OTHER}`]);
   });
 
   it('shows no insights section for a response without any (an older server, or nothing to say)', async () => {

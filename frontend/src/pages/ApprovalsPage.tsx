@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { ApiError, api } from '../api';
 import { useApprovalsCount } from '../approvalsCount';
-import { Empty, ErrorState, Loading, roleLabel, useLoad } from '../components';
+import { Empty, ErrorState, Loading, roleLabel, useLoad, statusTone } from '../components';
 import type { LeaveRequestView, OvertimeApprovalView } from '../types';
 import { MonthBreakdown, statusLabel, typeLabel } from './LeavePage';
 import { formatWhen, minutesLabel, overtimeStatusLabel } from './OvertimePage';
@@ -79,11 +79,11 @@ export function ApprovalsPage() {
         Leave requests and overtime entries you decide. You cannot decide your own, and there is no fallback approver.
         The decision note is required to reject a request and optional to approve one.
       </p>
-      <div className="actions">
-        <button type="button" className="button" aria-pressed={filter === 'PENDING'} onClick={() => setFilter('PENDING')}>
+      <div className="segmented" role="group" aria-label="Which requests to show">
+        <button type="button" aria-pressed={filter === 'PENDING'} onClick={() => setFilter('PENDING')}>
           Pending
         </button>
-        <button type="button" className="button" aria-pressed={filter === 'ALL'} onClick={() => setFilter('ALL')}>
+        <button type="button" aria-pressed={filter === 'ALL'} onClick={() => setFilter('ALL')}>
           All / history
         </button>
       </div>
@@ -95,23 +95,23 @@ export function ApprovalsPage() {
       {!loading && error != null && <ErrorState error={error} onRetry={reload} />}
       {!loading && !error && data && data.items.length === 0 && <Empty>Nothing to show here.</Empty>}
       {!loading && !error && data && data.items.length > 0 && (
-        <table className="table" aria-label="Leave approvals">
+        <table className="table table--stacked" aria-label="Leave approvals">
           <thead>
             <tr><th>Requester</th><th>Type</th><th>Dates</th><th>Days</th><th>Reason</th><th>Status</th><th>Decision</th></tr>
           </thead>
           <tbody>
             {data.items.map((r) => (
               <tr key={r.id}>
-                <td>{r.employeeName}<br /><small className="muted">{r.employeeNo} · {roleLabel[r.requesterRole]}</small></td>
-                <td>{typeLabel[r.leaveType]}</td>
-                <td>
+                <td data-label="Requester">{r.employeeName}<br /><small className="muted">{r.employeeNo} · {roleLabel[r.requesterRole]}</small></td>
+                <td data-label="Type">{typeLabel[r.leaveType]}</td>
+                <td data-label="Dates">
                   {r.startDate} to {r.endDate}
                   {r.months.length > 1 && <><br /><small className="muted"><MonthBreakdown months={r.months} /></small></>}
                 </td>
-                <td>{r.countedDays}</td>
-                <td>{r.reason ?? '—'}</td>
-                <td><span className="badge">{statusLabel[r.status]}</span></td>
-                <td>
+                <td data-label="Days">{r.countedDays}</td>
+                <td data-label="Reason">{r.reason ?? '—'}</td>
+                <td data-label="Status"><span className={`badge ${statusTone(r.status)}`}>{statusLabel[r.status]}</span></td>
+                <td data-label="Decision">
                   {r.status === 'PENDING' ? (
                     <div>
                       <label className="visually-hidden" htmlFor={`note-${r.id}`}>Note for {r.employeeName} (required to reject, optional to approve)</label>
@@ -141,19 +141,19 @@ export function ApprovalsPage() {
       {!overtime.loading && overtime.error != null && <ErrorState error={overtime.error} onRetry={overtime.reload} />}
       {!overtime.loading && !overtime.error && overtime.data && overtime.data.items.length === 0 && <Empty>No overtime to show here.</Empty>}
       {!overtime.loading && !overtime.error && overtime.data && overtime.data.items.length > 0 && (
-        <table className="table" aria-label="Overtime approvals">
+        <table className="table table--stacked" aria-label="Overtime approvals">
           <thead>
             <tr><th>Requester</th><th>Date</th><th>Time</th><th>Reason</th><th>Status</th><th>Decision</th></tr>
           </thead>
           <tbody>
             {overtime.data.items.map((r) => (
               <tr key={r.id}>
-                <td>{r.employeeName}<br /><small className="muted">{r.employeeNo} · {roleLabel[r.requesterRole]}</small></td>
-                <td>{r.workDate}</td>
-                <td>{minutesLabel(r.minutes)}</td>
-                <td>{r.reason}</td>
-                <td><span className="badge">{overtimeStatusLabel[r.status]}</span></td>
-                <td>
+                <td data-label="Requester">{r.employeeName}<br /><small className="muted">{r.employeeNo} · {roleLabel[r.requesterRole]}</small></td>
+                <td data-label="Date">{r.workDate}</td>
+                <td data-label="Time">{minutesLabel(r.minutes)}</td>
+                <td data-label="Reason">{r.reason}</td>
+                <td data-label="Status"><span className={`badge ${statusTone(r.status)}`}>{overtimeStatusLabel[r.status]}</span></td>
+                <td data-label="Decision">
                   {r.status === 'PENDING' ? (
                     <div>
                       <label className="visually-hidden" htmlFor={`ot-note-${r.id}`}>Overtime note for {r.employeeName} (required to reject, optional to approve)</label>

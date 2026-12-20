@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { ApiError, api } from '../api';
-import { Empty, ErrorState, Field, Loading, useLoad } from '../components';
+import { Empty, ErrorState, Field, Loading, useLoad, statusTone } from '../components';
 import type { LeavePreview, LeaveRequestView, LeaveType } from '../types';
 
 export const statusLabel: Record<string, string> = {
@@ -113,7 +113,7 @@ export function LeavePage() {
         {!balance.loading && !balance.error && b && (
           <>
             {!b.allocated && <p className="warning">No annual entitlement has been assigned for {b.year} yet.</p>}
-            <table className="table table--stacked" aria-label="Annual leave balance">
+            <table className="table table--stacked table--balance" aria-label="Annual leave balance">
               <thead>
                 <tr><th>Entitlement</th><th>Approved / used</th><th>Pending / reserved</th><th>Available</th></tr>
               </thead>
@@ -170,21 +170,21 @@ export function LeavePage() {
       {!requests.loading && requests.error != null && <ErrorState error={requests.error} onRetry={requests.reload} />}
       {!requests.loading && !requests.error && requests.data && requests.data.length === 0 && <Empty>No leave requests yet.</Empty>}
       {!requests.loading && !requests.error && requests.data && requests.data.length > 0 && (
-        <table className="table">
+        <table className="table table--stacked">
           <thead>
             <tr><th>Type</th><th>Dates</th><th>Days</th><th>Status</th><th>Decision</th><th /></tr>
           </thead>
           <tbody>
             {requests.data.map((r) => (
               <tr key={r.id}>
-                <td>{typeLabel[r.leaveType]}</td>
-                <td>{r.startDate} to {r.endDate}</td>
-                <td>{r.countedDays}</td>
-                <td><span className="badge">{statusLabel[r.status]}</span></td>
-                <td>
+                <td data-label="Type">{typeLabel[r.leaveType]}</td>
+                <td data-label="Dates">{r.startDate} to {r.endDate}</td>
+                <td data-label="Days">{r.countedDays}</td>
+                <td data-label="Status"><span className={`badge ${statusTone(r.status)}`}>{statusLabel[r.status]}</span></td>
+                <td data-label="Decision">
                   {r.decidedByName ? `${r.decidedByName}${r.decisionReason ? `: ${r.decisionReason}` : ''}` : '—'}
                 </td>
-                <td>
+                <td data-label="Actions">
                   {r.status === 'PENDING' && (
                     <button type="button" className="button" onClick={() => cancel(r)}>Cancel request</button>
                   )}

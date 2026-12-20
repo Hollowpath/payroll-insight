@@ -1,7 +1,7 @@
 import { useRef, useState, type FormEvent } from 'react';
 import { ApiError, api } from '../api';
 import { useAuth } from '../auth';
-import { Empty, ErrorState, Loading, useLoad } from '../components';
+import { Empty, ErrorState, Loading, useLoad, statusTone } from '../components';
 import type { SubstituteHoliday } from '../types';
 
 const statusLabel: Record<string, string> = { ENTITLED: 'Not scheduled yet', SCHEDULED: 'Scheduled' };
@@ -100,7 +100,7 @@ function ScheduleRow({ item, rows }: { item: SubstituteHoliday; rows: RowState }
 
 function Table({ items, canSchedule, showEmployee, rows }: { items: SubstituteHoliday[]; canSchedule: boolean; showEmployee: boolean; rows: RowState }) {
   return (
-    <table className="table">
+    <table className="table table--stacked">
       <thead>
         <tr>
           {showEmployee && <th scope="col">Employee</th>}
@@ -111,12 +111,12 @@ function Table({ items, canSchedule, showEmployee, rows }: { items: SubstituteHo
       <tbody>
         {items.map((s) => (
           <tr key={s.id}>
-            {showEmployee && <td>{s.employeeNo} {s.employeeName}</td>}
-            <td>{s.originDate}</td>
-            <td>{s.leaveStartDate}{s.leaveEndDate !== s.leaveStartDate ? ` to ${s.leaveEndDate}` : ''}</td>
-            <td><span className="badge">{statusLabel[s.status] ?? s.status}</span></td>
-            <td>{s.scheduledDate ?? '—'}</td>
-            {canSchedule && <td><ScheduleRow item={s} rows={rows} /></td>}
+            {showEmployee && <td data-label="Employee">{s.employeeNo} {s.employeeName}</td>}
+            <td data-label="Holiday on leave">{s.originDate}</td>
+            <td data-label="Leave">{s.leaveStartDate}{s.leaveEndDate !== s.leaveStartDate ? ` to ${s.leaveEndDate}` : ''}</td>
+            <td data-label="Status"><span className={`badge ${statusTone(s.status)}`}>{statusLabel[s.status] ?? s.status}</span></td>
+            <td data-label="Substitute day">{s.scheduledDate ?? '—'}</td>
+            {canSchedule && <td data-label="Schedule"><ScheduleRow item={s} rows={rows} /></td>}
           </tr>
         ))}
       </tbody>

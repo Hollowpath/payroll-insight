@@ -262,6 +262,8 @@ main .state, main .warning { max-width: none; }
 .table td.num, .table th.num { text-align: right; padding-right: var(--space-4); white-space: nowrap; }
 .table tbody tr:hover > * { background: var(--accent-wash); }
 .table--runs td a { white-space: nowrap; }
+.table td a { display: inline-block; padding: 0.35rem 0; }
+.evidence a { display: inline-flex; align-items: center; min-height: 2.25rem; }
 .table .row-net th, .table .row-net td { font-size: 1.125rem; font-weight: 700; border-bottom: 2px solid var(--ink); }
 .figure-net { font-weight: 700; color: var(--ink); }
 .nowrap { white-space: nowrap; }
@@ -321,6 +323,12 @@ main .state, main .warning { max-width: none; }
 .figure-hero > div { min-width: 0; }
 .figure-hero .note { flex-basis: 100%; margin: 0; font-size: 0.9375rem; color: var(--muted); }
 
+/* the leave balance: the available days are the figure of the table */
+.table--balance td[data-label="Available"] { background: var(--accent-wash); border-radius: var(--radius); padding-left: var(--space-3); }
+.table--balance td[data-label="Available"] strong { font-size: 1.75rem; line-height: 1.2; letter-spacing: -0.02em; }
+.table--balance td { font-size: 1.0625rem; }
+.payslips-page .table td.num { font-weight: 650; }
+
 /* ---- payroll and comparison pages share the application's surfaces; no separate paper, no serif. */
 .pay-statement { margin: 0 0 var(--space-5); }
 .pay-statement > .card { background: var(--paper); }
@@ -330,7 +338,9 @@ main .state, main .warning { max-width: none; }
 .insight { border: 1px solid var(--rule-soft); border-left: 4px solid var(--accent); border-radius: var(--radius); background: var(--paper); padding: var(--space-3) var(--space-4); }
 .insight h3 { margin: 0 0 var(--space-1); font-size: 1rem; }
 .insight p { margin: 0 0 var(--space-2); }
-.insight .evidence { margin: var(--space-2) 0 0; display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-3); font-size: 0.875rem; }
+.insight .evidence { list-style: none; margin: var(--space-2) 0 0; padding: var(--space-2) 0 0; border-top: 1px solid var(--rule-soft); display: grid; gap: var(--space-1); font-size: 0.9375rem; color: var(--muted); }
+.evidence li { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--space-3); }
+.evidence li > span { flex: 1 1 14rem; }
 
 /* ---- dialogs */
 .row-actions { margin: 0; gap: var(--space-2); justify-content: flex-end; }

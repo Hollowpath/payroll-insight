@@ -42,6 +42,23 @@ function breakdownLabel(serverLabel: string): string {
   return serverLabel.startsWith('Sample explanation') ? 'Based on your saved payslip' : serverLabel;
 }
 
+/**
+ * One cited figure with where it came from: a link to this payslip, or, for the earlier month, to that month's own payslip and to the
+ * comparison of the two months. Only the caller's own payslip routes are followed (see payslipLink); anything else is plain text.
+ */
+function EvidenceItem({ e, runId }: { e: ExplanationEvidence; runId: string }) {
+  const followable = payslipLink(e.link, runId);
+  const other = followable ? /^\/payslips\?payslip=([0-9a-fA-F-]{36})$/.exec(e.link)?.[1] : undefined;
+  const earlier = other && other.toLowerCase() !== runId.toLowerCase() ? other : undefined;
+  return (
+    <li>
+      <span>{e.label}: {figure(e)}</span>
+      {followable ? <Link to={e.link}>View in payslip</Link> : null}
+      {earlier ? <Link to={`/payslips/${encodeURIComponent(runId)}/compare/${encodeURIComponent(earlier)}`}>Compare the two months</Link> : null}
+    </li>
+  );
+}
+
 export function PayslipExplanationPage() {
   const { runId = '' } = useParams();
   // A malformed id never reaches the API: it gets the same neutral message as an unavailable payslip. The loader below is keyed by the
@@ -144,21 +161,24 @@ function ExplanationLoader({ runId }: { runId: string }) {
               <button type="button" className="button" onClick={checkAgain}>check again</button>.</p>
           )}
           {problem && <p role="alert" className="state state-error">{problem}</p>}
+          <div className="figure-hero">
+            <div>
+              <span className="label">Your pay for the month</span>
+              <strong className="value">Net pay: {rm(view.netPay)}</strong>
+            </div>
+          </div>
           <dl className="details">
             <div><dt>Pay month</dt><dd>{view.wageMonth}</dd></div>
             <div><dt>Status</dt><dd>{view.status}</dd></div>
           </dl>
           {view.statements && view.statements.length > 0 ? (
             // Server-rendered statements replace the paragraph (their text is that explanation), so it is never shown twice.
-            <ul className="my-4 list-none p-0 [&>li]:mb-3 [&>li]:border-l-4 [&>li]:border-accent [&>li]:py-3 [&>li]:pl-4 [&>li>p]:mb-2 [&>li>p]:text-[1.15rem] [&>li>p]:leading-snug [&>li>p]:font-medium [&>li>ul]:m-0 [&>li>ul]:pl-5 [&>li>ul]:text-ink2 [&>li>ul]:tabular-nums" aria-label="Explanation">
+            <ul className="insight-list" aria-label="Explanation">
               {view.statements.map((st, i) => (
-                <li key={`${st.type}-${i}`}>
+                <li key={`${st.type}-${i}`} className="insight">
                   <p>{st.text}</p>
-                  <ul aria-label="Saved figures cited">
-                    {st.evidence.map((e) => (
-                      <li key={e.id}>{e.label}: {figure(e)}{' '}
-                        {payslipLink(e.link, runId) ? <Link to={e.link}>View in payslip</Link> : null}</li>
-                    ))}
+                  <ul aria-label="Saved figures cited" className="evidence">
+                    {st.evidence.map((e) => <EvidenceItem key={e.id} e={e} runId={runId} />)}
                   </ul>
                 </li>
               ))}
@@ -167,15 +187,12 @@ function ExplanationLoader({ runId }: { runId: string }) {
           {view.insights && view.insights.length > 0 && (
             <section aria-labelledby="insights-h">
               <h2 id="insights-h">What your saved payslip shows</h2>
-              <ul className="my-4 list-none p-0 [&>li]:mb-3 [&>li]:border-l-4 [&>li]:border-rule [&>li]:py-3 [&>li]:pl-4 [&>li>p]:mb-2 [&>li>p]:leading-snug [&>li>ul]:m-0 [&>li>ul]:pl-5 [&>li>ul]:text-ink2 [&>li>ul]:tabular-nums" aria-label="Insights">
+              <ul className="insight-list" aria-label="Insights">
                 {view.insights.map((st, i) => (
-                  <li key={`${st.type}-${i}`}>
+                  <li key={`${st.type}-${i}`} className="insight">
                     <p>{st.text}</p>
-                    <ul aria-label="Saved figures behind this point">
-                      {st.evidence.map((e) => (
-                        <li key={e.id}>{e.label}: {figure(e)}{' '}
-                          {payslipLink(e.link, runId) ? <Link to={e.link}>View in payslip</Link> : null}</li>
-                      ))}
+                    <ul aria-label="Saved figures behind this point" className="evidence">
+                      {st.evidence.map((e) => <EvidenceItem key={e.id} e={e} runId={runId} />)}
                     </ul>
                   </li>
                 ))}
@@ -192,7 +209,6 @@ function ExplanationLoader({ runId }: { runId: string }) {
             {view.deductions.map((l) => <div key={l.code}><dt>{l.label}</dt><dd>{rm(l.amount)}</dd></div>)}
             <div><dt>Total deductions</dt><dd>{rm(view.totalDeductions)}</dd></div>
           </dl>
-          <p className="mt-5 mb-4"><strong className="block text-[clamp(2.25rem,6.5vw,3.4rem)] leading-[1.05] font-bold tracking-[-0.04em] tabular-nums">Net pay: {rm(view.netPay)}</strong></p>
         </>
       )}
       <p><Link to={`/payslips?payslip=${encodeURIComponent(runId)}`} className="back-link">Back to this payslip</Link></p>
