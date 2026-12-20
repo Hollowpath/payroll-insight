@@ -310,16 +310,18 @@ public class PayslipExplanationService {
      */
     List<Choice> validate(Suggestion s, Basis b) {
         if (s == null || s.choices() == null || s.choices().isEmpty() || s.choices().size() > MAX_STATEMENTS) return null;
-        Set<String> applicable = new TreeSet<>();
-        for (ExplanationStatement st : b.insights()) applicable.add(st.type());
+        // What each applicable type may cite is what its statement ACTUALLY cites for this payslip (a type's catalogue lists ids that a given
+        // payslip does not have, such as the SKBBK or the unpaid-days figure), in the statement's own order.
+        Map<String, List<String>> applicable = new LinkedHashMap<>();
+        for (ExplanationStatement st : b.insights()) applicable.put(st.type(), st.evidence().stream().map(EvidenceRef::id).toList());
         Set<String> seen = new TreeSet<>();
         List<Choice> out = new ArrayList<>();
         for (Choice c : s.choices()) {
-            if (c == null || c.type() == null || !applicable.contains(c.type()) || !seen.add(c.type())) return null;
-            List<String> approved = PayslipInsights.EVIDENCE.get(c.type());
-            if (approved == null || c.evidenceIds() == null || c.evidenceIds().isEmpty() || c.evidenceIds().size() > MAX_EVIDENCE_PER_STATEMENT) return null;
+            if (c == null || c.type() == null || !applicable.containsKey(c.type()) || !seen.add(c.type())) return null;
+            List<String> approved = applicable.get(c.type());
+            if ( c.evidenceIds() == null || c.evidenceIds().isEmpty() || c.evidenceIds().size() > MAX_EVIDENCE_PER_STATEMENT) return null;
             for (String id : c.evidenceIds()) if (id == null || !approved.contains(id)) return null;
-            if (!c.evidenceIds().contains(approved.get(0))) return null;                                          // the headline is required
+            if (!c.evidenceIds().contains(PayslipInsights.EVIDENCE.get(c.type()).get(0))) return null;           // the headline is required
             out.add(new Choice(c.type(), approved.stream().filter(c.evidenceIds()::contains).toList()));
         }
         return out;

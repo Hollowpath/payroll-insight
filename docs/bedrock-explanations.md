@@ -10,10 +10,12 @@ calendar days rounded half-up; overtime = the once-rounded-up sum; PCB equals th
 and logged. The wording states saved figures and relations the calculator defines; it never states a cause of a change (the comparison ends "These
 figures do not record why they changed.").
 
+A cited figure links to the payslip it comes from: this month's figures to this payslip, the previous month's net pay in a comparison to that month's own payslip. What a model may select for a type is only what that type's statement actually cites for this payslip (not the type's whole catalogue), so an id the payslip does not have (EIS when exempt, SKBBK when zero, overtime when none) is rejected.
+
 Every cited value has a `unit`: `MYR` (money), `DAYS`, `MINUTES` or `COUNT`; a day count or minutes is never rendered as money.
 
 **What the provider receives:** only the month, the insight types that apply and fixed evidence ids. **No amount, day count or other figure is sent**
-(`Evidence.amount` is null). The model only orders the points; the server renders every word and number. Results stored before this change (the three
+(`Evidence.amount` is null). The AI action only asks the model to choose which of the existing points to show first; it writes nothing new. The model only orders the points; the server renders every word and number. Results stored before this change (the three
 composition types) validate and render exactly as before, with the insights beside them; the access rule is unchanged (an employee reads only their
 own Paid payslip).
 

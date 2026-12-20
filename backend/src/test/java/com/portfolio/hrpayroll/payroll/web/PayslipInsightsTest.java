@@ -28,6 +28,7 @@ import org.junit.jupiter.api.Test;
  */
 class PayslipInsightsTest {
     static final UUID RUN = UUID.fromString("11111111-2222-4333-8444-555555555555");
+    static final UUID PREV_RUN = UUID.fromString("99999999-8888-4777-8666-555555555555");
     static final String LINK = "/payslips?payslip=" + RUN;
 
     static OwnPayslipView slip(String month, String basic, String ot, String gross, String epf, String socso, String skbbk, String eis, String pcb,
@@ -52,6 +53,12 @@ class PayslipInsightsTest {
     }
 
     static OwnPayslipView februarySlip() {
+        OwnPayslipView v = februaryValues();
+        return new OwnPayslipView(PREV_RUN, v.wageMonth(), v.actualPaymentDate(), v.employerName(), v.employeeNo(), v.fullName(), v.identitySuffix(), v.dayCounts(),
+                v.earnings(), v.deductions(), v.totalDeductions(), v.netPay(), v.employerContributionsInformational());
+    }
+
+    private static OwnPayslipView februaryValues() {
         return slip("2026-02", "4000.00", "0.00", "4000.00", "440.00", "19.75", "0.00", "7.90", "150.00", "617.65", "3382.35");
     }
 
@@ -121,7 +128,8 @@ class PayslipInsightsTest {
                 String expected = id.startsWith("days.") ? PayslipInsights.DAYS : id.equals("ot.minutes") ? PayslipInsights.MINUTES
                         : id.equals("ot.entries") ? PayslipInsights.COUNT : PayslipInsights.MYR;
                 assertThat(e.unit()).as(id).isEqualTo(expected);
-                assertThat(e.link()).isEqualTo(LINK);
+                // The earlier month's figure links to the earlier month's own payslip; everything else to this one.
+                assertThat(e.link()).isEqualTo(id.equals("prev.net") ? "/payslips?payslip=" + PREV_RUN : LINK);
                 assertThat(PayslipInsights.EVIDENCE.get(s.type())).as("%s may cite %s", s.type(), id).contains(id);
                 assertThat(e.amount()).matches(expected.equals(PayslipInsights.MYR) ? "-?\\d+\\.\\d\\d|\\+\\d+\\.\\d\\d" : "\\d+");     // a day count is a whole number, money has two places
             }

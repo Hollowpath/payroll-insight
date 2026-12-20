@@ -114,6 +114,28 @@ class PayslipExplanationServiceTest {
     }
 
     @Test
+    void anIdThatIsInTheTypesCatalogueButNotInThisPayslipsStatementIsRejected() {
+        // EIS exempt and no SKBBK: the contribution statement for THIS payslip does not cite ded.eis or ded.skbbk, though the type's catalogue lists both.
+        OwnPayslipView p = PayslipInsightsTest.slip("2026-03", "7000.00", "0.00", "7000.00", "770.00", "29.75", "0.00", "0.00", "300.00", "1099.75", "5900.25");
+        p.deductions().put("eisExempt", true);
+        PayslipInsights.Detail d = new PayslipInsights.Detail(31, 31, 22, 22, 0, 0, 0, 0, new java.math.BigDecimal("7000.00"), 31, new java.math.BigDecimal("7000.00"),
+                new java.math.BigDecimal("0.00"), 0, new java.math.BigDecimal("0.00"), List.of(), new java.math.BigDecimal("7000.00"), new java.math.BigDecimal("7000.00"),
+                new java.math.BigDecimal("6000.00"), true, null);
+        PayslipExplanationService.Basis basis = new PayslipExplanationService.Basis(p, PayslipExplanationService.facts(p), PayslipInsights.build(p, d, null, "/x"));
+        List<String> cited = basis.insights().stream().filter(x -> x.type().equals("CONTRIBUTION_BASIS")).findFirst().orElseThrow().evidence().stream()
+                .map(PayrollManagementViews.EvidenceRef::id).toList();
+        assertThat(cited).doesNotContain("ded.eis", "ded.skbbk");
+        assertThat(PayslipInsights.EVIDENCE.get("CONTRIBUTION_BASIS")).contains("ded.eis", "ded.skbbk");
+        assertThat(service.validate(pick(new Choice("CONTRIBUTION_BASIS", List.of("wage.epf", "ded.eis"))), basis)).isNull();
+        assertThat(service.validate(pick(new Choice("CONTRIBUTION_BASIS", List.of("wage.epf", "ded.skbbk"))), basis)).isNull();
+        assertThat(service.validate(pick(new Choice("CONTRIBUTION_BASIS", List.of("wage.epf", "ded.epf"))), basis)).containsExactly(new Choice("CONTRIBUTION_BASIS", List.of("wage.epf", "ded.epf")));
+        // A type that does not apply to this payslip (no overtime, no proration) is refused outright.
+        assertThat(service.validate(pick(new Choice("OVERTIME_SUMMARY", List.of("ot.minutes"))), basis)).isNull();
+        // And the provider is offered exactly the ids the statements cite, nothing the payslip lacks.
+        assertThat(PayslipExplanationService.input(basis).evidence()).extracting(ExplanationProvider.Evidence::id).doesNotContain("ded.eis", "ded.skbbk", "ot.minutes");
+    }
+
+    @Test
     void theModelsOrderComesFirstAndEveryOtherStatementStillFollows() {
         OwnPayslipView p = PayslipInsightsTest.slip();
         List<ExplanationStatement> all = PayslipInsights.build(p, PayslipInsightsTest.detail(), PayslipInsightsTest.previous(), "/x");

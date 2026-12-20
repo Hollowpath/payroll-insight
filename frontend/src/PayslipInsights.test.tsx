@@ -73,6 +73,19 @@ describe('the insights on Explain my pay', () => {
     expect(page.querySelector('a[href*="example.invalid"]')).toBeNull();
   });
 
+  it('follows the earlier month\'s own payslip link in a comparison, and no other', async () => {
+    const OTHER = '9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d';
+    const page = await show({ ...view, insights: [{ type: 'MONTH_COMPARISON', text: 'Net pay is RM 3040.49.', evidence: [
+      ev({ id: 'total.net', label: 'Net pay in 2026-03', amount: '3040.49', unit: 'MYR' }),
+      ev({ id: 'prev.net', label: 'Net pay in 2026-02', amount: '3382.35', unit: 'MYR', link: `/payslips?payslip=${OTHER}` }),
+      ev({ id: 'x', label: 'Elsewhere', amount: '1.00', unit: 'MYR', link: '/employees' }),
+    ] }] });
+    const cited = await within(page).findByRole('list', { name: 'Saved figures behind this point' });
+    const links = within(cited).getAllByRole('link', { name: 'View in payslip' });
+    expect(links.map((l) => l.getAttribute('href'))).toEqual([link, `/payslips?payslip=${OTHER}`]);
+    expect(within(cited).getByText(/Elsewhere/).closest('li')!.querySelector('a')).toBeNull();
+  });
+
   it('shows no insights section for a response without any (an older server, or nothing to say)', async () => {
     const page = await show({ ...view, insights: undefined });
     await within(page).findByText('Saved earnings');

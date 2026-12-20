@@ -316,7 +316,7 @@ final class PayslipInsights {
         t.append(' ').append(NO_CAUSE);
         List<EvidenceRef> refs = List.of(
                 ref("total.net", "Net pay in " + p.wageMonth(), plain(net), MYR, link),
-                ref("prev.net", "Net pay in " + prev.view().wageMonth(), plain(before), MYR, link),
+                ref("prev.net", "Net pay in " + prev.view().wageMonth(), plain(before), MYR, "/payslips?payslip=" + prev.view().runId()),   // the earlier month's own payslip
                 ref("cmp.netChange", "Change in net pay", PayslipChangeComparison.signed(change), MYR, link));
         return Optional.of(new ExplanationStatement(MONTH_COMPARISON, t.toString(), refs));
     }

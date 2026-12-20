@@ -30,7 +30,8 @@ export function figure(e: ExplanationEvidence): string {
 }
 
 /** A server-resolved evidence link is followed only if it is exactly this payslip's existing authorized route; anything else is shown as text. */
-const payslipLink = (link: string, runId: string) => link === `/payslips?payslip=${encodeURIComponent(runId)}`;
+/** Only a link to one of the caller's own payslip routes is followed: this payslip, or (for a comparison) the earlier month's, which the server names the same way. */
+const payslipLink = (link: string, runId: string) => link === `/payslips?payslip=${encodeURIComponent(runId)}` || /^\/payslips\?payslip=[0-9a-fA-F-]{36}$/.test(link);
 
 /**
  * The one guided question for one Paid payslip: "Explain my pay". Wording from the saved revision, read-only. By default no AI model is called; when the server includes accepted `statements`, they are shown with their evidence.
@@ -132,7 +133,7 @@ function ExplanationLoader({ runId }: { runId: string }) {
           {view.jobState === 'NOT_REQUESTED' && (
             <p className="flex flex-wrap items-center gap-x-3 gap-y-2">
               <button type="button" className="button primary" onClick={ask} disabled={asking}>{asking ? 'Requesting…' : 'Get an AI-assisted explanation'}</button>
-              {' '}<span className="muted">The saved breakdown below is already available. This adds a short explanation chosen from your saved figures.</span>
+              {' '}<span className="muted">The saved breakdown and the points below are already available without an AI model. This only asks an AI model to choose which of those existing points to show first; it writes nothing new and is sent no amounts.</span>
             </p>
           )}
           {queued && !gaveUp && !problem && (
