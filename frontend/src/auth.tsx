@@ -168,6 +168,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
     const events = ['keydown', 'pointerdown', 'wheel', 'touchstart'] as const;
     events.forEach((e) => window.addEventListener(e, used, { passive: true }));
+    tick();      // read the end times now, so a page opened close to an end warns at once instead of one poll later
     const timer = setInterval(tick, sessionTiming.pollMs);
     return () => {
       live = false;

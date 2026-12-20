@@ -58,6 +58,17 @@ describe('the warnings before a session ends', () => {
     expect(calls.some((c) => c.key === 'POST /api/auth/activity')).toBe(false);          // polling alone is never activity
   });
 
+  it('warns on the first read rather than one poll later, keeps the announced text still, and sits in the sticky header', async () => {
+    Object.assign(sessionTiming, { pollMs: 600_000 });                  // far longer than the test: only the immediate read can show the warning
+    mockApi({ ...base, 'GET /api/auth/session': timing(2, 400) });
+    open();
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent(/inactive/i);
+    expect(alert.closest('header')).not.toBeNull();                      // the header is sticky, so the warning stays in view while the page scrolls
+    expect(alert).not.toHaveTextContent(/ left/);                     // the ticking countdown is not part of the live region ...
+    expect(screen.getByText(/^\d+:\d\d left$/)).toHaveAttribute('aria-hidden', 'true');   // ... it is shown beside it, hidden from assistive technology
+  });
+
   it('warns before the inactivity end, and Stay signed in records activity and clears the warning', async () => {
     let stayed = false;
     const calls = mockApi({

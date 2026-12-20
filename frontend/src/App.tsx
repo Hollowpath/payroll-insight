@@ -187,8 +187,8 @@ function Shell() {
             </div>
           </div>
         </div>
+        <SessionWarningBanner />
       </header>
-      <SessionWarningBanner />
       {logoutError && (
         <p role="alert" className="state state-error" style={{ margin: 0, textAlign: 'center' }}>
           {logoutError}
