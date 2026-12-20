@@ -106,7 +106,7 @@ function JurisdictionForm({ employeeId, onDone }: { employeeId: string; onDone: 
   );
 }
 
-function JurisdictionPanel({ load, employeeId, canEdit }: { load: () => Promise<JurisdictionView>; employeeId?: string; canEdit: boolean }) {
+function JurisdictionPanel({ load, employeeId, canEdit, onChanged }: { load: () => Promise<JurisdictionView>; employeeId?: string; canEdit: boolean; onChanged?: () => void }) {
   const { data, error, loading, reload } = useLoad(load, [employeeId]);
   return (
     <section aria-labelledby="jur-h">
@@ -142,7 +142,7 @@ function JurisdictionPanel({ load, employeeId, canEdit }: { load: () => Promise<
           {!canEdit && <p className="muted">Read-only. Only the Admin can declare a work jurisdiction.</p>}
         </>
       )}
-      {canEdit && employeeId && <JurisdictionForm employeeId={employeeId} onDone={reload} />}
+      {canEdit && employeeId && <JurisdictionForm employeeId={employeeId} onDone={() => { reload(); onChanged?.(); }} />}
     </section>
   );
 }
@@ -207,7 +207,7 @@ function TaxEntryList({ entry }: { entry: TaxProfileEntry }) {
   );
 }
 
-function TaxPanel({ load, employeeId, canEdit }: { load: () => Promise<TaxProfileView>; employeeId?: string; canEdit: boolean }) {
+function TaxPanel({ load, employeeId, canEdit, onChanged }: { load: () => Promise<TaxProfileView>; employeeId?: string; canEdit: boolean; onChanged?: () => void }) {
   const { data, error, loading, reload } = useLoad(load, [employeeId]);
   return (
     <section aria-labelledby="tax-h">
@@ -242,7 +242,7 @@ function TaxPanel({ load, employeeId, canEdit }: { load: () => Promise<TaxProfil
           {!canEdit && <p className="muted">Read-only. Only the Admin can record a tax declaration.</p>}
         </>
       )}
-      {canEdit && employeeId && <TaxForm employeeId={employeeId} onDone={reload} />}
+      {canEdit && employeeId && <TaxForm employeeId={employeeId} onDone={() => { reload(); onChanged?.(); }} />}
     </section>
   );
 }
@@ -328,7 +328,7 @@ function ActSummary({ view }: { view: ContributionActView }) {
   );
 }
 
-function ContributionPanel({ load, employeeId, canEdit }: { load: () => Promise<ContributionHistoryView>; employeeId?: string; canEdit: boolean }) {
+function ContributionPanel({ load, employeeId, canEdit, onChanged }: { load: () => Promise<ContributionHistoryView>; employeeId?: string; canEdit: boolean; onChanged?: () => void }) {
   const { data, error, loading, reload } = useLoad(load, [employeeId]);
   return (
     <section aria-labelledby="con-h">
@@ -341,18 +341,18 @@ function ContributionPanel({ load, employeeId, canEdit }: { load: () => Promise<
           {!canEdit && <p className="muted">Read-only. Only the Admin can declare a contribution history.</p>}
         </>
       )}
-      {canEdit && employeeId && <ContributionForm employeeId={employeeId} onDone={reload} />}
+      {canEdit && employeeId && <ContributionForm employeeId={employeeId} onDone={() => { reload(); onChanged?.(); }} />}
     </section>
   );
 }
 
 /** Admin (canEdit) or Payroll Officer (read-only) looking at one employee's declarations. */
-export function PayrollDeclarationsSection({ employeeId, canEdit }: { employeeId: string; canEdit: boolean }) {
+export function PayrollDeclarationsSection({ employeeId, canEdit, onChanged }: { employeeId: string; canEdit: boolean; onChanged?: () => void }) {
   return (
     <>
-      <JurisdictionPanel load={() => api.jurisdiction(employeeId)} employeeId={employeeId} canEdit={canEdit} />
-      <TaxPanel load={() => api.taxProfile(employeeId)} employeeId={employeeId} canEdit={canEdit} />
-      <ContributionPanel load={() => api.contributionHistory(employeeId)} employeeId={employeeId} canEdit={canEdit} />
+      <JurisdictionPanel load={() => api.jurisdiction(employeeId)} employeeId={employeeId} canEdit={canEdit} onChanged={onChanged} />
+      <TaxPanel load={() => api.taxProfile(employeeId)} employeeId={employeeId} canEdit={canEdit} onChanged={onChanged} />
+      <ContributionPanel load={() => api.contributionHistory(employeeId)} employeeId={employeeId} canEdit={canEdit} onChanged={onChanged} />
     </>
   );
 }

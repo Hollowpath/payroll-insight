@@ -29,7 +29,8 @@ const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : nul
  * suspended or revoked, suspend and reinstate it (reversible), or revoke it (permanent). The last working day is a separate fact on the employee record and never changes access. No address, provider
  * identity or password is shown here: the person chooses their own password from the provider's invitation message.
  */
-export function EmployeeAccessSection({ employeeId }: { employeeId: string }) {
+/** `onChanged` runs after every action settles (success or failure: the server audits both), so the audit history can refresh. */
+export function EmployeeAccessSection({ employeeId, onChanged }: { employeeId: string; onChanged?: () => void }) {
   const { data, error, loading, reload } = useLoad(() => api.employeeAccess(employeeId), [employeeId]);
   const [override, setOverride] = useState<EmployeeAccess | null>(null);
   const [busy, setBusy] = useState(false);
@@ -56,6 +57,7 @@ export function EmployeeAccessSection({ employeeId }: { employeeId: string }) {
       setOverride(null);
     } finally {
       setBusy(false);
+      onChanged?.();
     }
   }
 
@@ -71,6 +73,7 @@ export function EmployeeAccessSection({ employeeId }: { employeeId: string }) {
       setProblem(err instanceof ApiError ? err.message : 'The invitation could not be cancelled.');
     } finally {
       setBusy(false);
+      onChanged?.();
     }
   }
 
@@ -106,6 +109,7 @@ export function EmployeeAccessSection({ employeeId }: { employeeId: string }) {
       setProblem(err instanceof ApiError ? err.message : modeText[mode].failed);
     } finally {
       setBusy(false);
+      onChanged?.();
     }
   }
 
@@ -120,6 +124,7 @@ export function EmployeeAccessSection({ employeeId }: { employeeId: string }) {
       setProblem(err instanceof ApiError ? err.message : failed);
     } finally {
       setBusy(false);
+      onChanged?.();
     }
   }
 

@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { ApiError } from './api';
 import type { Dependants, MaritalStatus, PayrollSupport, Role, TaxResidency } from './types';
 
@@ -64,15 +64,30 @@ export function Empty({ children }: { children: ReactNode }) {
 }
 
 /** Loads data once (and on demand) and exposes the three states every screen has to handle. */
+/**
+ * Loads data for the given deps. `loading` is true only while there is nothing to show yet (the first load, or after the deps
+ * changed). A {@link reload} with the same deps keeps the current data on screen and sets `refreshing` instead, so a refresh never
+ * unmounts the content (and with it any unsaved input or visible message inside it). Each run supersedes the previous one: a slower,
+ * older response can never replace a newer one (its effect was cleaned up and its result is dropped).
+ */
 export function useLoad<T>(loader: () => Promise<T>, deps: unknown[]) {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [tick, setTick] = useState(0);
+  const loadedDeps = useRef<unknown[] | null>(null);
 
   useEffect(() => {
     let cancelled = false;
-    setLoading(true);
+    const same = loadedDeps.current !== null && loadedDeps.current.length === deps.length && loadedDeps.current.every((d, i) => Object.is(d, deps[i]));
+    loadedDeps.current = deps;
+    if (same) {
+      setRefreshing(true);
+    } else {
+      setData(null);
+      setLoading(true);
+    }
     setError(null);
     loader()
       .then((result) => {
@@ -82,7 +97,10 @@ export function useLoad<T>(loader: () => Promise<T>, deps: unknown[]) {
         if (!cancelled) setError(e);
       })
       .finally(() => {
-        if (!cancelled) setLoading(false);
+        if (!cancelled) {
+          setLoading(false);
+          setRefreshing(false);
+        }
       });
     return () => {
       cancelled = true;
@@ -90,7 +108,7 @@ export function useLoad<T>(loader: () => Promise<T>, deps: unknown[]) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [...deps, tick]);
 
-  return { data, error, loading, reload: () => setTick((t) => t + 1) };
+  return { data, error, loading, refreshing, reload: () => setTick((t) => t + 1) };
 }
 
 export function Field(props: {
