@@ -1,4 +1,6 @@
-import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
+import { Wordmark } from './Brand';
+import { Fragment, useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { ApiError } from './api';
 import type { Dependants, MaritalStatus, PayrollSupport, Role, TaxResidency } from './types';
 
@@ -154,5 +156,81 @@ export function DefinitionList({ items, className }: { items: [string, ReactNode
         </div>
       ))}
     </dl>
+  );
+}
+
+/** The sign-in, refusal and loading screens: a centred card with the Payroll Insight mark above its heading. */
+export function AuthFrame({ children }: { children: ReactNode }) {
+  return (
+    <main className="auth-page">
+      <div className="card narrow">
+        <div className="auth-brand" aria-hidden="true"><Wordmark /></div>
+        {children}
+      </div>
+    </main>
+  );
+}
+
+const FOCUSABLE = 'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';
+
+/**
+ * A modal dialog. While it is mounted: focus moves into it and Tab / Shift+Tab stay inside it, Escape and a click on the backdrop close it,
+ * and when it unmounts focus returns to the control that opened it (when that control is still on the page). The page behind is hidden from
+ * assistive technology. Render it only while it is open.
+ */
+export function Dialog({ title, onClose, children, role = 'dialog', describedBy }: {
+  title: string;
+  onClose: () => void;
+  children: ReactNode;
+  role?: 'dialog' | 'alertdialog';
+  describedBy?: string;
+}) {
+  const box = useRef<HTMLDivElement>(null);
+  const titleId = useId();
+  const close = useRef(onClose);
+  close.current = onClose;
+  useEffect(() => {
+    const opener = document.activeElement as HTMLElement | null;
+    const root = box.current;
+    const siblings = root?.parentElement?.parentElement ? [...root.parentElement.parentElement.children].filter((n) => n !== root.parentElement) : [];
+    siblings.forEach((n) => n.setAttribute('aria-hidden', 'true'));
+    // First field or button inside the dialog; the dialog itself when it holds nothing focusable.
+    const first = root?.querySelector<HTMLElement>('input:not([type=hidden]), select, textarea') ?? root?.querySelector<HTMLElement>(FOCUSABLE);
+    (first ?? root)?.focus();
+    return () => {
+      siblings.forEach((n) => n.removeAttribute('aria-hidden'));
+      if (opener && document.contains(opener)) opener.focus();
+    };
+  }, []);
+  function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {
+    if (e.key === 'Escape') {
+      e.stopPropagation();
+      close.current();
+      return;
+    }
+    if (e.key !== 'Tab' || !box.current) return;
+    const items = [...box.current.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((n) => !n.hidden && n.getAttribute('aria-hidden') !== 'true');
+    if (items.length === 0) {
+      e.preventDefault();
+      return;
+    }
+    const firstEl = items[0];
+    const lastEl = items[items.length - 1];
+    if (e.shiftKey && (document.activeElement === firstEl || document.activeElement === box.current)) {
+      e.preventDefault();
+      lastEl.focus();
+    } else if (!e.shiftKey && document.activeElement === lastEl) {
+      e.preventDefault();
+      firstEl.focus();
+    }
+  }
+  return createPortal(
+    <div className="dialog-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) close.current(); }}>
+      <div ref={box} className="dialog" role={role} aria-modal="true" aria-labelledby={titleId} aria-describedby={describedBy} tabIndex={-1} onKeyDown={onKeyDown}>
+        <h2 id={titleId}>{title}</h2>
+        {children}
+      </div>
+    </div>,
+    document.body,
   );
 }

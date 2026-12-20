@@ -3,7 +3,7 @@ import { useState, type FormEvent } from 'react';
 import { Navigate } from 'react-router-dom';
 import { ApiError } from '../api';
 import { useAuth } from '../auth';
-import { Field } from '../components';
+import { Field, AuthFrame } from '../components';
 import { AuthLoading, AuthUnavailable } from './SignInScreens';
 
 export function LoginPage() {
@@ -20,7 +20,7 @@ export function LoginPage() {
   if (status === 'error') return <AuthUnavailable />;
   if (status === 'hosted') {
     return (
-      <main className="card narrow">
+      <AuthFrame>
         <h1>Sign in</h1>
         {notice && (
           <p role="status" className="state">
@@ -33,7 +33,7 @@ export function LoginPage() {
           <p><strong>Forgot your password?</strong> Choose that option on the next screen.</p>
           <p>{RESET_SIGN_IN_HELP}</p>
         </div>
-      </main>
+      </AuthFrame>
     );
   }
 
@@ -55,7 +55,7 @@ export function LoginPage() {
   }
 
   return (
-    <main className="card narrow">
+    <AuthFrame>
       <h1>Sign in</h1>
       <p className="muted">
         Local demonstration with synthetic accounts only. There is no sign-up, invitation or password email.
@@ -83,6 +83,6 @@ export function LoginPage() {
           {submitting ? 'Signing in…' : 'Sign in'}
         </button>
       </form>
-    </main>
+    </AuthFrame>
   );
 }

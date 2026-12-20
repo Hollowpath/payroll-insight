@@ -1,12 +1,13 @@
 import { Link } from 'react-router-dom';
 import { useAuth } from '../auth';
+import { AuthFrame } from '../components';
 
 /** Shown while the backend is asked how users sign in. */
 export function AuthLoading() {
   return (
-    <main className="card narrow">
+    <AuthFrame>
       <p role="status" className="state">Loading…</p>
-    </main>
+    </AuthFrame>
   );
 }
 
@@ -14,11 +15,11 @@ export function AuthLoading() {
 export function AuthUnavailable() {
   const { retry } = useAuth();
   return (
-    <main className="card narrow">
+    <AuthFrame>
       <h1>Sign-in unavailable</h1>
       <p role="alert" className="state state-error">We could not reach the sign-in service. Please try again.</p>
       <button type="button" className="button primary" onClick={retry}>Try again</button>
-    </main>
+    </AuthFrame>
   );
 }
 
@@ -29,7 +30,7 @@ export function AuthUnavailable() {
 export function SignInRefused({ kind }: { kind: 'not-authorized' | 'error' }) {
   const { status, startHostedSignIn } = useAuth();
   return (
-    <main className="card narrow">
+    <AuthFrame>
       <h1>{kind === 'not-authorized' ? 'Not authorized' : 'Sign-in failed'}</h1>
       <p role="alert" className="state state-error">
         {kind === 'not-authorized'
@@ -41,6 +42,6 @@ export function SignInRefused({ kind }: { kind: 'not-authorized' | 'error' }) {
       ) : (
         <Link to="/login" className="button">Back to sign in</Link>
       )}
-    </main>
+    </AuthFrame>
   );
 }

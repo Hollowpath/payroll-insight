@@ -7,8 +7,7 @@ export function ThemeToggle() {
   const toDark = theme === 'light';
   const Icon = toDark ? MoonIcon : SunIcon;
   return (
-    <button type="button" onClick={toggle} aria-label={toDark ? 'Switch to dark mode' : 'Switch to light mode'}
-            className="inline-flex size-11 cursor-pointer items-center justify-center rounded-xs border-2 border-ink bg-transparent text-ink hover:bg-wash">
+    <button type="button" onClick={toggle} aria-label={toDark ? 'Switch to dark mode' : 'Switch to light mode'} className="icon-button">
       <Icon className="size-6" aria-hidden="true" />
     </button>
   );

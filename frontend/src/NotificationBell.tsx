@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { BellIcon } from '@heroicons/react/24/outline';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { announceOverlay, useCloseOnOtherOverlay } from './overlay';
 import { ApiError, api } from './api';
 import type { NotificationItem, NotificationList } from './types';
 
@@ -43,6 +44,21 @@ export function NotificationBell() {
   const [loading, setLoading] = useState(false);
   const [opening, setOpening] = useState<string | null>(null);
   const navigate = useNavigate();
+  const root = useRef<HTMLDivElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  const { pathname } = useLocation();
+  const close = useCallback(() => setOpen(false), []);
+  useEffect(close, [pathname, close]);
+  useCloseOnOtherOverlay('notifications', close);
+  // A click outside the panel closes it, as does Escape (focus returns to the bell). Opening the navigation sheet closes it too.
+  useEffect(() => {
+    if (!open) return undefined;
+    const outside = (e: MouseEvent) => {
+      if (root.current && !root.current.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener('mousedown', outside);
+    return () => document.removeEventListener('mousedown', outside);
+  }, [open]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -95,33 +111,42 @@ export function NotificationBell() {
 
   const unread = data?.unreadCount ?? 0;
   return (
-    <div className="bell">
-      <button type="button" className="relative inline-flex size-11 cursor-pointer items-center justify-center rounded-xs border-2 border-ink bg-transparent text-ink hover:bg-wash" aria-expanded={open} aria-controls="notification-panel"
+    <div className="bell" ref={root} onKeyDown={(e) => {
+      if (e.key === 'Escape' && open) {
+        e.stopPropagation();
+        setOpen(false);
+        button.current?.focus();
+      }
+    }}>
+      <button type="button" ref={button} className="icon-button" aria-expanded={open} aria-controls="notification-panel"
               aria-label={unread > 0 ? `Notifications, ${unread} unread` : 'Notifications'}
               onClick={() => {
                 const next = !open;
                 setOpen(next);
-                if (next) void load();
+                if (next) {
+                  announceOverlay('notifications');
+                  void load();
+                }
               }}>
         <BellIcon className="size-6" aria-hidden="true" />
-        {unread > 0 && <span aria-hidden="true" className="absolute -top-2 -right-2 grid h-5 min-w-5 place-items-center rounded-xs bg-accent px-1 text-xs leading-none font-bold text-on-accent">{unread}</span>}
+        {unread > 0 && <span aria-hidden="true" className="icon-badge">{unread}</span>}
       </button>
       {open && (
-        <div id="notification-panel" className="card" role="region" aria-label="Notifications">
+        <div id="notification-panel" className="panel" role="region" aria-label="Notifications">
           {loading && !data && <p role="status" className="muted">Loading…</p>}
           {failure && <p role="alert" className="field-error">{failure}</p>}
-          {data && data.notifications.length === 0 && <p className="muted">You have no notifications.</p>}
+          {data && data.notifications.length === 0 && <p className="muted"><strong>You have no notifications.</strong> New leave, overtime, payroll and payslip events appear here.</p>}
           {data && data.notifications.length > 0 && (
-            <ul className="audit">
+            <ul className="notice-list">
               {data.notifications.map((n) => (
                 <li key={n.id} className={n.readAt ? undefined : 'font-bold'}>
                   <span>{describe(n)}</span>
                   <span className="mt-1 block text-sm text-ink2">{new Date(n.createdAt).toLocaleString('en-MY', { dateStyle: 'medium', timeStyle: 'short' })}</span>
                   <span className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2">
                     {LINKABLE.has(n.linkPath) && (
-                      <Link to={n.linkPath} onClick={(e) => { e.preventDefault(); void openNotification(n); }}>Open</Link>
+                      <Link to={n.linkPath} className="link-button" onClick={(e) => { e.preventDefault(); void openNotification(n); }}>Open</Link>
                     )}
-                    {!n.readAt && <button type="button" className="min-h-8 cursor-pointer rounded-xs border-0 bg-transparent px-1.5 py-0.5 text-sm font-medium text-ink2 underline underline-offset-2 hover:bg-wash hover:text-accent-hover" onClick={() => void markRead(n)}>Mark read</button>}
+                    {!n.readAt && <button type="button" className="link-button" onClick={() => void markRead(n)}>Mark read</button>}
                     {n.readAt && <span className="text-ink2">Read</span>}
                   </span>
                 </li>

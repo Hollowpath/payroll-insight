@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { Bars3Icon, XMarkIcon } from '@heroicons/react/24/outline';
 import { Link, NavLink, Navigate, Outlet, Route, Routes, useLocation } from 'react-router-dom';
 import { api } from './api';
 import { useAuth } from './auth';
@@ -19,6 +20,8 @@ import { OvertimePage } from './pages/OvertimePage';
 import { AccountMenu } from './AccountMenu';
 import { NotificationBell } from './NotificationBell';
 import { ThemeToggle } from './ThemeToggle';
+import { Wordmark } from './Brand';
+import { announceOverlay, useCloseOnOtherOverlay, useMediaQuery } from './overlay';
 import { CompanyPayrollPage } from './pages/CompanyPayrollPage';
 import { PayrollEmployeePage } from './pages/PayrollEmployeePage';
 import { PayrollPage } from './pages/PayrollPage';
@@ -70,10 +73,10 @@ function NavItems({ role }: { role: Role }) {
   return (
     <>
       {navFor(role).map((item) => (
-        <NavLink key={item.to} to={item.to} end className="inline-flex items-center gap-2 border-b-[3px] border-transparent pt-3 pb-2 text-[0.95rem] text-ink no-underline hover:border-rule hover:text-ink aria-[current=page]:border-accent aria-[current=page]:text-accent max-[56rem]:border-b max-[56rem]:border-rule-soft max-[56rem]:py-2.5 max-[56rem]:aria-[current=page]:border-accent">
+        <NavLink key={item.to} to={item.to} end className="nav-link">
           {item.label}
           {item.to === '/approvals' && count != null && count > 0 && (
-            <span className="badge ml-2 border-accent bg-accent font-bold text-on-accent" aria-label={`${count} pending`}> {count}</span>
+            <span className="nav-count" aria-label={`${count} pending`}> {count}</span>
           )}
         </NavLink>
       ))}
@@ -117,8 +120,22 @@ function Shell() {
   // Narrow screens show the navigation behind a Menu disclosure; it closes after any navigation and on Escape.
   const [menuOpen, setMenuOpen] = useState(false);
   const menuButton = useRef<HTMLButtonElement>(null);
+  const header = useRef<HTMLElement>(null);
   const { pathname } = useLocation();
   useEffect(() => setMenuOpen(false), [pathname]);
+  // The navigation collapses behind the Menu button when its items would not fit: the Administrator has eight, the Payroll Officer seven, the Employee four.
+  const role = user?.role;
+  const compact = useMediaQuery(`(width < ${role === 'ADMIN' ? 64 : role === 'PAYROLL_OFFICER' ? 52 : 40}rem)`);
+  const closeMenu = useCallback(() => setMenuOpen(false), []);
+  useCloseOnOtherOverlay('menu', closeMenu);
+  useEffect(() => {
+    if (!menuOpen) return undefined;
+    const outside = (e: MouseEvent) => {
+      if (header.current && !header.current.contains(e.target as Node)) setMenuOpen(false);
+    };
+    document.addEventListener('mousedown', outside);
+    return () => document.removeEventListener('mousedown', outside);
+  }, [menuOpen]);
   // Wait for the backend's answer before deciding anything: a protected URL opened directly must not flash a redirect, and a failed
   // discovery shows a retry rather than a sign-in form.
   if (status === 'loading') return <AuthLoading />;
@@ -129,32 +146,46 @@ function Shell() {
   return (
     <ApprovalsCountProvider>
       {status === 'local' && <DemoTimeBanner />}
-      <header className="sticky top-0 z-40 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 border-b-2 border-ink bg-paper px-[max(var(--gutter),calc((100%-var(--page-max))/2))] max-[56rem]:max-h-dvh max-[56rem]:overflow-y-auto max-[56rem]:pt-1" onKeyDown={(e) => {
+      <header className="shell-header" data-compact={compact ? '' : undefined} data-open={compact && menuOpen ? '' : undefined} ref={header} onKeyDown={(e) => {
         if (e.key === 'Escape' && menuOpen) {
           setMenuOpen(false);
           menuButton.current?.focus();
         }
+      }} onBlur={(e) => {
+        // Keyboard focus leaving the open sheet closes it (a click outside is handled by the document listener below).
+        if (compact && menuOpen && e.relatedTarget && !e.currentTarget.contains(e.relatedTarget as Node)) setMenuOpen(false);
       }}>
-        <Link to="/" className="col-start-1 row-start-1 mt-3.5 mb-2.5 text-lg font-bold tracking-tight text-ink no-underline hover:text-ink">
-          HR &amp; Payroll {status === 'local' && <span className="ml-2 text-xs font-medium tracking-wider whitespace-nowrap text-ink2 uppercase">(local demo)</span>}
-        </Link>
-        <button type="button" ref={menuButton} className="col-start-2 row-start-1 hidden min-h-10 cursor-pointer items-center rounded-xs border-2 border-ink bg-transparent px-4 font-semibold text-ink aria-expanded:bg-wash max-[56rem]:inline-flex" aria-expanded={menuOpen} aria-controls="main-nav" onClick={() => setMenuOpen((o) => !o)}>
-          Menu
-        </button>
-        <nav id="main-nav" aria-label="Main" className={`col-span-2 row-start-2 flex flex-wrap gap-x-7 border-t border-rule-soft max-[56rem]:row-start-3 max-[56rem]:flex-col max-[56rem]:gap-0 ${menuOpen ? '' : 'max-[56rem]:hidden'}`} onClick={(e) => {
-          // Activating any link closes the narrow-screen menu, including the link for the page already open (no route change then).
-          // The links disappear with the menu, so focus moves to the Menu button, which stays visible.
-          if (menuOpen && (e.target as Element).closest('a')) {
-            setMenuOpen(false);
-            menuButton.current?.focus();
-          }
-        }}>
-          <NavItems role={user.role} />
-        </nav>
-        <div className="col-start-2 row-start-1 flex flex-wrap items-center justify-end gap-x-3 gap-y-2 py-1.5 text-sm text-ink2 max-[56rem]:col-span-2 max-[56rem]:col-start-1 max-[56rem]:row-start-2 max-[56rem]:justify-start max-[56rem]:pt-0 max-[56rem]:pb-2.5">
-          <ThemeToggle />
-          <NotificationBell />
-          <AccountMenu name={user.displayName} roleName={roleLabel[user.role]} hasProfile={user.role !== 'ADMIN'} hasLoginEmail={status === 'hosted'} onSignOut={logout} signingOut={loggingOut} />
+        <div className="shell-bar">
+          <Link to="/" className="brand">
+            <Wordmark tag={status === 'local' ? <span className="brand-tag">Local demo</span> : undefined} />
+          </Link>
+          <div className="shell-tools">
+            <ThemeToggle />
+            <NotificationBell />
+          </div>
+          <button type="button" ref={menuButton} className="menu-button" aria-expanded={menuOpen} aria-controls="main-nav" onClick={() => {
+            const next = !menuOpen;
+            setMenuOpen(next);
+            if (next) announceOverlay('menu');
+          }}>
+            {menuOpen ? <XMarkIcon className="size-5" aria-hidden="true" /> : <Bars3Icon className="size-5" aria-hidden="true" />}
+            Menu
+          </button>
+          <div className="shell-sheet">
+            <nav id="main-nav" aria-label="Main" className="shell-nav" onClick={(e) => {
+              // Activating any link closes the narrow-screen menu, including the link for the page already open (no route change then).
+              // The links disappear with the menu, so focus moves to the Menu button, which stays visible.
+              if (menuOpen && (e.target as Element).closest('a')) {
+                setMenuOpen(false);
+                menuButton.current?.focus();
+              }
+            }}>
+              <NavItems role={user.role} />
+            </nav>
+            <div className="shell-account">
+              <AccountMenu name={user.displayName} roleName={roleLabel[user.role]} hasProfile={user.role !== 'ADMIN'} hasLoginEmail={status === 'hosted'} onSignOut={logout} signingOut={loggingOut} inline={compact} />
+            </div>
+          </div>
         </div>
       </header>
       <SessionWarningBanner />
@@ -163,7 +194,7 @@ function Shell() {
           {logoutError}
         </p>
       )}
-      <main className="mx-auto w-full max-w-[calc(var(--page-max)+2*var(--gutter))] px-(--gutter) pt-10 pb-6 max-[56rem]:pt-6 max-[56rem]:pb-4">
+      <main className="mx-auto w-full max-w-[calc(var(--page-max)+2*var(--gutter))] px-(--gutter) pt-8 pb-6 max-[47.99rem]:pt-5 max-[47.99rem]:pb-4">
         <Outlet />
       </main>
       {status === 'local' && (
@@ -182,7 +213,14 @@ function Shell() {
 function OnlyFor({ roles, children }: { roles: Role[]; children: ReactNode }) {
   const { user } = useAuth();
   if (!user || !roles.includes(user.role)) {
-    return <p role="alert" className="state state-error">This page is not available for your role.</p>;
+    return (
+      <section role="alert" className="state state-error access-denied">
+        <h1>Access denied</h1>
+        <p>This page is not available for your role.</p>
+        <p>Use the navigation to reach the pages that are open to you.</p>
+        <Link to="/" className="button">Go to my home page</Link>
+      </section>
+    );
   }
   return <>{children}</>;
 }
@@ -190,7 +228,7 @@ function OnlyFor({ roles, children }: { roles: Role[]; children: ReactNode }) {
 /** Pages that exist only against the hosted identity provider. */
 function HostedOnly({ children }: { children: ReactNode }) {
   const { status } = useAuth();
-  if (status !== 'hosted') return <p role="alert" className="state state-error">This page is available only when signing in through the identity provider.</p>;
+  if (status !== 'hosted') return <section role="alert" className="state state-error access-denied"><h1>This page is not available here</h1><p>It is available only when signing in through the identity provider.</p><Link to="/" className="button">Go to my home page</Link></section>;
   return <>{children}</>;
 }
 
@@ -227,7 +265,7 @@ export function App() {
         <Route path="/substitute-days" element={<SubstituteDaysPage />} />
         <Route path="/calendar" element={<OnlyFor roles={['ADMIN']}><CompanyCalendarPage /></OnlyFor>} />
         <Route path="/allocations" element={<OnlyFor roles={['ADMIN']}><AllocationsPage /></OnlyFor>} />
-        <Route path="*" element={<p className="state state-empty">Page not found.</p>} />
+        <Route path="*" element={<section className="state state-empty"><h1>Page not found</h1><p>The page you asked for does not exist or has moved.</p><Link to="/" className="button">Go to my home page</Link></section>} />
       </Route>
     </Routes>
   );

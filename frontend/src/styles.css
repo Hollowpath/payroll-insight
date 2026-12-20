@@ -19,36 +19,40 @@
 }
 
 @layer components {
-/* Swiss modernist theme. Tailwind v4 supplies theme + utilities only (no Preflight), so this stylesheet stays the base and sits in the
-   components layer: utilities in markup win. Neutral surfaces, crisp sans type, a 12-column grid with a label gutter, tabular figures and
-   one restrained blue. Light by default; dark follows the saved choice or, without one, prefers-color-scheme. Legacy token names (--bg, --card, --text, --muted, --border,
-   --primary, --danger, --warn-bg) are kept and point at the tokens below, so pages not redesigned here still pick the theme up.
-   Contrast (WCAG), light / dark: ink on paper 18.8 / 15.7; --muted on paper 8.8 / 9.1; --rule on paper 3.1 / 3.8; accent on paper 6.9 / 7.5. */
+/* Payroll Insight design system. One family, one accent blue, semantic green / amber / red for status only, the same surfaces for every role
+   and every page. Tailwind v4 supplies theme + utilities only (no Preflight), so this stylesheet is the base and sits in the components layer:
+   utilities in markup win. Light by default; dark follows the saved choice or, without one, prefers-color-scheme. Legacy token names
+   (--card, --text, --muted, --border, --primary, --danger, --warn-bg) are kept so older markup still picks the theme up.
+   Contrast (WCAG), light / dark: ink on paper 18.8 / 15.7; ink-2 on paper 8.8 / 9.1; --rule (control borders) on paper 3.1 / 3.8;
+   accent on paper 6.9 / 7.5; on-accent on accent 7.0 / 8.6. */
 :root {
-  --bg: #f1f2f4;
+  --bg: #f4f5f8;
   --paper: #ffffff;
-  --paper-sunken: #e8ebef;
+  --paper-sunken: #eceff4;
   --ink: #0f1217;
   --ink-2: #444b57;
-  --rule: #8a92a1;            /* table dividers and control borders */
-  --rule-soft: #c7cbd3;       /* decorative only */
+  --rule: #8a92a1;            /* control borders: 3:1 against the surface */
+  --rule-soft: #d3d8e0;       /* decorative dividers and card edges */
   --accent: #0a4fd0;
   --accent-hover: #083fa8;
   --on-accent: #ffffff;
-  --accent-wash: #e6eeff;
+  --accent-wash: #e8efff;
   --focus: #0a4fd0;
   --pend-bg: #fff1c9; --pend-ink: #5a3a00; --pend-line: #a76a00;
   --ok-bg: #dff1e5;   --ok-ink: #0c4a21;   --ok-line: #2c7a48;
   --bad-bg: #fde8e6;  --bad-ink: #8a1c14;  --bad-line: #b42318;
-  --shadow: 0 8px 28px rgba(15, 23, 42, 0.18);
-  --sans: "Helvetica Neue", Helvetica, Arial, "Segoe UI", sans-serif;
+  --shadow: 0 10px 30px rgba(15, 23, 42, 0.16);
+  --sans: "Inter", "Helvetica Neue", Helvetica, Arial, "Segoe UI", sans-serif;
   --space-1: 0.25rem;
   --space-2: 0.5rem;
   --space-3: 0.75rem;
   --space-4: 1rem;
   --space-5: 1.5rem;
   --space-6: 2.5rem;
-  --radius: 2px;
+  --radius: 8px;
+  --radius-lg: 12px;
+  --touch: 2.75rem;
+  --field-w: 24rem;
   --gutter: 2rem;
   --page-max: 75rem;
 
@@ -81,7 +85,7 @@
     --pend-bg: #3a2b05; --pend-ink: #ffdd8f; --pend-line: #c8921c;
     --ok-bg: #11331f;   --ok-ink: #a6e6bd;   --ok-line: #43a468;
     --bad-bg: #3b1412;  --bad-ink: #ffb4ac;  --bad-line: #d9534a;
-    --shadow: 0 8px 28px rgba(0, 0, 0, 0.6);
+    --shadow: 0 10px 30px rgba(0, 0, 0, 0.6);
     color-scheme: dark;
   }
 }
@@ -101,224 +105,287 @@
     --pend-bg: #3a2b05; --pend-ink: #ffdd8f; --pend-line: #c8921c;
     --ok-bg: #11331f;   --ok-ink: #a6e6bd;   --ok-line: #43a468;
     --bad-bg: #3b1412;  --bad-ink: #ffb4ac;  --bad-line: #d9534a;
-    --shadow: 0 8px 28px rgba(0, 0, 0, 0.6);
+    --shadow: 0 10px 30px rgba(0, 0, 0, 0.6);
   color-scheme: dark;
 }
 :root[data-theme="light"] { color-scheme: light; }
 /* Reserve the vertical scrollbar's space on every page, so a short page and a long one lay out at the same width. */
 html { scrollbar-gutter: stable; }
 * { box-sizing: border-box; }
-body { margin: 0; background: var(--bg); color: var(--ink); line-height: 1.5; font-variant-numeric: tabular-nums lining-nums; -webkit-font-smoothing: antialiased; }
+body { margin: 0; background: var(--bg); color: var(--ink); line-height: 1.5; font-variant-numeric: tabular-nums lining-nums; -webkit-font-smoothing: antialiased; overflow-x: hidden; }
+
+/* ---- type: five steps. Page title, section, sub-section, body, small. Nothing the person has to read is under 13px. */
 a { color: var(--accent); text-underline-offset: 0.2em; text-decoration-thickness: 1px; }
 a:hover { color: var(--accent-hover); }
-h1, h2, h3 { font-family: var(--sans); font-weight: 700; letter-spacing: -0.02em; }
-h1 { font-size: 2.5rem; line-height: 1.1; letter-spacing: -0.03em; margin: 0 0 var(--space-4); max-width: 26ch; }
-h2 { font-size: 1.25rem; line-height: 1.25; margin: var(--space-6) 0 var(--space-2); padding-top: var(--space-3); border-top: 2px solid var(--ink); }
-h3 { font-size: 1.05rem; margin: var(--space-5) 0 var(--space-2); }
-/* the header is sticky: a link to a heading must land with the heading clear of it (header 105px desktop, about 115px with the narrow layout) */
-h1, h2, h3 { scroll-margin-top: 8.5rem; }
-h4, .ledger-label { font-family: var(--sans); font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.09em; color: var(--muted); margin: var(--space-5) 0 var(--space-1); font-weight: 700; }
+h1, h2, h3 { font-family: var(--sans); font-weight: 700; letter-spacing: -0.015em; color: var(--ink); }
+h1 { font-size: 2rem; line-height: 1.15; letter-spacing: -0.025em; margin: 0 0 var(--space-3); max-width: 28ch; text-wrap: balance; }
+h2 { font-size: 1.25rem; line-height: 1.3; margin: var(--space-6) 0 var(--space-3); }
+h3 { font-size: 1.0625rem; line-height: 1.35; margin: var(--space-5) 0 var(--space-2); }
+/* the header is sticky: a link to a heading must land with the heading clear of it */
+h1, h2, h3 { scroll-margin-top: 6rem; }
+h4, .ledger-label { font-family: var(--sans); font-size: 0.8125rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); margin: var(--space-5) 0 var(--space-1); font-weight: 700; }
 p { margin: 0 0 var(--space-3); text-wrap: pretty; }
-main p, main .warning { max-width: 60ch; }
+main p, main .warning { max-width: 64ch; }
+small { font-size: 0.875rem; }
 input::placeholder { color: var(--ink-2); opacity: 1; }
 .muted { color: var(--muted); }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 [hidden] { display: none !important; }
 
-/* ---- shell: brand and account on one line, navigation on a second full-width line */
-   /* the panel is anchored to the bell itself, so it opens directly under the button that opened it */
-.bell { position: relative; }
-.bell #notification-panel { position: absolute; right: 0; top: calc(100% + 0.5rem); width: 26rem; max-width: calc(100vw - 2rem); max-height: min(34rem, calc(100vh - 10rem)); overflow-y: auto; scroll-padding: 0.75rem; z-index: 30; margin: 0;
-  color: var(--ink); background: var(--paper); border: 2px solid var(--ink); box-shadow: var(--shadow); text-align: left; }
-.card { background: var(--paper); border: 1px solid var(--rule); border-radius: var(--radius); padding: var(--space-4) var(--space-5); margin: var(--space-4) 0; }
-/* the sign-in cards: at most 26rem wide, and never closer to the screen edge than the page gutter */
-.card.narrow { width: min(26rem, calc(100% - 2 * var(--gutter))); margin: 3rem auto; }
-.card > :first-child { margin-top: 0; }
-.page-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: var(--space-2); }
+/* ---- shell. One bar: brand, tools and account on the first row; the navigation on a second row when it fits. When it does not
+   (the Administrator's eight items below 64rem, the Payroll Officer's seven below 52rem, the Employee's four below 40rem) the header
+   carries data-compact: brand, theme, notifications and Menu on one row, with the navigation and the account in a sheet under it. */
+.shell-header { position: sticky; top: 0; z-index: 40; background: var(--paper); border-bottom: 1px solid var(--rule-soft); }
+.shell-bar { display: flex; flex-wrap: wrap; align-items: center; column-gap: var(--space-2); max-width: calc(var(--page-max) + 2 * var(--gutter)); margin: 0 auto; padding: 0 var(--gutter); }
+.brand { order: 1; display: inline-flex; align-items: center; gap: 0.6rem; min-height: 3.5rem; margin-right: auto; color: var(--ink); text-decoration: none; }
+.brand:hover { color: var(--ink); }
+.brand-mark { width: 1.75rem; height: 1.75rem; flex: none; }
+.brand-name { font-size: 1.1875rem; letter-spacing: -0.015em; white-space: nowrap; }
+.brand-name strong { font-weight: 700; }
+.brand-tag { font-size: 0.8125rem; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--ink-2); border: 1px solid var(--rule-soft); border-radius: 999px; padding: 0.05rem 0.5rem; white-space: nowrap; }
+.shell-tools { order: 2; display: flex; align-items: center; gap: var(--space-2); }
+.shell-account { order: 3; position: relative; }
+.shell-sheet { display: contents; }
+.shell-nav { order: 4; flex: 1 1 100%; display: flex; flex-wrap: wrap; gap: var(--space-1); border-top: 1px solid var(--rule-soft); margin: 0 calc(-1 * var(--space-3)); }
+.nav-link { display: inline-flex; align-items: center; gap: var(--space-2); min-height: var(--touch); padding: 0.1rem var(--space-3) 0; color: var(--ink-2); font-weight: 500; text-decoration: none; border-bottom: 3px solid transparent; }
+.nav-link:hover { color: var(--ink); border-bottom-color: var(--rule); }
+.nav-link.active { color: var(--ink); font-weight: 650; border-bottom-color: var(--accent); }
+.nav-count { display: inline-grid; place-items: center; min-width: 1.4rem; height: 1.4rem; padding: 0 0.4rem; border-radius: 999px; background: var(--accent); color: var(--on-accent); font-size: 0.8125rem; font-weight: 700; line-height: 1; }
+.shell-header[data-compact] .menu-button { display: inline-flex; }
+.shell-header[data-compact] .shell-bar { flex-wrap: nowrap; }
+.shell-header[data-compact] .shell-sheet { display: none; position: absolute; top: 100%; left: 0; right: 0; max-height: calc(100dvh - 4rem); overflow-y: auto; background: var(--paper); border-bottom: 1px solid var(--rule-soft); box-shadow: var(--shadow); padding: var(--space-2) var(--gutter) var(--space-4); }
+.shell-header[data-compact][data-open] .shell-sheet { display: block; }
+.shell-header[data-compact] .shell-nav { display: flex; flex-direction: column; flex-wrap: nowrap; gap: 0; border: 0; margin: 0; }
+.shell-header[data-compact] .nav-link { min-height: 3rem; border-bottom: 1px solid var(--rule-soft); border-left: 3px solid transparent; padding: 0 var(--space-3); border-radius: 0; font-size: 1.0625rem; }
+.shell-header[data-compact] .nav-link.active { background: var(--accent-wash); border-left-color: var(--accent); border-bottom-color: var(--rule-soft); }
+.shell-header[data-compact] .shell-account { margin-top: var(--space-4); }
+.account-inline { border: 1px solid var(--rule-soft); border-radius: var(--radius-lg); padding: var(--space-3) var(--space-4); background: var(--paper-sunken); }
+.account-inline p { margin: 0 0 var(--space-3); }
 
-/* ---- controls */
-.button, .explain-page button, .payslips-page button { display: inline-flex; align-items: center; justify-content: center; font: inherit; font-weight: 600; padding: 0.4rem 1.1rem; min-height: 2.6rem; border: 2px solid var(--ink);
-  border-radius: var(--radius); background: transparent; color: var(--ink); text-decoration: none; cursor: pointer; }
-.button:hover, .explain-page button:hover, .payslips-page button:hover { background: var(--accent-wash); color: var(--ink); }
+.icon-button, .menu-button, .account-button { display: inline-flex; align-items: center; justify-content: center; gap: var(--space-2); min-height: var(--touch); min-width: var(--touch); padding: 0 var(--space-3); font: inherit; font-weight: 600; color: var(--ink); background: transparent; border: 1px solid var(--rule-soft); border-radius: var(--radius); cursor: pointer; }
+.icon-button { padding: 0; position: relative; }
+.menu-button { order: 3; }
+.shell-header:not([data-compact]) .menu-button { display: none; }
+.icon-button:hover, .menu-button:hover, .account-button:hover, .menu-button[aria-expanded="true"], .account-button[aria-expanded="true"], .icon-button[aria-expanded="true"] { background: var(--accent-wash); border-color: var(--accent); }
+.account-button { max-width: 16rem; }
+.icon-badge { position: absolute; top: -0.4rem; right: -0.4rem; display: grid; place-items: center; min-width: 1.25rem; height: 1.25rem; padding: 0 0.3rem; border-radius: 999px; background: var(--accent); color: var(--on-accent); font-size: 0.8125rem; font-weight: 700; line-height: 1; }
+
+/* floating panels: the account menu and the notifications. Anchored under their button on wide screens; a sheet under the header on narrow ones. */
+.bell { position: relative; }
+.panel { background: var(--paper); color: var(--ink); border: 1px solid var(--rule-soft); border-radius: var(--radius-lg); box-shadow: var(--shadow); text-align: left; }
+.bell #notification-panel { position: absolute; right: 0; top: calc(100% + 0.5rem); width: 26rem; max-width: calc(100vw - 2rem); max-height: min(34rem, calc(100dvh - 8rem)); overflow-y: auto; z-index: 50; padding: var(--space-3) var(--space-4); margin: 0; }
+.bell #notification-panel > :first-child { margin-top: 0; }
+.account-panel { position: absolute; right: 0; top: calc(100% + 0.5rem); z-index: 50; width: 17rem; max-width: calc(100vw - 1rem); padding: var(--space-3); }
+.account-panel .button { width: 100%; justify-content: flex-start; }
+.notice-list { list-style: none; margin: 0; padding: 0; }
+.notice-list li { padding: var(--space-3) 0; border-bottom: 1px solid var(--rule-soft); overflow-wrap: anywhere; }
+.notice-list li:last-child { border-bottom: 0; }
+.link-button { min-height: 2.25rem; padding: 0 var(--space-2); font: inherit; font-size: 0.9375rem; font-weight: 600; color: var(--accent); background: transparent; border: 0; border-radius: var(--radius); cursor: pointer; text-decoration: underline; text-underline-offset: 0.2em; }
+.link-button:hover { background: var(--accent-wash); }
+@media (max-width: 47.99rem) {
+  :root { --gutter: 1rem; }
+  .bell { position: static; }
+  .bell #notification-panel { position: fixed; top: 3.5rem; left: 0; right: 0; width: auto; max-width: none; max-height: calc(100dvh - 3.5rem); border-radius: 0 0 var(--radius-lg) var(--radius-lg); border-width: 0 0 1px; }
+  .brand-tag { display: none; }
+}
+
+/* ---- surfaces */
+.card { background: var(--paper); border: 1px solid var(--rule-soft); border-radius: var(--radius-lg); padding: var(--space-4) var(--space-5); margin: var(--space-4) 0; }
+.card > :first-child { margin-top: 0; }
+.card > :last-child { margin-bottom: 0; }
+.card h2, .card h3 { margin-top: 0; }
+/* the sign-in and refusal cards: centred, with the brand above the heading */
+.auth-page { min-height: 100dvh; display: grid; place-items: center; padding: var(--space-5) var(--space-4); }
+.card.narrow { width: min(26rem, 100%); margin: 0 auto; padding: var(--space-5); box-shadow: var(--shadow); }
+.auth-brand { display: flex; align-items: center; gap: 0.6rem; margin-bottom: var(--space-4); font-size: 1.25rem; }
+.auth-brand .brand-mark { width: 2.25rem; height: 2.25rem; }
+.page-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: var(--space-3); }
+.page-head h1 { margin: 0; }
+.page-head + * { margin-top: var(--space-4); }
+
+/* ---- controls. Primary = solid accent, the one action of a section. Default = tonal. Quiet = .link-button. Danger = .button.danger.
+   A disabled control keeps its shape and loses contrast; the reason is stated beside it (.disabled-reason). */
+.button, .explain-page button, .payslips-page button { display: inline-flex; align-items: center; justify-content: center; gap: var(--space-2); font: inherit; font-weight: 600; padding: 0.45rem 1.1rem; min-height: var(--touch); border: 1px solid var(--rule); border-radius: var(--radius);
+  background: var(--paper-sunken); color: var(--ink); text-decoration: none; cursor: pointer; }
+.button:hover, .explain-page button:hover, .payslips-page button:hover { background: var(--accent-wash); border-color: var(--accent); color: var(--ink); }
 .button.primary, .explain-page .button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 .button.primary:hover, .explain-page .button.primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); color: var(--on-accent); }
-.button:disabled, .explain-page button:disabled, .payslips-page button:disabled { border-style: dashed; border-color: var(--rule); color: var(--muted); cursor: not-allowed; background: transparent; }
-:is(.button, button, input, select, textarea, summary, a, [tabindex]):focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; border-radius: 2px; }
+.button.danger { background: var(--bad-bg); border-color: var(--bad-line); color: var(--bad-ink); }
+.button.danger:hover { background: var(--bad-line); color: #fff; }
+.button.quiet { background: transparent; border-color: transparent; color: var(--accent); }
+.button:disabled, .explain-page button:disabled, .payslips-page button:disabled, .button[aria-disabled="true"] { background: var(--paper-sunken); border-color: var(--rule-soft); color: var(--ink-2); opacity: 0.75; cursor: not-allowed; }
+.button.primary:disabled { background: var(--paper-sunken); color: var(--ink-2); border-color: var(--rule-soft); }
+.disabled-reason { margin: var(--space-1) 0 0; font-size: 0.875rem; color: var(--muted); }
+:is(.button, button, input, select, textarea, summary, a, [tabindex]):focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; border-radius: 6px; }
 
-.field { display: flex; flex-direction: column; gap: var(--space-1); margin: var(--space-3) 0; }
+.field { display: flex; flex-direction: column; gap: var(--space-1); margin: var(--space-3) 0; min-width: 0; }
 .field label { font-weight: 600; }
-input, select { font: inherit; color: var(--ink); background: var(--paper); padding: 0.45rem 0.6rem; min-height: 2.6rem; border: 2px solid var(--ink); border-radius: var(--radius); width: 100%; max-width: 28rem; }
+.field small { color: var(--muted); }
+input, select, textarea { font: inherit; color: var(--ink); background: var(--paper); padding: 0.45rem 0.7rem; min-height: var(--touch); border: 1px solid var(--rule); border-radius: var(--radius); width: 100%; max-width: var(--field-w); }
+input:hover, select:hover, textarea:hover { border-color: var(--ink-2); }
+input:disabled, select:disabled, textarea:disabled { background: var(--paper-sunken); color: var(--ink-2); border-color: var(--rule-soft); cursor: not-allowed; }
 input[type='checkbox'], input[type='radio'] { width: 1.25rem; height: 1.25rem; min-height: 0; padding: 0; flex: none; vertical-align: -0.2em; accent-color: var(--accent); }
-label:has(> input[type='radio']), label:has(> input[type='checkbox']) { display: inline-flex; align-items: center; gap: 0.5rem; min-height: 2.75rem; margin-right: var(--space-4); }
-fieldset { border: 1px solid var(--rule); border-radius: var(--radius); margin: var(--space-4) 0; }
-.field-error { color: var(--danger); }
-.warning { background: var(--pend-bg); color: var(--pend-ink); padding: 0.7rem 0.9rem; border-left: 4px solid var(--pend-line); }
+label:has(> input[type='radio']), label:has(> input[type='checkbox']) { display: inline-flex; align-items: center; gap: 0.6rem; min-height: var(--touch); margin-right: var(--space-4); }
+fieldset { border: 1px solid var(--rule-soft); border-radius: var(--radius); margin: var(--space-4) 0; padding: var(--space-3) var(--space-4); }
+legend { font-weight: 600; padding: 0 var(--space-1); }
+.field-error { color: var(--danger); font-weight: 500; }
+/* forms: two columns when there is room; notices and actions always span the row */
+.form-grid { display: grid; gap: 0 var(--space-5); grid-template-columns: 1fr; }
+@media (min-width: 56rem) { .form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .form-grid > .wide { grid-column: 1 / -1; } .form-grid .field input, .form-grid .field select { max-width: none; } }
+
+.warning, .state { padding: var(--space-3) var(--space-4); border-radius: var(--radius); border: 1px solid var(--rule-soft); border-left-width: 4px; background: var(--paper-sunken); max-width: none; }
+main .state, main .warning { max-width: none; }
+.warning { background: var(--pend-bg); color: var(--pend-ink); border-color: var(--pend-line); }
+.state-error { background: var(--bad-bg); color: var(--bad-ink); border-color: var(--bad-line); }
+.state-success { background: var(--ok-bg); color: var(--ok-ink); border-color: var(--ok-line); }
+.state-empty { text-align: left; color: var(--ink); padding: var(--space-5); border-left-width: 1px; border-style: dashed; border-color: var(--rule); background: transparent; }
+.state-empty strong { display: block; font-size: 1.0625rem; margin-bottom: var(--space-1); }
+.state > :last-child { margin-bottom: 0; }
 .actions { display: flex; flex-wrap: wrap; gap: var(--space-3); align-items: center; margin-top: var(--space-4); }
-
-.state { padding: 0.7rem 0.9rem; border-left: 4px solid var(--rule); background: var(--paper-sunken); }
-.state-error { background: var(--bad-bg); color: var(--bad-ink); border-left-color: var(--bad-line); }
-.search { display: flex; gap: var(--space-2); margin: var(--space-3) 0; }
-.search input { flex: 1; }
+.search { display: flex; gap: var(--space-2); margin: var(--space-3) 0; flex-wrap: wrap; }
+.search input { flex: 1 1 14rem; max-width: 28rem; }
 .pager { display: flex; gap: var(--space-4); align-items: center; justify-content: space-between; margin-top: var(--space-3); flex-wrap: wrap; }
+/* segmented filter: one connected group; the selected segment is filled and says so (aria-pressed) */
+.segmented { display: inline-flex; border: 1px solid var(--rule); border-radius: var(--radius); overflow: hidden; }
+.segmented button { min-height: var(--touch); padding: 0 var(--space-4); font: inherit; font-weight: 600; color: var(--ink); background: var(--paper); border: 0; border-right: 1px solid var(--rule); cursor: pointer; }
+.segmented button:last-child { border-right: 0; }
+.segmented button:hover { background: var(--accent-wash); }
+.segmented button[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); }
 
-/* ---- ruled tables with aligned figures */
+/* ---- tables. A real table from 40rem; below it a table with table--stacked becomes a list of cards. Dense tables scroll inside .table-scroll. */
 .table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums lining-nums; margin: var(--space-3) 0; }
-.table caption { text-align: left; font-size: 0.75rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.09em; color: var(--muted); padding: var(--space-2) 0 var(--space-3); }
-.table th, .table td { text-align: left; padding: 0.7rem 0.75rem 0.7rem 0; border-bottom: 1px solid var(--rule); vertical-align: top; font-weight: 400; }
-.table thead th { font-size: 0.75rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); border-bottom: 2px solid var(--ink); vertical-align: bottom; }
+.table caption { text-align: left; font-size: 0.8125rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); padding: var(--space-2) 0 var(--space-3); }
+.table th, .table td { text-align: left; padding: 0.75rem 0.75rem 0.75rem 0; border-bottom: 1px solid var(--rule-soft); vertical-align: top; font-weight: 400; }
+.table thead th { font-size: 0.8125rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); border-bottom: 1px solid var(--rule); vertical-align: bottom; }
 .table tbody th { font-weight: 600; }
 .table td.num + td { padding-left: var(--space-4); }
 .table td.num, .table th.num { text-align: right; padding-right: var(--space-4); white-space: nowrap; }
 .table tbody tr:hover > * { background: var(--accent-wash); }
 .table--runs td a { white-space: nowrap; }
-.table .row-net th, .table .row-net td { font-size: 1.1rem; font-weight: 700; border-bottom: 2px solid var(--ink); }
+.table .row-net th, .table .row-net td { font-size: 1.125rem; font-weight: 700; border-bottom: 2px solid var(--ink); }
 .figure-net { font-weight: 700; color: var(--ink); }
-.badge { display: inline-block; padding: 0.15rem 0.5rem; border-radius: var(--radius); font-size: 0.8rem; font-weight: 600; line-height: 1.5; background: var(--paper-sunken); color: var(--ink); border: 1px solid var(--rule); }
+.nowrap { white-space: nowrap; }
+.back-link { display: inline-flex; align-items: center; min-height: var(--touch); }
+/* status pills never wrap */
+.badge { display: inline-flex; align-items: center; gap: 0.4rem; padding: 0.15rem 0.65rem; border-radius: 999px; font-size: 0.8125rem; font-weight: 650; line-height: 1.5; background: var(--paper-sunken); color: var(--ink); border: 1px solid var(--rule); white-space: nowrap; vertical-align: middle; }
+.badge::before { content: ""; width: 0.5rem; height: 0.5rem; border-radius: 50%; background: currentColor; flex: none; }
 .badge-supported { background: var(--ok-bg); color: var(--ok-ink); border-color: var(--ok-line); }
 .badge-incomplete { background: var(--pend-bg); color: var(--pend-ink); border-color: var(--pend-line); }
 .badge-unsupported { background: var(--bad-bg); color: var(--bad-ink); border-color: var(--bad-line); }
+.badge.badge-count::before { content: none; }
 
 /* the comparison's employee table scrolls inside its labelled region; Employee, Net-pay change and Result stay at the left */
-.table-scroll { overflow-x: auto; }
+.table-scroll { overflow-x: auto; max-width: 100%; border: 1px solid var(--rule-soft); border-radius: var(--radius); }
+.table-scroll > .table { margin: 0; }
 .table--figures { --c1: 11.5rem; --c2: 9rem; --c3: 9rem; border-collapse: separate; border-spacing: 0; }
-.table--figures td { font-size: 0.92rem; }
+.table--figures :is(th, td) { padding-left: var(--space-3); }
+.table--figures td { font-size: 0.9375rem; }
 .table--figures :is(th, td):nth-child(-n+3) { position: sticky; z-index: 1; background: var(--paper); overflow-wrap: anywhere; }
 .table--figures :is(th, td):nth-child(1) { left: 0; width: var(--c1); min-width: var(--c1); max-width: var(--c1); }
 .table--figures :is(th, td):nth-child(2) { left: var(--c1); width: var(--c2); min-width: var(--c2); max-width: var(--c2); }
-.table--figures :is(th, td):nth-child(3) { left: calc(var(--c1) + var(--c2)); width: var(--c3); min-width: var(--c3); max-width: var(--c3); border-right: 1px solid var(--rule); }
+.table--figures :is(th, td):nth-child(3) { left: calc(var(--c1) + var(--c2)); width: var(--c3); min-width: var(--c3); max-width: var(--c3); border-right: 1px solid var(--rule-soft); }
 .table--figures tbody tr:hover > * { background: var(--accent-wash); }
 .table--figures :is(th, td):nth-child(n+4):nth-child(-n+6) { min-width: 11rem; }
 .table--figures td:nth-child(n+4) > div { white-space: nowrap; }
 .table--figures :is(th, td):last-child { min-width: 9rem; }
-.table--figures td:last-child { font-size: 0.85rem; }
-.table--figures td.num { font-size: 1.05rem; font-weight: 700; }
+.table--figures td:last-child { font-size: 0.875rem; }
+.table--figures td.num { font-size: 1.0625rem; font-weight: 700; }
 @media (max-width: 47.5rem) {
-  /* narrow: only Employee is pinned; Net-pay change sits right beside it at the starting position and scrolls with the rest */
   .table--figures { --c1: 8rem; }
   .table--figures :is(th, td):nth-child(n+2):nth-child(-n+3) { position: static; left: auto; width: auto; max-width: none; background: transparent; }
-  .table--figures :is(th, td):nth-child(1) { border-right: 1px solid var(--rule); padding-right: var(--space-2); }
+  .table--figures :is(th, td):nth-child(1) { border-right: 1px solid var(--rule-soft); padding-right: var(--space-2); }
   .table--figures :is(th, td):nth-child(2) { min-width: 8.5rem; }
   .table--figures :is(th, td):nth-child(3) { min-width: 5.5rem; padding-right: 0.4rem; border-right: none; }
   .table--figures tbody tr:hover > :nth-child(n+2) { background: transparent; }
 }
-/* a text link that leads back up a level: a comfortable tap target, not a bare line of text */
-.back-link { display: inline-flex; align-items: center; min-height: 2.75rem; }
-/* a figure that must stay on one line (an amount with its RM) */
-.nowrap { white-space: nowrap; }
 /* audit history: event names and raw values wrap inside the card, never past it */
-.audit li { overflow-wrap: anywhere; }
-.audit pre { overflow-wrap: anywhere; }
+.audit { list-style: none; padding: 0; margin: 0; }
+.audit li { border-bottom: 1px solid var(--rule-soft); padding: var(--space-3) 0; overflow-wrap: anywhere; }
+.audit pre { margin: var(--space-1) 0 0; font-size: 0.8125rem; white-space: pre-wrap; color: var(--muted); overflow-wrap: anywhere; }
 
 /* label-and-figure pairs read as aligned ledger rows */
 .details { display: block; margin: var(--space-1) 0 var(--space-4); }
-.details > div { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: var(--space-1) var(--space-4); padding: 0.45rem 0; border-bottom: 1px solid var(--rule); }
-.details > div.tot { border-bottom: 2px solid var(--ink); }
+.details > div { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: var(--space-1) var(--space-4); padding: 0.55rem 0; border-bottom: 1px solid var(--rule-soft); }
+.details > div.tot { border-bottom: 0; background: var(--accent-wash); border-radius: var(--radius); padding: 0.75rem var(--space-3); margin-top: var(--space-2); align-items: center; }
+.details > div.tot dd { font-size: 1.5rem; letter-spacing: -0.01em; }
 .details > div.tot dt, .details > div.tot dd { color: var(--ink); font-weight: 700; }
-.details dt { color: var(--muted); font-size: 0.95rem; }
+.details dt { color: var(--muted); font-size: 0.9375rem; }
 .details dd { margin: 0; font-weight: 600; text-align: right; word-break: break-word; font-variant-numeric: tabular-nums lining-nums; }
-.audit { list-style: none; padding: 0; }
-.audit li { border-bottom: 1px solid var(--rule); padding: var(--space-2) 0; }
-.audit pre { margin: var(--space-1) 0 0; font-size: 0.8rem; white-space: pre-wrap; color: var(--muted); }
-
-/* net pay is the figure of the page, with its action beside it */
-/* ---- Payslips, Explain my pay and the company comparison */
 .slot > td { padding: 0 !important; border: 0 !important; }
 
-@media (max-width: 56rem) {
-  :root { --gutter: 1rem; }
-  .bell:has(#notification-panel) { flex-basis: 100%; }
-  .bell #notification-panel { position: static; width: auto; max-width: none; max-height: none; overflow: visible; margin-top: var(--space-2); box-shadow: none; }
-}
+/* ---- figures that matter: net pay, available leave, run status. One larger figure with a quiet label above it. */
+.figure-hero { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2) var(--space-5); padding: var(--space-4) var(--space-5); margin: var(--space-4) 0; background: var(--accent-wash); border: 1px solid var(--rule-soft); border-radius: var(--radius-lg); }
+.figure-hero .label { display: block; font-size: 0.8125rem; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; color: var(--muted); }
+.figure-hero .value { display: block; font-size: 2.25rem; line-height: 1.15; font-weight: 700; letter-spacing: -0.02em; color: var(--ink); }
+.figure-hero .value.sm { font-size: 1.5rem; }
+.figure-hero > div { min-width: 0; }
+.figure-hero .note { flex-basis: 100%; margin: 0; font-size: 0.9375rem; color: var(--muted); }
 
-/* Stacked layout: only tables that opt in with table--stacked (Payslips, Employee List, Employee Detail classification and salary history).
-   The header row stays in the accessibility tree (visually hidden, not display:none) and each cell carries its column name from data-label. */
+/* ---- payroll and comparison pages share the application's surfaces; no separate paper, no serif. */
+.pay-statement { margin: 0 0 var(--space-5); }
+.pay-statement > .card { background: var(--paper); }
+
+/* ---- Explain my pay: a summary line, then scannable insight cards */
+.insight-list { list-style: none; margin: var(--space-3) 0; padding: 0; display: grid; gap: var(--space-3); }
+.insight { border: 1px solid var(--rule-soft); border-left: 4px solid var(--accent); border-radius: var(--radius); background: var(--paper); padding: var(--space-3) var(--space-4); }
+.insight h3 { margin: 0 0 var(--space-1); font-size: 1rem; }
+.insight p { margin: 0 0 var(--space-2); }
+.insight .evidence { margin: var(--space-2) 0 0; display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-3); font-size: 0.875rem; }
+
+/* ---- dialogs */
+.row-actions { margin: 0; gap: var(--space-2); justify-content: flex-end; }
+.row-actions .button { min-height: 2.5rem; padding: 0.25rem 0.8rem; }
+.segmented-fieldset { margin: var(--space-3) 0; display: flex; flex-wrap: wrap; gap: 0 var(--space-3); }
+.dialog-backdrop { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; padding: var(--space-4); background: rgba(8, 12, 20, 0.6); overflow-y: auto; }
+.dialog { width: min(34rem, 100%); max-height: calc(100dvh - 2rem); overflow-y: auto; background: var(--paper); color: var(--ink); border: 1px solid var(--rule-soft); border-radius: var(--radius-lg); box-shadow: var(--shadow); padding: var(--space-5); }
+.dialog h2 { margin: 0 0 var(--space-2); font-size: 1.25rem; }
+.dialog .actions { justify-content: flex-end; }
+
 @media (max-width: 40rem) {
-  h1 { font-size: 1.9rem; }
-  .search { flex-wrap: wrap; }
+  h1 { font-size: 1.625rem; }
+  .card { padding: var(--space-4); }
   .search input { flex: 1 1 100%; max-width: none; }
-  /* headers wrap at spaces only (never inside a word); body cells may break a long unbroken value so a table never pushes the page wider */
-  .table thead th { letter-spacing: 0.02em; font-size: 0.62rem; overflow-wrap: normal; }
+  /* body cells may break a long unbroken value so a table never pushes the page wider */
   .table:not(.table--totals):not(.table--figures) td { overflow-wrap: anywhere; }
   .table td.nowrap { overflow-wrap: normal; white-space: nowrap; }
-  .table th, .table td { padding: 0.6rem 0.3rem 0.6rem 0; font-size: 0.9rem; }
-  .table .row-net th, .table .row-net td { font-size: 0.95rem; }
+  .table th, .table td { padding: 0.6rem 0.3rem 0.6rem 0; font-size: 0.9375rem; }
+  /* any other table keeps its columns and scrolls inside its own width; the page never does */
+  .table:not(.table--stacked):not(.table--figures) { display: block; max-width: 100%; overflow-x: auto; }
   .table--stacked thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-  .table--stacked, .table--stacked tbody, .table--stacked tr, .table--stacked td { display: block; width: 100%; }
-  .table--stacked tr { border-top: 2px solid var(--ink); padding: var(--space-2) 0; }
+  .table--stacked, .table--stacked tbody, .table--stacked tr, .table--stacked td, .table--stacked tbody th { display: block; width: 100%; }
+  .table--stacked tr { border: 1px solid var(--rule-soft); border-radius: var(--radius-lg); background: var(--paper); padding: var(--space-2) var(--space-4); margin-bottom: var(--space-3); }
   .table--stacked tr:hover > * { background: transparent; }
   .table--stacked td.num + td { padding-left: 0; }
   .table--stacked td { border: none; padding: var(--space-1) 0; text-align: left !important; }
-  .table--stacked td::before { content: attr(data-label); display: block; color: var(--muted); font-size: 0.72rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; }
-  .table--stacked tbody th { display: block; width: 100%; border: none; padding: var(--space-1) 0; font-weight: 700; text-align: left; }
-  .table--stacked tr.slot { border-top: 0; padding: 0; }
+  .table--stacked td::before { content: attr(data-label); display: block; color: var(--muted); font-size: 0.8125rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; }
+  .table--stacked tbody th { border: none; padding: var(--space-1) 0; font-weight: 700; text-align: left; font-size: 1.0625rem; }
+  .table--stacked tr.slot { border: 0; padding: 0; background: transparent; }
   .table--stacked .slot > td::before { content: none; }
   .actions > .button, .actions > button { flex: 1 1 100%; text-align: center; }
-  .explain-page button, .payslips-page button, .table--stacked .button { min-height: 2.75rem; }
-  .table--stacked td .button, .table--stacked td button { width: 100%; margin-top: var(--space-1); }
-  /* compact label-and-value rows: long labels wrap in their own column, amounts stay right-aligned on one line */
-  .details > div { flex-wrap: nowrap; align-items: baseline; gap: var(--space-3); padding: 0.4rem 0; }
-  .details dt { flex: 1 1 0; min-width: 0; overflow-wrap: anywhere; font-size: 0.92rem; }
+  .table--stacked td .button, .table--stacked td button, .table--stacked td input { width: 100%; max-width: none; margin-top: var(--space-1); }
+  .figure-hero { padding: var(--space-3) var(--space-4); }
+  .figure-hero .value { font-size: 1.875rem; }
+  /* compact label-and-value rows: long labels wrap in their own column, amounts stay right-aligned */
+  .details > div { flex-wrap: nowrap; align-items: baseline; gap: var(--space-3); }
+  .details dt { flex: 1 1 0; min-width: 0; overflow-wrap: anywhere; }
   .details dd { flex: 0 1 auto; max-width: 70%; text-align: right; white-space: normal; overflow-wrap: anywhere; }
-  /* a long value (a login email) wraps inside its row, as ordinary selectable text; dates and amounts in other rows stay on one line */
   .details dd:has(> .wrap-value) { flex: 1 1 0; min-width: 0; max-width: none; white-space: normal; overflow-wrap: anywhere; }
   .details > div:has(> dd > .wrap-value) dt { flex: 0 0 auto; white-space: nowrap; }
+  .segmented { display: flex; width: 100%; }
+  .segmented button { flex: 1; }
 }
 
-/* My profile only (DefinitionList className="details--profile"): a narrow, left-aligned column with the labels next to their values. Payroll and the
-   other detail views keep the full-width rows above. */
+/* My profile only: a narrow, left-aligned column with the labels next to their values. */
 @media (min-width: 40.01rem) {
   .details.details--profile { max-width: 34rem; }
   .details.details--profile > div { justify-content: flex-start; gap: var(--space-1) var(--space-4); }
   .details.details--profile dt { flex: 0 0 10.5rem; }
   .details.details--profile dd { min-width: 0; text-align: left; overflow-wrap: anywhere; }
 }
-/* Narrow screens: the login email stays beside its label while it fits and drops beneath the label (left-aligned) when it does not. The label grows
-   to push a value that fits to the right edge, like every other row; a value that wrapped has the line to itself. The text stays ordinary, selectable text. */
 @media (max-width: 40rem) {
   .details.details--profile > div:has(> dd > .wrap-value) { flex-wrap: wrap; row-gap: 0; }
   .details.details--profile > div:has(> dd > .wrap-value) dt { flex: 1 1 auto; white-space: nowrap; }
   .details.details--profile dd:has(> .wrap-value) { flex: 0 1 auto; max-width: 100%; text-align: left; white-space: normal; overflow-wrap: anywhere; }
-}
-
-/* ---- Pay statement: the payslip comparison, the company comparison and the payroll run. A sheet of warm paper with deep-green text, a
-   terracotta accent and serif headings. It only re-declares the colour and type tokens inside the sheet, so every utility and component
-   inside reads them; the rest of the app keeps the Swiss theme. Contrast, light: ink on paper 10.4, ink-2 on paper 6.9, terracotta on paper
-   5.1, on-accent on terracotta 5.4; dark: ink 12.6, ink-2 8.7, accent 6.4. */
-.pay-statement {
-  --paper: #fbf6ec; --paper-sunken: #f1e9d7;
-  --ink: #143d2e; --ink-2: #3a5547;
-  --rule: #6f8576; --rule-soft: #d6cdb8;
-  --accent: #a83f24; --accent-hover: #86301a; --on-accent: #fffaf0; --accent-wash: #f4e2d3;
-  --focus: #143d2e;
-  --serif: Georgia, "Iowan Old Style", "Palatino Linotype", "Times New Roman", serif;
-  background: var(--paper); color: var(--ink);
-  border: 1px solid var(--rule-soft); border-top: 4px solid var(--accent);
-  padding: var(--space-5) var(--space-5) var(--space-4);
-  margin: 0 0 var(--space-5);
-}
-:root[data-theme="dark"] .pay-statement {
-  --paper: #14211a; --paper-sunken: #1c2c23;
-  --ink: #f3ead8; --ink-2: #c7bda6;
-  --rule: #7f9487; --rule-soft: #31453a;
-  --accent: #e8906f; --accent-hover: #f2ad92; --on-accent: #2a1008; --accent-wash: #33261f;
-  --focus: #f3d3bf;
-}
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .pay-statement {
-    --paper: #14211a; --paper-sunken: #1c2c23;
-    --ink: #f3ead8; --ink-2: #c7bda6;
-    --rule: #7f9487; --rule-soft: #31453a;
-    --accent: #e8906f; --accent-hover: #f2ad92; --on-accent: #2a1008; --accent-wash: #33261f;
-    --focus: #f3d3bf;
-  }
-}
-.pay-statement :is(h1, h2, h3, caption) { font-family: var(--serif); }
-.pay-statement :is(h1, h2, h3) { letter-spacing: -0.01em; }
-.pay-statement h2 { border-top-color: var(--rule-soft); }
-.pay-statement .card { background: transparent; border-color: var(--rule-soft); }
-.pay-statement .state { background: var(--paper-sunken); }
-@media (max-width: 40rem) {
-  .pay-statement { padding: var(--space-4) var(--space-3); margin-left: calc(var(--gutter) * -0.5); margin-right: calc(var(--gutter) * -0.5); }
 }
 
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }

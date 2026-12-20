@@ -46,18 +46,18 @@ export function PayrollRevisions({ month }: { month: string }) {
   return (
     <section aria-labelledby="rev-h">
       <h2 id="rev-h">Revisions</h2>
-      <table className="table">
+      <table className="table table--stacked">
         <thead>
           <tr><th scope="col">Revision</th><th scope="col">Calculated</th><th scope="col">Employees</th><th scope="col">Net pay</th><th scope="col">State</th></tr>
         </thead>
         <tbody>
           {list.map((r) => (
             <tr key={r.id}>
-              <td>{r.revisionNo}</td>
-              <td>{new Date(r.createdAt).toLocaleString('en-MY', { timeZone: 'Asia/Kuala_Lumpur', dateStyle: 'medium', timeStyle: 'short' })}</td>
-              <td>{r.includedEmployees} included{r.blockedEmployees > 0 ? `, ${r.blockedEmployees} blocked` : ''}</td>
-              <td>{r.totals ? money(r.totals.netPay) : '—'}</td>
-              <td>{r.current ? <span className="badge badge-supported">Current</span> : <span className="badge">Superseded</span>}</td>
+              <td data-label="Revision">{r.revisionNo}</td>
+              <td data-label="Calculated">{new Date(r.createdAt).toLocaleString('en-MY', { timeZone: 'Asia/Kuala_Lumpur', dateStyle: 'medium', timeStyle: 'short' })}</td>
+              <td data-label="Employees">{r.includedEmployees} included{r.blockedEmployees > 0 ? `, ${r.blockedEmployees} blocked` : ''}</td>
+              <td data-label="Net pay">{r.totals ? money(r.totals.netPay) : '—'}</td>
+              <td data-label="State">{r.current ? <span className="badge badge-supported">Current</span> : <span className="badge">Superseded</span>}</td>
             </tr>
           ))}
         </tbody>

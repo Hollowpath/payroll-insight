@@ -228,11 +228,11 @@ export function PayrollRunPage() {
             <h2 id="run-h">Run</h2>
             {run ? (
               <dl className="details">
-                <div><dt>Status</dt><dd>{statusText(run.status)}</dd></div>
+                <div><dt>Status</dt><dd><span className={`badge ${run.status === 'PAID' ? 'badge-supported' : run.status.startsWith('BLOCKED') ? 'badge-unsupported' : 'badge-incomplete'}`}>{statusText(run.status)}</span></dd></div>
                 <div><dt>Revision</dt><dd>{run.displayedRevisionNo ?? '—'}</dd></div>
                 <div><dt>Intended payment date</dt><dd>{run.intendedPaymentDate ?? '—'}</dd></div>
                 <div><dt>Employees</dt><dd>{run.includedEmployees} included, {run.blockedEmployees} blocked</dd></div>
-                {run.totals && <div><dt>Net pay (included)</dt><dd>{money(run.totals.netPay)}</dd></div>}
+                {run.totals && <div className="tot"><dt>Net pay (included)</dt><dd>{money(run.totals.netPay)}</dd></div>}
               </dl>
             ) : (
               <p className="muted">No run has been prepared for this month. The Payroll Officer prepares it from the Payroll page.</p>
