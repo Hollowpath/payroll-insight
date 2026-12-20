@@ -70,28 +70,35 @@ export function Empty({ children }: { children: ReactNode }) {
  * unmounts the content (and with it any unsaved input or visible message inside it). Each run supersedes the previous one: a slower,
  * older response can never replace a newer one (its effect was cleaned up and its result is dropped).
  */
-export function useLoad<T>(loader: () => Promise<T>, deps: unknown[]) {
+export function useLoad<T>(loader: () => Promise<T>, deps: unknown[], refreshKey = 0) {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [tick, setTick] = useState(0);
   const loadedDeps = useRef<unknown[] | null>(null);
+  const hasData = useRef(false);
 
   useEffect(() => {
     let cancelled = false;
     const same = loadedDeps.current !== null && loadedDeps.current.length === deps.length && loadedDeps.current.every((d, i) => Object.is(d, deps[i]));
     loadedDeps.current = deps;
-    if (same) {
-      setRefreshing(true);
+    if (same && hasData.current) {
+      setRefreshing(true);            // the same request again, with something already to show: keep it on screen
     } else {
-      setData(null);
-      setLoading(true);
+      if (!same) {
+        setData(null);
+        hasData.current = false;
+      }
+      setLoading(true);               // new inputs, or nothing to show yet (first load, or a retry after a failure): the page shows its loading state
     }
     setError(null);
     loader()
       .then((result) => {
-        if (!cancelled) setData(result);
+        if (!cancelled) {
+          hasData.current = true;
+          setData(result);
+        }
       })
       .catch((e: unknown) => {
         if (!cancelled) setError(e);
@@ -106,7 +113,7 @@ export function useLoad<T>(loader: () => Promise<T>, deps: unknown[]) {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [...deps, tick]);
+  }, [...deps, tick, refreshKey]);
 
   return { data, error, loading, refreshing, reload: () => setTick((t) => t + 1) };
 }

@@ -62,6 +62,35 @@ describe('employee audit history refresh', () => {
     expect(audit.getByText('EMPLOYEE_CREATED')).toBeInTheDocument();     // the older entry is still there, never replaced by a "Loading" state
   });
 
+  it('keeps the existing audit rows visible, with no loading state, while the refresh request is still pending', async () => {
+    let hold = false;
+    let release: () => void = () => {};
+    const log = [entry('a0', 'EMPLOYEE_CREATED')];
+    const calls = arrange({
+      'GET /api/employees/e2/audit': async () => {
+        if (hold) await new Promise<void>((r) => { release = r; });
+        return { status: 200, body: [...log].reverse() };
+      },
+      'POST /api/employees/e2/classification': () => { log.push(entry('a2', 'EMPLOYEE_CLASSIFICATION_DECLARED')); return { status: 201, body: { employeeId: 'e2', status: 'NOT_DECLARED', classification: null, effectiveFrom: null, history: [] } }; },
+    });
+    const user = start('/employees/e2');
+    await signIn(user);
+    const audit = await auditSection();
+    await audit.findByText('EMPLOYEE_CREATED');
+    const before = count(calls, 'GET /api/employees/e2/audit');
+    hold = true;
+    await user.type(await screen.findByLabelText('Effective from', { selector: '#cls-from' }), '2026-01-01');
+    await user.type(screen.getByLabelText('Reason', { selector: '#cls-reason' }), 'Initial');
+    await user.click(screen.getByRole('button', { name: 'Declare classification' }));
+    await waitFor(() => expect(count(calls, 'GET /api/employees/e2/audit')).toBe(before + 1));
+    // The new request is in flight and unanswered: the earlier entry is still on screen and nothing says "Loading".
+    expect(audit.getByText('EMPLOYEE_CREATED')).toBeInTheDocument();
+    expect(audit.queryByText(/Loading audit history/)).not.toBeInTheDocument();
+    act(() => release());
+    expect(await audit.findByText('EMPLOYEE_CLASSIFICATION_DECLARED')).toBeInTheDocument();
+    expect(audit.getByText('EMPLOYEE_CREATED')).toBeInTheDocument();
+  });
+
   it('refreshes after a classification declaration', async () => {
     const calls = arrange();
     const user = start('/employees/e2');
@@ -138,5 +167,23 @@ describe('useLoad refreshes', () => {
     await act(async () => resolvers[1]('older-arrives-late'));
     expect(screen.getByTestId('data')).toHaveTextContent('newer');
     expect(screen.getByTestId('state')).toHaveTextContent('idle');
+  });
+
+  it('shows the loading state again for a retry after a failure (there is nothing stale to keep), and for new inputs', async () => {
+    const fns: Array<{ ok: (v: string) => void; fail: () => void }> = [];
+    const loader = () => new Promise<string>((ok, fail) => { fns.push({ ok, fail: () => fail(new Error('down')) }); });
+    const user = userEvent.setup();
+    const { rerender } = render(<Probe loader={loader} deps={['a']} />);
+    await act(async () => fns[0].fail());
+    expect(screen.getByTestId('state')).toHaveTextContent('idle');
+    await user.click(screen.getByText('reload'));            // a retry: no blank page between the error and the data
+    expect(screen.getByTestId('state')).toHaveTextContent('loading');
+    await act(async () => fns[1].ok('a-data'));
+    expect(screen.getByTestId('data')).toHaveTextContent('a-data');
+    rerender(<Probe loader={loader} deps={['b']} />);        // other inputs: the old data is never shown as the new one's
+    expect(screen.getByTestId('data')).toHaveTextContent('none');
+    expect(screen.getByTestId('state')).toHaveTextContent('loading');
+    await act(async () => fns[2].ok('b-data'));
+    expect(screen.getByTestId('data')).toHaveTextContent('b-data');
   });
 });

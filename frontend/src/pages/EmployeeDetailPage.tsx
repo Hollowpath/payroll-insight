@@ -270,7 +270,7 @@ function AddSalaryForm({ employeeId, onAdded }: { employeeId: string; onAdded: (
  * declarations, classification, access), so the list is re-read whatever else did or did not change. A refresh keeps the rows on screen.
  */
 function AuditList({ employeeId, refreshKey }: { employeeId: string; refreshKey: number }) {
-  const { data, error, loading, reload } = useLoad(() => api.audit(employeeId), [employeeId, refreshKey]);
+  const { data, error, loading, reload } = useLoad(() => api.audit(employeeId), [employeeId], refreshKey);
   return (
     <section aria-labelledby="audit-h">
       <h2 id="audit-h">Audit history</h2>
