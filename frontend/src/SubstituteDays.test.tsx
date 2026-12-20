@@ -127,4 +127,41 @@ describe('scheduling a substitute day: validation and refreshes', () => {
     expect(input1().value).toBe('2026-03-10');
     expect(input2().value).toBe('2026-03-11');
   });
+
+  it('keeps a newer date typed while the save is pending, after the save succeeds', async () => {
+    let item = sub();
+    let finish: () => void = () => {};
+    const { user } = await open({
+      'GET /api/substitute-holidays': () => ({ status: 200, body: [item, s2()] }),
+      'POST /api/substitute-holidays/s1/schedule': async () => {
+        await new Promise<void>((r) => { finish = r; });
+        item = sub({ status: 'SCHEDULED', scheduledDate: '2026-03-10', version: 1 });
+        return { status: 200, body: item };
+      },
+    });
+    type(input1(), '2026-03-10');
+    await user.click(screen.getAllByRole('button', { name: 'Schedule' })[0]);
+    type(input1(), '2026-03-12');                                    // typed while the request is in flight
+    finish();
+    expect(await screen.findByRole('button', { name: 'Reschedule' })).toBeInTheDocument();
+    expect(input1().value).toBe('2026-03-12');                       // not deleted by the earlier request's success
+  });
+
+  it('does not show a refusal of a date the Admin has already replaced beside the new date', async () => {
+    let finish: () => void = () => {};
+    const { user } = await open({
+      'POST /api/substitute-holidays/s1/schedule': async () => {
+        await new Promise<void>((r) => { finish = r; });
+        return { status: 409, body: { title: 'Conflict', detail: 'x', errors: { scheduledDate: 'The employee has pending or approved leave on 2026-03-10.' } } };
+      },
+    });
+    type(input1(), '2026-03-10');
+    await user.click(screen.getAllByRole('button', { name: 'Schedule' })[0]);
+    type(input1(), '2026-03-12');
+    finish();
+    await waitFor(() => expect(screen.getAllByRole('button', { name: 'Schedule' })[0]).toBeEnabled());
+    expect(screen.queryByText(/pending or approved leave on 2026-03-10/)).not.toBeInTheDocument();
+    expect(input1().value).toBe('2026-03-12');
+    expect(input1()).not.toHaveAttribute('aria-invalid');
+  });
 });

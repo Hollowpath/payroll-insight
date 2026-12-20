@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 import { ApiError, api } from '../api';
 import { useAuth } from '../auth';
 import { Empty, ErrorState, Loading, useLoad } from '../components';
@@ -28,8 +28,10 @@ interface RowState {
   notes: Record<string, Note>;
   setDraft: (id: string, value: string) => void;
   setNote: (id: string, note: Note | null) => void;
-  /** The entitlement was saved: forget its draft and message, then refresh. */
-  saved: (id: string) => void;
+  /** The date the Admin has typed for this entitlement right now (the latest, even before the next render). */
+  current: (id: string) => string | undefined;
+  /** The entitlement was saved with `submitted`: forget that draft and its message (a newer draft typed meanwhile is kept), then refresh. */
+  saved: (id: string, submitted: string) => void;
   refresh: () => void;
 }
 
@@ -53,16 +55,21 @@ function ScheduleRow({ item, rows }: { item: SubstituteHoliday; rows: RowState }
     }
     setBusy(true);
     rows.setNote(item.id, null);
+    // The input stays editable while saving. What was submitted is remembered, and a result only touches the draft and message if the
+    // Admin has not typed something newer meanwhile.
+    const submitted = date;
     try {
-      await api.scheduleSubstitute(item, date);
-      rows.saved(item.id);
+      await api.scheduleSubstitute(item, submitted);
+      rows.saved(item.id, submitted);
     } catch (err) {
+      const stillThisDate = (rows.current(item.id) ?? item.scheduledDate ?? '') === submitted;
       if (err instanceof ApiError && err.status === 409 && !err.fieldErrors.scheduledDate) {
         // A stale version: the entitlement changed under the Admin. Refresh the list, keep what was typed, and say why.
         rows.setNote(item.id, { message: 'This entitlement was changed by someone else and the list has been refreshed. Check the date, then save again.', kind: 'info' });
         rows.refresh();
-      } else {
-        // A refusal the Admin can fix by choosing another date (or a network failure): the date stays, no refresh.
+      } else if (stillThisDate) {
+        // A refusal the Admin can fix by choosing another date (or a network failure): the date stays, no refresh. (A refusal of a date
+        // they have already replaced is not shown beside the new one.)
         rows.setNote(item.id, { message: err instanceof ApiError ? (err.fieldErrors.scheduledDate ?? err.message) : 'Something went wrong.', kind: 'error' });
       }
     } finally {
@@ -133,18 +140,28 @@ export function SubstituteDaysPage() {
   };
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [notes, setNotes] = useState<Record<string, Note>>({});
+  const latest = useRef<Record<string, string>>({});
   const rows: RowState = {
     drafts,
     notes,
-    setDraft: (id, value) => setDrafts((d) => ({ ...d, [id]: value })),
+    setDraft: (id, value) => {
+      latest.current = { ...latest.current, [id]: value };
+      setDrafts((d) => ({ ...d, [id]: value }));
+    },
+    current: (id) => latest.current[id],
     setNote: (id, note) => setNotes((n) => {
       const next = { ...n };
       if (note) next[id] = note; else delete next[id];
       return next;
     }),
-    saved: (id) => {
-      setDrafts((d) => { const next = { ...d }; delete next[id]; return next; });
-      setNotes((n) => { const next = { ...n }; delete next[id]; return next; });
+    saved: (id, submitted) => {
+      if ((latest.current[id] ?? submitted) === submitted) {
+        const next = { ...latest.current };
+        delete next[id];
+        latest.current = next;
+        setDrafts((d) => { const n = { ...d }; delete n[id]; return n; });
+        setNotes((n) => { const next2 = { ...n }; delete next2[id]; return next2; });
+      }
       reloadAll();
     },
     refresh: reloadAll,
