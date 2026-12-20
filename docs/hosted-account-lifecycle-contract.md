@@ -1,6 +1,6 @@
 # Hosted account lifecycle: configuration contract (deployment side)
 
-Hosted mode only. **Status: scripts and docs implemented and covered by offline tests with a stand-in `aws`. The Cognito-only verification harness (section 6) was run live once, as run `v2612200441-48bee5` (section 9); the launch scripts, the host stages and the application have not run against AWS, and the Q4 and email-change lookups were added after that run (section 8).** This page is the single place where the application's needs (backend and frontend, `docs/hosted-employee-invitations.md`)
+Hosted mode only. **Status: scripts and docs implemented and covered by offline tests with a stand-in `aws`. The Cognito-only verification harness (section 6) was run live twice: `v2612200441-48bee5` (the full plan, which recorded the Q4 failure) and, after the fix, the targeted run `v2612200545-c18d46` at commit `b409d12` (47 PASS, 0 FAIL; sections 8 and 9). The launch scripts, the host stages and the application have not run against AWS.** This page is the single place where the application's needs (backend and frontend, `docs/hosted-employee-invitations.md`)
 and the launch scripts (`ops/hosted-demo/`) meet. If either side changes one of these values, change this page and the matching offline test together.
 
 ## 1. What the application needs from the pool
@@ -60,7 +60,7 @@ Recovery of an expired or undelivered initial invitation is in `docs/hosted-demo
 
 ## 6. Cognito-only verification harness (deployment side)
 
-- `ops/hosted-demo/verify-accounts.sh`, `verify-checks.sh` and `verify-accounts-teardown.sh` check the plan's eight questions in `docs/hosted-account-management.md` against a throwaway pool (runbook, "Cognito-only account verification"). They make Cognito calls only have run offline against stand-ins and once live (section 9); changes made after that live run are proven offline only (section 8).
+- `ops/hosted-demo/verify-accounts.sh`, `verify-checks.sh` and `verify-accounts-teardown.sh` check the plan's eight questions in `docs/hosted-account-management.md` against a throwaway pool (runbook, "Cognito-only account verification"). They make Cognito calls only have run offline against stand-ins and live (section 9); the Q4 and email-change lookups were proven live by the targeted run, the other checks by the full run.
 - The pool and the client are created by the **same functions** the hosted launch uses (`ops/hosted-demo/pool-lib.sh`: `invitation_pool_create`, `app_client_create`, `LIFECYCLE_SCOPES`), and are read back. If the application needs a different pool or client setting, change `pool-lib.sh` once: the launch and the verification follow, and the offline suites compare them.
 - Address validation (`valid_real_email`/`norm_email` in `ops/hosted-demo/lib.sh`, and the shape check in `host-stages.sh`) now follows the backend: lower-case, at most 254 characters, local part 1 to 64 and domain 1 to 185 characters from `[a-z0-9._%+-]` and `[a-z0-9.-]`. If the backend regex changes, change these together.
 - The harness exercises exactly the eight actions of section 2 plus `VerifyUserAttribute` (holder's own access token with `aws.cognito.signin.user.admin`), `GetUser` (access-token liveness) and the token endpoint's refresh and revoke calls. It needs credentials that can create and delete a pool in the account; that is the owner's own, not the host role.
@@ -103,4 +103,22 @@ This is the second live run, after the RESEND and verify fixes of sections 7 and
 | Q5 suspension and reinstatement; Q6 recovery; Q8 global sign-out; Q10 refresh-token revocation | PASS |
 | Sign-in that stopped on a state mismatch | rejected as designed, nothing stored; repeated successfully |
 
-**Teardown.** The owner ran `verify-accounts-teardown.sh` for this run and reported it successful. The run directory under `.local/hosted-demo/` holds only the report and the state file; the private directory (tokens, client secret, address) is gone, which the script does only after it has verified that the pool and domain are gone. These results are from the owner's live run; the offline suites do not reproduce them. The section 8 guard (the Q4 lookup in `check duplicates` and the same lookup in `email-change-start`) was **implemented AFTER live run `v2612200441-48bee5`**, so that run did not exercise it and it has been proven offline only until the harness is run live again.
+**Teardown.** The owner ran `verify-accounts-teardown.sh` for this run and reported it successful. The run directory under `.local/hosted-demo/` holds only the report and the state file; the private directory (tokens, client secret, address) is gone, which the script does only after it has verified that the pool and domain are gone. These results are from the owner's live run; the offline suites do not reproduce them. The section 8 guard (the Q4 lookup in `check duplicates` and the same lookup in `email-change-start`) was **implemented AFTER live run `v2612200441-48bee5`**, so that run did not exercise it; it was first proven live by the targeted run below.
+
+### Targeted live run `v2612200545-c18d46` (commit `b409d12`, after the Q4 fix)
+
+Result: **47 PASS, 0 FAIL.** It re-ran the checks the fix touches, from the pool read-back through the invitation, Q4, Q1, Q2, Q3, Q9 and Q10, with these outcomes:
+
+| Check | Result |
+|---|---|
+| I: RESEND with the preconditions of section 7 (subject, pending, verified, address lookup, returned subject) | PASS; the second email arrived |
+| Q4: duplicate creation | refused (`UsernameExistsException`) |
+| Q4: lookup of an address another account holds | PASS: it finds that account (the `ADDRESS_IN_USE` check) and the duplicate update is **not sent** |
+| Q4: member's address afterwards | PASS: unchanged and `email_verified` still `true` |
+| Q1: lookup of the new (plus-addressed) address | PASS: free, answered `UserNotFoundException`; the change was then requested and stayed pending with the old address verified |
+| Q2, Q3, Q9 | PASS (step-up scope, verification, fresh `auth_time`) |
+| Q10 | PASS: `VerifyUserAttribute` succeeded with an access token issued alongside a refresh token. The revocation endpoint itself (refresh token revoked, access token then unusable) was **not** exercised here; it was last tested in the full run `v2612200441-48bee5`. |
+
+**Resolution of the original Q4 failure.** The failure recorded in section 8 (`Q4 FAIL AdminUpdateUserAttributes accepted ANOTHER ACCOUNT'S address`) is kept as it happened. It was resolved by the lookup before the request, not by Cognito refusing the update: Cognito still accepts such a request, so the guard is what prevents it. An upper-case variant of an existing address is still accepted by Cognito as a new user; the application's lower-casing and claim check cover that.
+
+**Teardown.** Completed, and the private files were deleted (reported by the owner; the run directory again holds only the report and the state file). The checks not in the targeted run (Q5, Q6, Q7, Q8 and the bootstrap check B) rest on the full run `v2612200441-48bee5`. The targeted run's own script and test counts were 113 and 42 offline at that commit.
