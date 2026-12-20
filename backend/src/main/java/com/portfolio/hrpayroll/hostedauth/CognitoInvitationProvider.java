@@ -99,6 +99,17 @@ public class CognitoInvitationProvider implements EmployeeInvitationProvider, Ac
             if (!existing.subject().equals(subject)) throw new ProviderFailure(Failure.IDENTITY_MISMATCH);
             String email = found.userAttributes().stream().filter(a -> "email".equals(a.name())).map(AttributeType::value)
                     .filter(v -> v != null && !v.isBlank()).findFirst().orElseThrow(() -> new ProviderFailure(Failure.REJECTED));
+            boolean verified = found.userAttributes().stream().anyMatch(a -> "email_verified".equals(a.name()) && "true".equalsIgnoreCase(a.value()));
+            if (!verified) throw new ProviderFailure(Failure.REJECTED);       // an unverified address is never trusted as the destination
+            // The address must resolve, in the pool, to this same pending account before anything is sent to it.
+            AdminGetUserResponse byAddress;
+            try {
+                byAddress = client.adminGetUser(AdminGetUserRequest.builder().userPoolId(userPoolId).username(email).build());
+            } catch (UserNotFoundException gone) {
+                throw new ProviderFailure(Failure.IDENTITY_MISMATCH);
+            }
+            if (byAddress.userStatus() != UserStatusType.FORCE_CHANGE_PASSWORD) throw new ProviderFailure(Failure.NOT_PENDING);
+            if (!invited(byAddress.userAttributes()).subject().equals(subject)) throw new ProviderFailure(Failure.IDENTITY_MISMATCH);
             AdminCreateUserResponse sent = client.adminCreateUser(AdminCreateUserRequest.builder()
                     .userPoolId(userPoolId)
                     .username(email)

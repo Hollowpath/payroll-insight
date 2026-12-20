@@ -65,7 +65,17 @@ public interface EmployeeInvitationProvider {
      */
     Invited invite(String email, String displayName) throws ProviderFailure;
 
-    /** Re-sends the invitation to the account with this subject (restarting its expiry). Never creates an account. */
+    /**
+     * Re-sends the invitation to the account with this subject (restarting its expiry). Never creates an account.
+     *
+     * <p>The subject is the only input. An implementation may have to address the send by the account's own sign-in address (Cognito
+     * rejects the subject as the username of a resend), and then it must, before sending anything: read the account by subject and require
+     * it to be pending with that subject; require the address it holds to be provider-verified (else {@link Failure#REJECTED});
+     * look that address up at the provider and require it to resolve to the same pending subject (else {@link Failure#IDENTITY_MISMATCH}
+     * or {@link Failure#NOT_PENDING}); and afterwards require the provider's response to carry the requested subject (else
+     * {@link Failure#IDENTITY_MISMATCH} or {@link Failure#NO_SUBJECT}). The address is never taken from the application's records.
+     * If any precondition fails, nothing is sent.
+     */
     Invited resend(String subject) throws ProviderFailure;
 
     /**
