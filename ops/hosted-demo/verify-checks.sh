@@ -113,11 +113,22 @@ check_duplicates() {
   sub="$(create_user "$upper" yes true | tr -d '\r')" && [[ "$sub" =~ ^[0-9a-f-]{36}$ ]]; rc=$?
   if [ "$rc" -ne 0 ]; then info Q4 "an upper-case variant of an existing address is refused too (class $(err_class)): the pool is case-insensitive"
   else delete_user "$sub"; info Q4 "an upper-case variant of an existing address was ACCEPTED as a new user: the application's lower-casing and its own claim check are what prevent it"; fi
-  if cog admin-update-user-attributes "{\"UserPoolId\":\"$COGNITO_POOL_ID\",\"Username\":\"$MEMBER_SUB\",\"UserAttributes\":[{\"Name\":\"email\",\"Value\":\"$ADMIN_MAIL\"}]}" >/dev/null; then
-    fail Q4 "AdminUpdateUserAttributes accepted ANOTHER ACCOUNT'S address as a login-email change: only the application's database claim stands between two accounts and one address"
-  else cls="$(err_class)"; pass Q4 "AdminUpdateUserAttributes to an address another account owns is refused (class ${cls:-unknown})"; fi
+  # Live Q4 (first run, kept in docs/hosted-account-lifecycle-contract.md section 8): Cognito ACCEPTS AdminUpdateUserAttributes for an address another account holds (verify-before-update leaves the
+  # existing verified address unchanged), so only a lookup BEFORE the request stands between two accounts and one address. The application does that lookup (AdminGetUser by the new address;
+  # any account holding it means nothing is requested). The harness does the same lookup, through a private JSON file, and does NOT send the duplicate update.
+  local held
+  if st="$(by_address "$ADMIN_MAIL" "$Q_USER")"; then
+    held="$(by_address "$ADMIN_MAIL" "UserAttributes[?Name=='sub'].Value | [0]")" || held=""
+    if [ "$held" = "$ADMIN_SUB" ]; then pass Q4 "the lookup of an address another account holds finds that account (the application's ADDRESS_IN_USE check): the duplicate email-change request is NOT sent"
+    else fail Q4 "the lookup of the Administrator's address did not name the Administrator's subject: the guard cannot be relied on"; fi
+  else fail Q4 "the lookup of an address another account holds found nothing ($(err_class)): the application's guard would let a duplicate email-change request through"; fi
+  if [ "${VERIFY_RAW_DUPLICATE_UPDATE:-}" = 1 ]; then      # opt-in: re-observe Cognito's own behaviour (it mails a verification code to the held address)
+    if cog admin-update-user-attributes "{\"UserPoolId\":\"$COGNITO_POOL_ID\",\"Username\":\"$MEMBER_SUB\",\"UserAttributes\":[{\"Name\":\"email\",\"Value\":\"$ADMIN_MAIL\"}]}" >/dev/null; then
+      info Q4 "RAW PROBE: Cognito itself ACCEPTED another account's address as an email-change request (as seen live); the next check shows whether the verified address stayed"
+    else info Q4 "RAW PROBE: Cognito itself refused another account's address (class $(err_class))"; fi
+  else info Q4 "Cognito's own duplicate update was NOT sent (set VERIFY_RAW_DUPLICATE_UPDATE=1 to re-observe it)"; fi
   st="$(user_state "$MEMBER_SUB")" || { fail Q4 "the member cannot be read afterwards"; return; }
-  [ "$(field "$st" 3)" = "$(member_email_now)" ] && pass Q4 "the member's own address is unchanged after the refused duplicate" || fail Q4 "the member's address changed after the duplicate attempt"
+  [ "$(field "$st" 3)" = "$(member_email_now)" ] && pass Q4 "the member's own verified address is unchanged after the duplicate attempt" || fail Q4 "the member's address CHANGED after the duplicate attempt"
 }
 
 # ---- Q7: plus addressing and the sender -------------------------------------------------------------------------------------------------------------------------

@@ -105,8 +105,10 @@ dologin "$ID" member 0
 yes_ "the invited member signs in (first sign-in sets a password): CONFIRMED afterwards" '[ "$LRC" = 0 ] && [ -s "$RD/private/tokens-member.json" ]'
 V "$TMP/obs-yes" - -- "$VER" check "$ID" invite
 yes_ "invite again after sign-in: CONFIRMED, and RESEND for a confirmed user is reported (information, not a failure)" '[ "$RC" -eq 0 ] && printf "%s" "$OUT" | grep -q "PASS I status CONFIRMED"'
+UPD0="$(grep -c "admin-update-user-attributes" "$LOG")"
 V - - -- "$VER" check "$ID" duplicates
-yes_ "Q4 duplicates: create refused (UsernameExistsException), an upper-case variant handled, an update to another account's address refused (AliasExistsException), the member's own address untouched" '[ "$RC" -eq 0 ] && printf "%s" "$OUT" | grep -q "PASS Q4 AdminCreateUser for an address that already has an account is refused by Cognito (class UsernameExistsException)" && printf "%s" "$OUT" | grep -q "PASS Q4 AdminUpdateUserAttributes to an address another account owns is refused (class AliasExistsException)" && printf "%s" "$OUT" | grep -q "PASS Q4 the member.s own address is unchanged"'
+UPD1="$(grep -c "admin-update-user-attributes" "$LOG")"
+yes_ "Q4 duplicates: create refused (UsernameExistsException); the backend-style lookup of the held address finds that account and the duplicate update is NOT sent; the member's verified address untouched" '[ "$RC" -eq 0 ] && printf "%s" "$OUT" | grep -q "PASS Q4 AdminCreateUser for an address that already has an account is refused by Cognito (class UsernameExistsException)" && printf "%s" "$OUT" | grep -q "PASS Q4 the lookup of an address another account holds finds that account" && printf "%s" "$OUT" | grep -q "INFO Q4 Cognito.s own duplicate update was NOT sent" && printf "%s" "$OUT" | grep -q "PASS Q4 the member.s own verified address is unchanged" && ! printf "%s" "$OUT" | grep -q "AdminUpdateUserAttributes accepted ANOTHER" && [ "$UPD1" = "$UPD0" ]'
 V - - -- "$VER" check "$ID" plus
 yes_ "Q7 plus addressing: accepted as a separate account and cleaned up; the sender is named" '[ "$RC" -eq 0 ] && printf "%s" "$OUT" | grep -q "PASS Q7 a plus-addressed login" && printf "%s" "$OUT" | grep -q "COGNITO_DEFAULT"'
 V "$TMP/obs-yes" - -- "$VER" check "$ID" email-change-start
@@ -213,7 +215,14 @@ DLOBS="$TMP/obs-no"; dologin "$ID2" member 1; DLOBS="$TMP/obs-yes"
 yes_ "Q9: if the page did NOT ask for the password again, the observation FAILS the sign-in (a stale session was reused) and the tokens are deleted" '[ "$LRC" -ne 0 ] && printf "%s" "$LOUT" | grep -q "FAIL Q9 no: Did the page ask for the email and password AGAIN" && [ ! -e "$RD2/private/tokens-member-stepup.json" ]'
 dologin "$ID2" member 1
 V - dup-allowed -- "$VER" check "$ID2" duplicates; R2="$RC"; O2="$OUT"
-yes_ "a provider that accepts a duplicate address FAILS Q4 on both paths" '[ "$R2" -ne 0 ] && printf "%s" "$O2" | grep -q "FAIL Q4 AdminCreateUser created a SECOND user" && printf "%s" "$O2" | grep -q "FAIL Q4 AdminUpdateUserAttributes accepted ANOTHER ACCOUNT"'
+yes_ "a provider that accepts a duplicate address on creation FAILS Q4" '[ "$R2" -ne 0 ] && printf "%s" "$O2" | grep -q "FAIL Q4 AdminCreateUser created a SECOND user"'
+V - address-unresolvable -- "$VER" check "$ID2" duplicates; R2="$RC"; O2="$OUT"
+yes_ "a lookup that cannot find the held address FAILS Q4 (the guard would let a duplicate request through) and still sends nothing" '[ "$R2" -ne 0 ] && printf "%s" "$O2" | grep -q "FAIL Q4 the lookup of an address another account holds found nothing"'
+UPD2="$(grep -c "admin-update-user-attributes" "$LOG")"; V - - VERIFY_RAW_DUPLICATE_UPDATE=1 -- "$VER" check "$ID2" duplicates; R2="$RC"; O2="$OUT"
+yes_ "RAW PROBE (opt-in), live behaviour modelled: Cognito ACCEPTS another account's address as an email-change request, the existing verified address stays, and Q4 still passes" '[ "$R2" -eq 0 ] && printf "%s" "$O2" | grep -q "INFO Q4 RAW PROBE: Cognito itself ACCEPTED another account.s address" && printf "%s" "$O2" | grep -q "PASS Q4 the member.s own verified address is unchanged" && [ "$(grep -c "admin-update-user-attributes" "$LOG")" = "$((UPD2+1))" ]'
+MS3="$(sget "$ID2" MEMBER_SUB)"; UF3="$FDIR2/cog/users/$MS3"
+V - immediate-email VERIFY_RAW_DUPLICATE_UPDATE=1 -- "$VER" check "$ID2" duplicates; R2="$RC"; O2="$OUT"; sed -i "s/^email=.*/email=$MB/" "$UF3"; sed -i '/^pending=/d' "$UF3"
+yes_ "a provider that APPLIES the duplicate address at once FAILS Q4 (the verified address changed)" '[ "$R2" -ne 0 ] && printf "%s" "$O2" | grep -q "FAIL Q4 the member.s address CHANGED after the duplicate attempt"'
 V - signout-noop -- "$VER" check "$ID2" global-signout; R3="$RC"; O3="$OUT"
 yes_ "a global sign-out that does not revoke FAILS Q8" '[ "$R3" -ne 0 ] && printf "%s" "$O3" | grep -q "FAIL Q8 the refresh token STILL works after AdminUserGlobalSignOut"'
 dologin "$ID2" member 1

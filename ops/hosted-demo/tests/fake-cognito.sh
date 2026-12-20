@@ -3,7 +3,7 @@
 # ONE user pool in $FAKE_DIR/cog (users, pending email changes, the sign-out epoch, revoked tokens) so the verification harness can be exercised end to end WITHOUT contacting AWS. It models
 # what the application's contract expects Cognito to do; FAKE_COG_QUIRK=<comma list> makes it misbehave on purpose so the harness can be shown to REPORT a deviation:
 #   immediate-email (AdminUpdateUserAttributes applies at once)  dup-allowed (duplicates accepted)  no-scope-check (VerifyUserAttribute ignores the scope)
-#   refresh-survives (a disabled account's refresh token still works)  signout-noop (global sign-out changes nothing)  resend-refused (RESEND refuses everything)  resend-other-account (RESEND answers with another subject)  address-resolves-elsewhere (AdminGetUser by address names another subject)
+#   refresh-survives (a disabled account's refresh token still works)  signout-noop (global sign-out changes nothing)  resend-refused (RESEND refuses everything)  resend-other-account (RESEND answers with another subject)  address-resolves-elsewhere (AdminGetUser by address names another subject)  address-unresolvable (AdminGetUser by address finds nothing)
 # REAL BEHAVIOUR, always modelled (seen against live Cognito): RESEND accepts the account's sign-in ADDRESS as Username and refuses its SUBJECT (InvalidParameterException).
 # Exit 99 = "not mine": fake-aws.sh then falls through to its own cases. Errors look like the real CLI's: "An error occurred (Class) when calling the Op operation: ...".
 C="$FAKE_DIR/cog"; mkdir -p "$C/users"
@@ -87,11 +87,12 @@ case "$CMD" in
     echo "$s" ;;
   admin-get-user)
     un="$(opt --username)"; [ -n "$un" ] || un="$(jfile | jstr Username)"; s="$(user_or_die "$un" AdminGetUser)" || exit 254
+    if [[ "$un" == *@* ]] && q address-unresolvable; then err UserNotFoundException AdminGetUser "User does not exist."; fi
     if [[ "$un" == *@* ]] && q address-resolves-elsewhere; then case "$a" in *UserStatus*) ;; *) echo "3c0ffee0-0000-4000-8000-888888888888"; exit 0 ;; esac; fi
     case "$a" in *UserStatus*) printf '%s\t%s\t%s\t%s\n' "$(uget "$s" enabled)" "$(uget "$s" status)" "$(uget "$s" email)" "$(uget "$s" verified)" ;; *sub*) echo "$s" ;; *) echo "$s" ;; esac ;;
   admin-update-user-attributes)
     body="$(jfile)"; s="$(user_or_die "$(printf '%s' "$body" | jstr Username)" AdminUpdateUserAttributes)" || exit 254; ne="$(lc "$(printf '%s' "$body" | attr email)")"
-    if ! q dup-allowed; then h="$(holder_of "$ne")" && [ "$h" != "$s" ] && err AliasExistsException AdminUpdateUserAttributes "An account with the email already exists."; fi
+    # LIVE BEHAVIOUR (Q4): a request for an address another account holds is ACCEPTED (nothing is refused); with verify-before-update the existing address stays and the change is pending.
     if q immediate-email; then uset "$s" email "$ne"; else uset "$s" pending "$ne"; echo "code $s" >> "$C/mails"; fi ;;
   verify-user-attribute)
     body="$(jfile)"; at="$(printf '%s' "$body" | jstr AccessToken)"; code="$(printf '%s' "$body" | jstr Code)"
