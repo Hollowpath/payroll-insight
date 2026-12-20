@@ -17,7 +17,7 @@ and the launch scripts (`ops/hosted-demo/`) meet. If either side changes one of 
 
 | Provider method (`AccountProvider` / `EmployeeInvitationProvider`) | Cognito call | IAM action |
 |---|---|---|
-| send / resend invitation | `AdminCreateUser` | `cognito-idp:AdminCreateUser` |
+| send / resend invitation | `AdminCreateUser` (resend: `MessageAction=RESEND`, **`Username` = the account's sign-in address**, section 7) | `cognito-idp:AdminCreateUser` |
 | describe (state, resend lookup, cleanup check) | `AdminGetUser` | `cognito-idp:AdminGetUser` |
 | cancel invitation (remove unused account) | `AdminDeleteUser` | `cognito-idp:AdminDeleteUser` |
 | suspend | `AdminDisableUser` | `cognito-idp:AdminDisableUser` |
@@ -52,6 +52,7 @@ because it uses the same provider and the same permissions. The reconcile loop a
 
 ## 5. Outstanding for the application side
 
+- **`CognitoInvitationProvider.resend` must be changed (not done here).** It sends `RESEND` with the **subject** as `Username`, which live Cognito refused (`UserNotFoundException`); the account's address was accepted. Fix: `AdminGetUser` by subject (already done in `waitingAccount`), check the returned `sub`, then send `RESEND` with the email attribute **Cognito holds for that subject** (not the application's possibly edited address), and check the answer's `sub` equals the stored subject before treating it as sent. `CognitoInvitationProviderTest` and `docs/hosted-employee-invitations.md` (resend "never by the address", step 5a) change with it.
 - Nothing in the scripts depends on a new backend variable. If the backend adds one (for example a reconcile interval), add it to
   `docker-compose.hosted.yml`, `.env.hosted.example`, `invitation_kv` and the "the names written are names Compose passes" offline check.
 - The scripts assume the operator command `provision-admin` accepts any syntactically valid address in `APP_HOSTED_OPERATOR_ADMIN_EMAIL` and that the
@@ -66,3 +67,11 @@ Recovery of an expired or undelivered initial invitation is in `docs/hosted-demo
 - Address validation (`valid_real_email`/`norm_email` in `ops/hosted-demo/lib.sh`, and the shape check in `host-stages.sh`) now follows the backend: lower-case, at most 254 characters, local part 1 to 64 and domain 1 to 185 characters from `[a-z0-9._%+-]` and `[a-z0-9.-]`. If the backend regex changes, change these together.
 - The harness exercises exactly the eight actions of section 2 plus `VerifyUserAttribute` (holder's own access token with `aws.cognito.signin.user.admin`), `GetUser` (access-token liveness) and the token endpoint's refresh and revoke calls. It needs credentials that can create and delete a pool in the account; that is the owner's own, not the host role.
 - Step-up (verified against `HostedLoginService` and `IdTokenValidator` on `feat/employee-invitations`): the harness sends `nonce` on every sign-in and `prompt=login` plus the extra scope on a step-up, and checks the ID token the way the backend does: nonce equal, one audience equal to the client id, issuer of this pool, `token_use=id`, the account's subject, and for a step-up an `auth_time` from (start - 60 s) to (now + 60 s). If the backend's rule changes, change `verify-accounts.sh` (`AUTH_SKEW` and the checks after the token exchange) with it.
+
+## 7. RESEND takes the address, not the subject (seen against live Cognito)
+
+`AdminCreateUser` with `MessageAction=RESEND` is **refused with `UserNotFoundException` when `Username` is the subject** and **accepted when it is the account's sign-in address**. Every other admin call in section 2 still takes the subject. Identity must not weaken because of this:
+
+- Read the account **by subject** first and take the address **from Cognito's record for that subject**, never from the application's copy or from input.
+- Send it only inside a private JSON input file (never a command-line argument, log or report) and require the answer's `sub` to equal the subject. Mismatch means stop: a resend must never reach or create another account.
+- The harness does this in `resend_member` (`ops/hosted-demo/verify-checks.sh`); the stand-in (`tests/fake-cognito.sh`) always refuses a subject for RESEND, and `test-verify-accounts-offline.sh` fails if that is reversed. The Administrator recovery steps (runbook, "Initial Administrator invitation: recovery") use the address in the private file and check the returned `sub`.

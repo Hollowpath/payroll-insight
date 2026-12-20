@@ -100,7 +100,7 @@ yes_ "the sign-in URL carries PKCE (S256) and state, asks only for openid, and n
 V "$TMP/obs-yes" - -- "$VER" check "$ID" bootstrap
 yes_ "bootstrap after sign-in: CONFIRMED" '[ "$RC" -eq 0 ] && printf "%s" "$OUT" | grep -q "PASS B status CONFIRMED"'
 V "$TMP/obs-yes" - -- "$VER" check "$ID" invite
-yes_ "invite: created like the application does, pending, RESEND accepted with the SUBJECT as the username" '[ "$RC" -eq 0 ] && printf "%s" "$OUT" | grep -q "PASS I status FORCE_CHANGE_PASSWORD" && printf "%s" "$OUT" | grep -q "PASS I RESEND accepted with the SUBJECT as the username"'
+yes_ "invite: created like the application does, pending, RESEND accepted with the account's own address (read back by the subject, same subject answered)" '[ "$RC" -eq 0 ] && printf "%s" "$OUT" | grep -q "PASS I status FORCE_CHANGE_PASSWORD" && printf "%s" "$OUT" | grep -q "PASS I RESEND accepted with the account.s own address, read back by the SUBJECT"'
 dologin "$ID" member 0
 yes_ "the invited member signs in (first sign-in sets a password): CONFIRMED afterwards" '[ "$LRC" = 0 ] && [ -s "$RD/private/tokens-member.json" ]'
 V "$TMP/obs-yes" - -- "$VER" check "$ID" invite
@@ -174,8 +174,16 @@ yes_ "the test switch for a stand-in token endpoint is refused without VERIFY_OF
 echo "=== F. the harness REPORTS a provider that deviates from the application's contract"
 CURFD="$FDIR2"; V - - -- "$VER" create; ID2="$(vid)"; RD2="$(RDIR "$ID2")"
 dologin "$ID2" admin 0
-V "$TMP/obs-yes" resend-needs-email -- "$VER" check "$ID2" invite; R1="$RC"; O1="$OUT"
-yes_ "a provider that refuses RESEND with a subject FAILS the invitation check (the application's resend would break)" '[ "$R1" -ne 0 ] && printf "%s" "$O1" | grep -q "FAIL I RESEND with the subject was refused"'
+V "$TMP/obs-yes" resend-refused -- "$VER" check "$ID2" invite; R1="$RC"; O1="$OUT"
+yes_ "a provider that refuses the RESEND FAILS the invitation check (the application's resend would break)" '[ "$R1" -ne 0 ] && printf "%s" "$O1" | grep -q "FAIL I RESEND was refused"'
+V "$TMP/obs-yes" resend-other-account -- "$VER" check "$ID2" invite; R1="$RC"; O1="$OUT"
+yes_ "a RESEND that answers for a DIFFERENT subject FAILS the invitation check (identity compared, never assumed)" '[ "$R1" -ne 0 ] && printf "%s" "$O1" | grep -q "FAIL I RESEND answered for a DIFFERENT subject"'
+fcog() { env FAKE_DIR="$FDIR2" FAKE_LOG="$LOG" FAKE_COGNITO=1 FAKE_SCENARIO=ok PATH="$BIN:$PATH" aws --region ap-southeast-1 cognito-idp "$@"; }
+MS2="$(sget "$ID2" MEMBER_SUB)"; JF="$TMP/resend-probe.json"
+printf '{"UserPoolId":"x","Username":"%s","MessageAction":"RESEND"}' "$MS2" > "$JF"; fcog admin-create-user --cli-input-json "file://$JF" >/dev/null 2>"$TMP/p1.err"; P1=$?
+printf '{"UserPoolId":"x","Username":"%s","MessageAction":"RESEND"}' "$MB" > "$JF"; fcog admin-create-user --cli-input-json "file://$JF" >"$TMP/p2.out" 2>/dev/null; P2=$?; rm -f "$JF"
+yes_ "REGRESSION (live Cognito): the stand-in refuses RESEND with the SUBJECT as Username (UserNotFoundException) and accepts the account's own address, answering that account's subject" '[ "$P1" -ne 0 ] && grep -q "UserNotFoundException" "$TMP/p1.err" && [ "$P2" -eq 0 ] && grep -q "$MS2" "$TMP/p2.out"'
+yes_ "the harness never sends the subject as the RESEND username, and the address goes only through the private input file" '! grep -n "Username.*MEMBER_SUB.*RESEND\|MEMBER_SUB.*MessageAction" "$OPS/verify-checks.sh" && grep -q "Username..:..\$addr" "$OPS/verify-checks.sh"'
 V - - -- "$VER" check "$ID2" invite
 dologin "$ID2" member 0
 dologin "$ID2" member 1 no-scope-issued

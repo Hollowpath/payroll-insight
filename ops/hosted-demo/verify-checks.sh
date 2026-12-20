@@ -51,10 +51,23 @@ check_bootstrap() {
   [ "$(field "$st" 1)" = True ] && pass B "the account is enabled" || fail B "the account is not enabled"
 }
 
+# Live Cognito REFUSES a RESEND whose Username is the subject (UserNotFoundException) and accepts the account's own sign-in address. So the address is read back BY SUBJECT first, compared with the
+# one expected, and sent only inside the private input file; the answer must name the same subject, so a resend can never reach or create another account. rc 0 accepted, 1 refused or not attempted
+# (RESEND_WHY says why when it was not Cognito's refusal), 2 the answer named a different subject.
+resend_member() { # <sub> <expected address> [extra JSON members, e.g. ,"DesiredDeliveryMediums":["EMAIL"]]
+  local st addr got; RESEND_WHY=""
+  st="$(user_state "$1")" || { RESEND_WHY="the account cannot be read by its subject ($(err_class)), so nothing was sent"; return 1; }
+  addr="$(field "$st" 3)"
+  [ -n "$addr" ] && [ "$addr" = "$2" ] || { RESEND_WHY="the address Cognito holds for that subject is not the expected one, so nothing was sent"; return 1; }
+  got="$(cog admin-create-user "{\"UserPoolId\":\"$COGNITO_POOL_ID\",\"Username\":\"$addr\",\"MessageAction\":\"RESEND\"${3:-}}" --query "User.Attributes[?Name=='sub'].Value | [0]" --output text)" || return 1
+  [ "$got" = "$1" ] || return 2
+  return 0
+}
+
 # ---- I: invitation and resend -------------------------------------------------------------------------------------------------------------------------------------
 check_invite() {
   need_mailboxes; need_state ADMIN_SUB
-  local st sub
+  local st sub rc
   if [ -z "${MEMBER_SUB:-}" ]; then
     sub="$(create_user "$MEMBER_MAIL" no true | tr -d '\r')" || true
     [[ "$sub" =~ ^[0-9a-f-]{36}$ ]] || { fail I "AdminCreateUser for the invited member failed ($(err_class))"; return; }
@@ -65,14 +78,17 @@ check_invite() {
   if [ "$(field "$st" 2)" = FORCE_CHANGE_PASSWORD ]; then
     pass I "status FORCE_CHANGE_PASSWORD (pending first sign-in)"
     observe I I-mail "Did the invitation email arrive at the MEMBER mailbox with a temporary password?"
-    if cog admin-create-user "{\"UserPoolId\":\"$COGNITO_POOL_ID\",\"Username\":\"$MEMBER_SUB\",\"MessageAction\":\"RESEND\",\"DesiredDeliveryMediums\":[\"EMAIL\"]}" --query User.Username --output text >/dev/null; then
-      pass I "RESEND accepted with the SUBJECT as the username (what the application's resend sends)"
-      observe I I-resend "Did a SECOND invitation email arrive, and does the FIRST temporary password now fail at sign-in?"
-    else fail I "RESEND with the subject was refused ($(err_class)): the application's resend would fail (docs/hosted-employee-invitations.md)"; fi
+    resend_member "$MEMBER_SUB" "$(member_email_now)" ',"DesiredDeliveryMediums":["EMAIL"]' && rc=0 || rc=$?
+    case "$rc" in
+      0) pass I "RESEND accepted with the account's own address, read back by the SUBJECT and compared first; the answer named the same subject (what the application's resend must send)"
+         observe I I-resend "Did a SECOND invitation email arrive, and does the FIRST temporary password now fail at sign-in?" ;;
+      2) fail I "RESEND answered for a DIFFERENT subject than the invited member: a resend must never reach or create another account" ;;
+      *) fail I "RESEND was refused (${RESEND_WHY:-class $(err_class)}): the application's resend would fail (docs/hosted-account-lifecycle-contract.md section 7)" ;;
+    esac
   elif [ "$(field "$st" 2)" = CONFIRMED ]; then
     pass I "status CONFIRMED: the member signed in and chose a password"
-    cog admin-create-user "{\"UserPoolId\":\"$COGNITO_POOL_ID\",\"Username\":\"$MEMBER_SUB\",\"MessageAction\":\"RESEND\"}" --query User.Username --output text >/dev/null \
-      && info I "RESEND for an already-confirmed user was ACCEPTED (the application refuses this itself: NOT_PENDING)" || info I "RESEND for an already-confirmed user is refused by Cognito: class $(err_class)"
+    resend_member "$MEMBER_SUB" "$(member_email_now)" \
+      && info I "RESEND for an already-confirmed user was ACCEPTED (the application refuses this itself: NOT_PENDING)" || info I "RESEND for an already-confirmed user is not accepted: ${RESEND_WHY:-class $(err_class)}"
   else fail I "unexpected member status '$(field "$st" 2)'"; fi
 }
 
