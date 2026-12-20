@@ -190,16 +190,15 @@ public class PayslipExplanationWorker {
         List<Choice> accepted = null;
         String errorCode = null;
         try {
-            OwnPayslipView p = management.ownPayslip(claim.employeeId(), claim.runId());
-            Map<String, Fact> facts = PayslipExplanationService.facts(p);
+            PayslipExplanationService.Basis basis = explanations.basis(claim.employeeId(), claim.runId());
             try {
-                suggestion = configured.suggest(PayslipExplanationService.input(p, facts));
+                suggestion = configured.suggest(PayslipExplanationService.input(basis));
             } catch (Exception | LinkageError e) {
                 log.warn("Explanation provider failed ({}); using the saved breakdown.", PayslipExplanationService.describe(e));   // a fixed category only
                 errorCode = category(e);
             }
             if (errorCode == null) {
-                accepted = explanations.validate(suggestion, facts);
+                accepted = explanations.validate(suggestion, basis);
                 if (accepted == null) {
                     log.warn("Explanation provider failed ({}); using the saved breakdown.", "category=" + FailureCategory.REJECTED_EVIDENCE);
                     errorCode = FailureCategory.REJECTED_EVIDENCE.name();

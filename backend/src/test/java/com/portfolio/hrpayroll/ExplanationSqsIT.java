@@ -111,7 +111,7 @@ class ExplanationSqsIT extends ExplanationTestBase {
     void freshFakes() {
         fake.reset();
         queue.reset();
-        fake.answer = pick(new ExplanationProvider.Choice("NET_PAY_SUMMARY", List.of("total.net")));
+        fake.answer = pick(new ExplanationProvider.Choice("CONTRIBUTION_BASIS", List.of("wage.epf")));
     }
 
     String col(String column, UUID runId) {

@@ -228,9 +228,20 @@ public class PayrollManagementService {
         return new OwnPayslipList(out);
     }
 
+    public OwnPayslipView ownPayslip(UUID employeeId, UUID runId) {
+        return ownPayslipEvidence(employeeId, runId).view();
+    }
+
+    /** The caller's own Paid payslip view together with the caller's own saved result it was read from (for the explanation's insights). */
+    public record OwnPayslipEvidence(OwnPayslipView view, Map<String, Object> result) {}
+
+    /**
+     * Authorizes exactly as {@link #ownPayslip} does (the same neutral 404 for an unknown, unpaid or not-the-caller's run) and also returns the
+     * caller's own saved result entry. Another employee's entry is never read into the result.
+     */
     @Transactional(readOnly = true)
     @SuppressWarnings("unchecked")
-    public OwnPayslipView ownPayslip(UUID employeeId, UUID runId) {
+    public OwnPayslipEvidence ownPayslipEvidence(UUID employeeId, UUID runId) {
         Object[] run = jdbc.sql("select r.wage_month, r.approved_revision_id, p.actual_payment_date from payroll_run r "
                         + "join payment_record p on p.run_id = r.id where r.id = :id and r.status = 'PAID'")
                 .param("id", runId)
@@ -272,10 +283,10 @@ public class PayrollManagementService {
         Map<String, Object> employer = new LinkedHashMap<>((Map<String, Object>) totals.get("employerContributions"));
         employer.put("total", totals.get("employerTotal"));
         String employerName = (String) ((Map<String, Object>) source.get("company")).get("employerName");
-        return new OwnPayslipView(runId, ((YearMonth) run[0]).toString(), (LocalDate) run[2], employerName, (String) facts.get("employeeNo"),
+        return new OwnPayslipEvidence(new OwnPayslipView(runId, ((YearMonth) run[0]).toString(), (LocalDate) run[2], employerName, (String) facts.get("employeeNo"),
                 (String) facts.get("fullName"), (String) facts.get("identitySuffix"), days, earnings,
                 new LinkedHashMap<>((Map<String, Object>) totals.get("employeeDeductions")), (String) totals.get("totalDeductions"),
-                (String) totals.get("netPay"), employer);
+                (String) totals.get("netPay"), employer), result);
     }
 
     static final String SAMPLE_LABEL = "Sample explanation — no AI model called.";

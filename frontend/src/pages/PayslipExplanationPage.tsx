@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { ApiError, api } from '../api';
 import { ErrorState, Loading, useLoad } from '../components';
-import type { PayslipExplanation } from '../types';
+import type { ExplanationEvidence, PayslipExplanation } from '../types';
 import { NOT_AVAILABLE, UUID } from './PayslipsPage';
 
 /**
@@ -14,6 +14,20 @@ export const explanationPolling = { intervalMs: 2000, maxAttempts: 30 };
 
 /** Amounts are shown exactly as saved (the server sends decimal strings); nothing is parsed, rounded or recomputed here. */
 const rm = (saved: string) => `RM ${saved}`;
+
+/** One cited value in its own unit: money as RM (a signed difference keeps its sign in front), days and minutes as counted things. */
+export function figure(e: ExplanationEvidence): string {
+  const n = Number(e.amount);
+  switch (e.unit) {
+    case 'DAYS': return `${e.amount} ${n === 1 ? 'day' : 'days'}`;
+    case 'MINUTES': return `${e.amount} ${n === 1 ? 'minute' : 'minutes'}`;
+    case 'COUNT': return e.amount;
+    default: {
+      const sign = e.amount.startsWith('-') || e.amount.startsWith('+') ? e.amount[0] : '';
+      return `${sign}RM ${sign ? e.amount.slice(1) : e.amount}`;
+    }
+  }
+}
 
 /** A server-resolved evidence link is followed only if it is exactly this payslip's existing authorized route; anything else is shown as text. */
 const payslipLink = (link: string, runId: string) => link === `/payslips?payslip=${encodeURIComponent(runId)}`;
@@ -141,7 +155,7 @@ function ExplanationLoader({ runId }: { runId: string }) {
                   <p>{st.text}</p>
                   <ul aria-label="Saved figures cited">
                     {st.evidence.map((e) => (
-                      <li key={e.id}>{e.label}: {rm(e.amount)}{' '}
+                      <li key={e.id}>{e.label}: {figure(e)}{' '}
                         {payslipLink(e.link, runId) ? <Link to={e.link}>View in payslip</Link> : null}</li>
                     ))}
                   </ul>
@@ -149,6 +163,24 @@ function ExplanationLoader({ runId }: { runId: string }) {
               ))}
             </ul>
           ) : <p>{view.explanation}</p>}
+          {view.insights && view.insights.length > 0 && (
+            <section aria-labelledby="insights-h">
+              <h2 id="insights-h">What your saved payslip shows</h2>
+              <ul className="my-4 list-none p-0 [&>li]:mb-3 [&>li]:border-l-4 [&>li]:border-rule [&>li]:py-3 [&>li]:pl-4 [&>li>p]:mb-2 [&>li>p]:leading-snug [&>li>ul]:m-0 [&>li>ul]:pl-5 [&>li>ul]:text-ink2 [&>li>ul]:tabular-nums" aria-label="Insights">
+                {view.insights.map((st, i) => (
+                  <li key={`${st.type}-${i}`}>
+                    <p>{st.text}</p>
+                    <ul aria-label="Saved figures behind this point">
+                      {st.evidence.map((e) => (
+                        <li key={e.id}>{e.label}: {figure(e)}{' '}
+                          {payslipLink(e.link, runId) ? <Link to={e.link}>View in payslip</Link> : null}</li>
+                      ))}
+                    </ul>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
           <h2>Saved earnings</h2>
           <dl className="details">
             {view.earnings.map((l) => <div key={l.code}><dt>{l.label}</dt><dd>{rm(l.amount)}</dd></div>)}

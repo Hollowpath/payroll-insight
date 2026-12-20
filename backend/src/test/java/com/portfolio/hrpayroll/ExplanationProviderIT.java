@@ -58,7 +58,7 @@ class ExplanationProviderIT extends ExplanationTestBase {
         paidJanuary();
         UUID runId = onlyRun();
         post(explanationPath(runId), employee, 202);
-        fake.answer = pick(new ExplanationProvider.Choice("NET_PAY_SUMMARY", List.of("total.net")));
+        fake.answer = pick(new ExplanationProvider.Choice("CONTRIBUTION_BASIS", List.of("wage.epf")));
         fake.fail = provokeFailure;
         long before = completion("poll", outcome).count();
         double secondsBefore = completion("poll", outcome).totalTime(java.util.concurrent.TimeUnit.SECONDS);
@@ -102,7 +102,7 @@ class ExplanationProviderIT extends ExplanationTestBase {
     void neitherPostNorGetQueuesOrCallsAnythingForAMissingUnpaidOrAnotherCallersPayslip() throws Exception {
         januaryReadyToSubmit();
         UUID runId = onlyRun();
-        fake.answer = pick(new ExplanationProvider.Choice("NET_PAY_SUMMARY", List.of("total.net")));
+        fake.answer = pick(new ExplanationProvider.Choice("CONTRIBUTION_BASIS", List.of("wage.epf")));
         String path = explanationPath(runId);
         JsonNode draft = post(path, employee, 404);                                                  // Draft
         JsonNode unknown = post(explanationPath(UUID.randomUUID()), employee, 404);                  // unknown
@@ -179,8 +179,8 @@ class ExplanationProviderIT extends ExplanationTestBase {
         String path = explanationPath(runId);
         JsonNode slip = get("/api/me/payslips/" + runId, employee, 200);
         post(path, employee, 202);
-        fake.answer = pick(new ExplanationProvider.Choice("DEDUCTIONS_COMPOSITION", List.of("ded.pcb", "ded.epf", "total.deductions", "ded.epf")),
-                new ExplanationProvider.Choice("NET_PAY_SUMMARY", List.of("total.net")));
+        fake.answer = pick(new ExplanationProvider.Choice("PCB_CONTEXT", List.of("pcb.ytdPcb", "ded.pcb", "ded.pcb")),
+                new ExplanationProvider.Choice("CONTRIBUTION_BASIS", List.of("wage.epf")));
         // While the provider is in flight the marker must already be committed and the lease held.
         fake.onSuggest = () -> {
             assertThat(col("attempt_marked_at is not null", runId)).isEqualTo("true");
@@ -191,22 +191,23 @@ class ExplanationProviderIT extends ExplanationTestBase {
         assertThat(fake.calls).hasValue(1);
         assertThat(col("status", runId)).isEqualTo("SUCCEEDED");
         assertThat(col("lease_token is null", runId)).isEqualTo("true");
-        // Only validated choices are stored: approved types and ids, canonical, no wording, amounts or links.
+        // Only validated choices are stored: approved types and ids, canonical (duplicates collapsed, approved order), no wording, amounts or links.
         JsonNode stored = json.readTree(col("result_choices", runId));
         assertThat(stored).hasSize(2);
-        assertThat(stored.at("/0/evidenceIds")).extracting(JsonNode::asText).containsExactly("ded.epf", "ded.pcb", "total.deductions");
-        assertThat(stored.toString()).doesNotContain("3482.35").doesNotContain("RM").doesNotContain("/payslips");
+        assertThat(stored.at("/0/type").asText()).isEqualTo("PCB_CONTEXT");
+        assertThat(stored.at("/0/evidenceIds")).extracting(JsonNode::asText).containsExactly("ded.pcb", "pcb.ytdPcb");
+        assertThat(stored.toString()).doesNotContain("3482.35").doesNotContain("RM").doesNotContain("/payslips").doesNotContain("50.00");
 
         for (String token : List.of(employee, bearer(login(acc.employeeAEmail(), acc.employeeAPassword())))) {      // later, and after signing in again
             JsonNode x = get(path, token, 200);
             assertThat(x.get("jobState").asText()).isEqualTo("SUCCEEDED");
-            assertThat(x.get("statements")).hasSize(2);
-            assertThat(x.at("/statements/0/text").asText()).isEqualTo("Deductions for 2026-01: EPF RM 440.00; PCB (monthly tax deduction) RM 50.00; Total deductions RM 517.65.");
-            assertThat(x.at("/statements/1/text").asText()).isEqualTo("Net pay for 2026-01: Net pay RM 3482.35.");
-            assertThat(x.at("/statements/0/evidence/2/amount").asText()).isEqualTo(slip.get("totalDeductions").asText());
-            for (JsonNode s : x.get("statements")) {
-                for (JsonNode e : s.get("evidence")) assertThat(e.get("link").asText()).isEqualTo("/payslips?payslip=" + runId);
-            }
+            assertThat(x.has("statements")).isFalse();                                                     // the three legacy statements are only for results stored before
+            JsonNode insights = x.get("insights");
+            assertThat(insights.get(0).get("type").asText()).isEqualTo("PCB_CONTEXT");                      // what the provider prioritised comes first, in its order
+            assertThat(insights.get(1).get("type").asText()).isEqualTo("CONTRIBUTION_BASIS");
+            assertThat(insights.get(0).get("text").asText()).startsWith("PCB for 2026-01 is RM 50.00.");
+            for (JsonNode s : insights) for (JsonNode e : s.get("evidence")) assertThat(e.get("link").asText()).isEqualTo("/payslips?payslip=" + runId);
+            assertThat(x.get("explanation").asText()).contains("RM 4000.00").contains("RM 517.65").contains("RM 3482.35");   // the saved breakdown sentence is kept
             assertThat(x.get("sample").asText()).isEqualTo(fake.acceptedLabel());
             assertThat(x.get("netPay").asText()).isEqualTo(slip.get("netPay").asText());
         }
@@ -216,17 +217,38 @@ class ExplanationProviderIT extends ExplanationTestBase {
         assertThat(drain()).isEmpty();
         assertThat(fake.calls).hasValue(1);                                                          // GETs and POSTs never reach the provider
 
-        // What the provider was given: the month, approved types and saved figures with fixed ids. No name, identifier, contact or snapshot.
+        // What the provider was given: the month, the types that apply and fixed evidence ids. No figure at all, and no name, identifier, contact or snapshot.
         String seen = json.writeValueAsString(fake.lastInput);
-        assertThat(seen).contains("2026-01").contains("3482.35").contains("earn.basicPayable");
+        assertThat(seen).contains("2026-01").contains("PCB_CONTEXT").contains("ded.pcb").contains("wage.epf");
+        assertThat(fake.lastInput.evidence()).allMatch(e -> e.amount() == null);
         for (String forbidden : List.of(runId.toString(), acc.employeeAId().toString(), "Test Employee A", "2222", EMPLOYEE_A_IDENTITY, "@example.invalid",
-                "Example Sdn Bhd", "employeeNo", "canonical", "snapshot")) {
+                "Example Sdn Bhd", "employeeNo", "canonical", "snapshot", "3482.35", "4000.00", "440.00", "517.65", "50.00")) {
             assertThat(seen).as("provider input must not contain " + forbidden).doesNotContain(forbidden);
         }
         // A finished record is frozen, and nothing is ever deleted.
         org.junit.jupiter.api.Assertions.assertThrows(org.springframework.dao.DataAccessException.class,
                 () -> OWNER_JDBC.update("update payslip_explanation set status = 'QUEUED', result_choices = null, result_label = null, completed_at = null"));
         org.junit.jupiter.api.Assertions.assertThrows(org.springframework.dao.DataAccessException.class, () -> OWNER_JDBC.update("delete from payslip_explanation"));
+    }
+
+    /** A result stored BEFORE the insights existed (the three composition types) still validates and renders exactly as it did, with the insights beside it. */
+    @Test
+    void aResultStoredBeforeTheInsightsStillRendersExactlyAsItDid() throws Exception {
+        paidJanuary();
+        UUID runId = onlyRun();
+        String path = explanationPath(runId);
+        post(path, employee, 202);
+        OWNER_JDBC.update("update payslip_explanation set status = 'SUCCEEDED', result_label = ?, completed_at = now(), attempt_marked_at = now(), "
+                + "result_choices = cast(? as jsonb)", "AI-assisted explanation — an Amazon Bedrock model chose which saved figures to show. The wording, amounts and links come from your saved payslip, not from the model.",
+                "[{\"type\":\"DEDUCTIONS_COMPOSITION\",\"evidenceIds\":[\"ded.epf\",\"ded.pcb\",\"total.deductions\"]},{\"type\":\"NET_PAY_SUMMARY\",\"evidenceIds\":[\"total.net\"]}]");
+        JsonNode x = get(path, employee, 200);
+        assertThat(x.get("jobState").asText()).isEqualTo("SUCCEEDED");
+        assertThat(x.get("statements")).hasSize(2);
+        assertThat(x.at("/statements/0/text").asText()).isEqualTo("Deductions for 2026-01: EPF RM 440.00; PCB (monthly tax deduction) RM 50.00; Total deductions RM 517.65.");
+        assertThat(x.at("/statements/1/text").asText()).isEqualTo("Net pay for 2026-01: Net pay RM 3482.35.");
+        assertThat(x.get("sample").asText()).startsWith("AI-assisted explanation — an Amazon Bedrock model chose which saved figures to show.");   // its own stored label, untouched
+        assertThat(x.get("insights")).isNotEmpty();
+        assertThat(fake.calls).hasValue(0);
     }
 
     // ---- terminal fallback
@@ -238,12 +260,13 @@ class ExplanationProviderIT extends ExplanationTestBase {
         String path = explanationPath(runId);
         List<ExplanationProvider.Suggestion> rejected = java.util.Arrays.asList(
                 null,
-                pick(new ExplanationProvider.Choice("NET_PAY_SUMMARY", List.of("total.net", "total.bonus"))),                     // unknown evidence id
-                pick(new ExplanationProvider.Choice("NET_PAY_SUMMARY", List.of("total.net")), new ExplanationProvider.Choice("WHY_IT_CHANGED", List.of("total.net"))),
-                pick(new ExplanationProvider.Choice("GROSS_PAY_COMPOSITION", List.of("ded.epf"))),                               // id not approved for the type
-                pick(new ExplanationProvider.Choice("NET_PAY_SUMMARY", List.of("total.gross", "total.deductions"))),            // no headline figure
-                pick(new ExplanationProvider.Choice("NET_PAY_SUMMARY", List.of("total.net")),
-                        new ExplanationProvider.Choice("DEDUCTIONS_COMPOSITION", List.of("ded.epf", "ded.pcb"))));               // a valid statement and an invalid one
+                pick(new ExplanationProvider.Choice("CONTRIBUTION_BASIS", List.of("wage.epf", "total.bonus"))),                     // unknown evidence id
+                pick(new ExplanationProvider.Choice("CONTRIBUTION_BASIS", List.of("wage.epf")), new ExplanationProvider.Choice("WHY_IT_CHANGED", List.of("total.net"))),
+                pick(new ExplanationProvider.Choice("PCB_CONTEXT", List.of("ded.pcb", "wage.epf"))),                              // id not approved for the type
+                pick(new ExplanationProvider.Choice("CONTRIBUTION_BASIS", List.of("ded.epf"))),                                    // no headline figure
+                pick(new ExplanationProvider.Choice("NET_PAY_SUMMARY", List.of("total.net"))),                                   // a legacy type is no longer offered
+                pick(new ExplanationProvider.Choice("CONTRIBUTION_BASIS", List.of("wage.epf")),
+                        new ExplanationProvider.Choice("PCB_CONTEXT", List.of("ded.epf"))));                                         // a valid statement and an invalid one
         for (int i = -1; i < rejected.size(); i++) {
             OWNER_JDBC.execute("TRUNCATE payslip_explanation");
             fake.reset();
@@ -271,7 +294,7 @@ class ExplanationProviderIT extends ExplanationTestBase {
         UUID runId = onlyRun();
         String path = explanationPath(runId);
         post(path, employee, 202);
-        fake.answer = pick(new ExplanationProvider.Choice("NET_PAY_SUMMARY", List.of("total.net")));
+        fake.answer = pick(new ExplanationProvider.Choice("CONTRIBUTION_BASIS", List.of("wage.epf")));
         // Worker A has marked the attempt and is inside the provider call when its lease lapses and worker B reclaims the record.
         Map<Outcome, Integer>[] workerB = new Map[1];
         fake.onSuggest = () -> {
@@ -302,7 +325,7 @@ class ExplanationProviderIT extends ExplanationTestBase {
         // A crashed worker: marker persisted, lease held, then expired, no result.
         OWNER_JDBC.update("update payslip_explanation set attempt_marked_at = now() - interval '10 minutes', attempts = 1, lease_token = gen_random_uuid(), "
                 + "lease_until = now() - interval '5 minutes' where run_id = ?", runId);
-        fake.answer = pick(new ExplanationProvider.Choice("NET_PAY_SUMMARY", List.of("total.net")));
+        fake.answer = pick(new ExplanationProvider.Choice("CONTRIBUTION_BASIS", List.of("wage.epf")));
         assertThat(drain()).containsEntry(Outcome.RECOVERED_FALLBACK, 1).hasSize(1);
         assertThat(fake.calls).hasValue(0);
         assertThat(col("status", runId)).isEqualTo("FALLBACK");
@@ -322,7 +345,7 @@ class ExplanationProviderIT extends ExplanationTestBase {
         UUID runId = onlyRun();
         post(explanationPath(runId), employee, 202);
         OWNER_JDBC.update("update payslip_explanation set attempts = 5 where run_id = ?", runId);      // the claim counts the sixth
-        fake.answer = pick(new ExplanationProvider.Choice("NET_PAY_SUMMARY", List.of("total.net")));
+        fake.answer = pick(new ExplanationProvider.Choice("CONTRIBUTION_BASIS", List.of("wage.epf")));
         assertThat(drain()).containsEntry(Outcome.FALLBACK, 1);
         assertThat(fake.calls).hasValue(0);
         assertThat(col("last_error_code", runId)).isEqualTo("RETRIES_EXHAUSTED");
@@ -336,7 +359,7 @@ class ExplanationProviderIT extends ExplanationTestBase {
         paidJanuary();
         UUID runId = onlyRun();
         post(explanationPath(runId), employee, 202);
-        fake.answer = pick(new ExplanationProvider.Choice("NET_PAY_SUMMARY", List.of("total.net")));
+        fake.answer = pick(new ExplanationProvider.Choice("CONTRIBUTION_BASIS", List.of("wage.epf")));
         // Only the expiry guard is in play: nobody else has claimed the record, the status is still QUEUED and the token is still A's.
         fake.onSuggest = () -> OWNER_JDBC.update("update payslip_explanation set lease_until = now() - interval '1 minute' where run_id = ?", runId);
         assertThat(worker.processDue(Instant.now(), 1)).containsEntry(Outcome.LEASE_LOST, 1).hasSize(1);   // one attempt only: a looping drain would reclaim it at once
@@ -355,7 +378,7 @@ class ExplanationProviderIT extends ExplanationTestBase {
         paidJanuary();
         UUID runId = onlyRun();
         post(explanationPath(runId), employee, 202);
-        fake.answer = pick(new ExplanationProvider.Choice("NET_PAY_SUMMARY", List.of("total.net")));
+        fake.answer = pick(new ExplanationProvider.Choice("CONTRIBUTION_BASIS", List.of("wage.epf")));
         // Only the token guard is in play: B holds a live, unexpired lease on a still-QUEUED record but has not finished.
         PayslipExplanationWorker.Claim[] b = new PayslipExplanationWorker.Claim[1];
         fake.onSuggest = () -> {
@@ -384,7 +407,7 @@ class ExplanationProviderIT extends ExplanationTestBase {
         paidJanuary();
         UUID runId = onlyRun();
         post(explanationPath(runId), employee, 202);
-        fake.answer = pick(new ExplanationProvider.Choice("NET_PAY_SUMMARY", List.of("total.net")));
+        fake.answer = pick(new ExplanationProvider.Choice("CONTRIBUTION_BASIS", List.of("wage.epf")));
         assertThat(drain()).containsEntry(Outcome.SUCCEEDED, 1);
         assertThat(col("processed_via", runId)).isEqualTo("POLL");
         assertThat(col("next_publish_at is null and enqueued_at is null", runId)).isEqualTo("true");

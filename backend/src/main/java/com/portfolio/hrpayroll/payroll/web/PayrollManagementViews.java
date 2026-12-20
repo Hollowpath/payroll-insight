@@ -69,24 +69,47 @@ public final class PayrollManagementViews {
                                          @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
                                          List<ExplanationStatement> statements,
                                          @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
-                                         String jobState) {
+                                         String jobState,
+                                         @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+                                         List<ExplanationStatement> insights) {
         /** The saved breakdown: exactly the default answer, with no provider output (the {@code statements} field is absent from the JSON). */
         public PayslipExplanationView(UUID runId, String wageMonth, String status, String explanation, List<AmountLine> earnings,
                                       List<AmountLine> deductions, String gross, String totalDeductions, String netPay, String sample) {
-            this(runId, wageMonth, status, explanation, earnings, deductions, gross, totalDeductions, netPay, sample, null, null);
+            this(runId, wageMonth, status, explanation, earnings, deductions, gross, totalDeductions, netPay, sample, null, null, null);
+        }
+
+        /** The 12-component form used before {@code insights} existed: no insights. */
+        public PayslipExplanationView(UUID runId, String wageMonth, String status, String explanation, List<AmountLine> earnings,
+                                      List<AmountLine> deductions, String gross, String totalDeductions, String netPay, String sample,
+                                      List<ExplanationStatement> statements, String jobState) {
+            this(runId, wageMonth, status, explanation, earnings, deductions, gross, totalDeductions, netPay, sample, statements, jobState, null);
         }
 
         public PayslipExplanationView withJobState(String state) {
             return new PayslipExplanationView(runId, wageMonth, status, explanation, earnings, deductions, gross, totalDeductions, netPay, sample,
-                    statements, state);
+                    statements, state, insights);
+        }
+
+        /** The deterministic statements the server wrote from the saved result (see {@link PayslipInsights}); never provider output. */
+        public PayslipExplanationView withInsights(List<ExplanationStatement> list) {
+            return new PayslipExplanationView(runId, wageMonth, status, explanation, earnings, deductions, gross, totalDeductions, netPay, sample,
+                    statements, jobState, list == null || list.isEmpty() ? null : List.copyOf(list));
         }
     }
 
     /** One accepted statement: its approved type, the sentence the server rendered, and the authorized evidence it cites. */
     public record ExplanationStatement(String type, String text, List<EvidenceRef> evidence) {}
 
-    /** A cited saved figure: the approved evidence id, its fixed label, the exact saved amount and a link the server resolved from the authorized payslip. */
-    public record EvidenceRef(String id, String label, String amount, String link) {}
+    /**
+     * A cited saved figure: the approved evidence id, its fixed label, the exact saved value and a link the server resolved from the authorized
+     * payslip. {@code unit} says what the value is and is never guessed from it: MYR (an amount of money), DAYS, MINUTES or COUNT.
+     */
+    public record EvidenceRef(String id, String label, String amount, String link, String unit) {
+        /** A money figure (every reference made before units existed). */
+        public EvidenceRef(String id, String label, String amount, String link) {
+            this(id, label, amount, link, "MYR");
+        }
+    }
 
     /**
      * "Why did my net pay change?" for two of the caller's own Paid months. {@code change} is selected minus comparison, signed, exact

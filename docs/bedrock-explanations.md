@@ -1,5 +1,23 @@
 # Bedrock-backed "Explain my pay" (optional, off by default)
 
+## Insights (richer, deterministic, with or without a model)
+
+The explanation page also carries `insights`: points the **server** writes from the saved payroll result, whether or not any model is called.
+Types: `DAYS_SUMMARY`, `BASIC_PAY_DERIVATION`, `OVERTIME_SUMMARY`, `CONTRIBUTION_BASIS`, `PCB_CONTEXT`, `MONTH_COMPARISON` (needs an earlier Paid month of
+the same employee) and `DEDUCTION_GLOSSARY`. Each is produced only when it says something the totals do not (an ordinary full month has no proration
+or overtime point), and only after the server re-checks the arithmetic it is about to state (paid = scheduled − unpaid; basic = monthly × eligible ÷
+calendar days rounded half-up; overtime = the once-rounded-up sum; PCB equals the saved deduction). A statement that does not reconcile is left out
+and logged. The wording states saved figures and relations the calculator defines; it never states a cause of a change (the comparison ends "These
+figures do not record why they changed.").
+
+Every cited value has a `unit`: `MYR` (money), `DAYS`, `MINUTES` or `COUNT`; a day count or minutes is never rendered as money.
+
+**What the provider receives:** only the month, the insight types that apply and fixed evidence ids. **No amount, day count or other figure is sent**
+(`Evidence.amount` is null). The model only orders the points; the server renders every word and number. Results stored before this change (the three
+composition types) validate and render exactly as before, with the insights beside them; the access rule is unchanged (an employee reads only their
+own Paid payslip).
+
+
 Status: the PostgreSQL-backed asynchronous flow (POST queues, a worker calls the provider, GET and polling read the saved result) is implemented
 and tested offline with a fake provider. The owner observed one live API smoke test of it on 2026-12-09 (see
 [London, Mantle, asynchronous flow](#london-mantle-asynchronous-flow-2026-12-09)); **browser submission and polling of the async flow was not separately verified** (viewing a saved result in the browser was observed on 2026-12-10, and on 2026-12-20 an employee's explanation of February pay was requested and displayed in the browser of a temporary AWS rehearsal, with its backend diagnostics and attempt budget not checked; see [the entry](#aws-rehearsal-browser-explanation-2026-12-20)). The provider seam itself was implemented earlier and tested offline with a fake Bedrock client. Live Nova Micro Runtime attempts failed in Sydney (2026-12-05, HTTP 429

@@ -568,13 +568,30 @@ export interface PayslipExplanation {
   statements?: ExplanationStatement[];
   /** The async job: UNAVAILABLE (worker or provider off: show the sample, no button), NOT_REQUESTED, QUEUED, SUCCEEDED or FALLBACK. Absent means UNAVAILABLE. */
   jobState?: 'UNAVAILABLE' | 'NOT_REQUESTED' | 'QUEUED' | 'SUCCEEDED' | 'FALLBACK';
+  /**
+   * Points the server wrote from the saved payroll result (how basic pay was reached, what overtime was paid for, the wages contributions were
+   * calculated on, the previous month's differences). Never provider output; present with or without an AI model. A model only orders them.
+   */
+  insights?: ExplanationStatement[];
 }
 
 /** One accepted statement. `text` and every evidence `amount` and `link` are rendered by the server from the caller's saved payslip. */
 export interface ExplanationStatement {
   type: string;
   text: string;
-  evidence: { id: string; label: string; amount: string; link: string }[];
+  evidence: ExplanationEvidence[];
+}
+
+/** What a cited value is. Absent (an older server) means money. A day count or a number of minutes is never shown as money. */
+export type EvidenceUnit = 'MYR' | 'DAYS' | 'MINUTES' | 'COUNT';
+
+export interface ExplanationEvidence {
+  id: string;
+  label: string;
+  /** The saved value as the server rendered it: a decimal for money (signed for a difference), a whole number otherwise. */
+  amount: string;
+  link: string;
+  unit?: EvidenceUnit;
 }
 
 /** "Why did my net pay change?": selected month minus comparison month. Every figure is a saved decimal string; `change` is signed. */

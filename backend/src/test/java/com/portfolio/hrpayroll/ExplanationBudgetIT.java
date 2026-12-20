@@ -74,7 +74,7 @@ class ExplanationBudgetIT extends ExplanationTestBase {
                 + "select gen_random_uuid(), r.id, e.employee_id, r.approved_revision_id, 'QUEUED', 0, now() - interval '1 minute', now() "
                 + "from payroll_run r join payroll_employee_result e on e.revision_id = r.approved_revision_id where r.id = ?", runId);
         assertThat(explanationRows()).isEqualTo(3);
-        fake.answer = pick(new ExplanationProvider.Choice("NET_PAY_SUMMARY", List.of("total.net")));
+        fake.answer = pick(new ExplanationProvider.Choice("CONTRIBUTION_BASIS", List.of("wage.epf")));
         return runId;
     }
 

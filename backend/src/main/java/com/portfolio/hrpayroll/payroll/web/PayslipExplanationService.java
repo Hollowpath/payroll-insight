@@ -61,7 +61,8 @@ public class PayslipExplanationService {
     static final Map<String, List<String>> APPROVED = new LinkedHashMap<>();
     /** The headline figure every statement of a type must cite; other approved ids may only supplement it. */
     static final Map<String, String> HEADLINE = Map.of(GROSS, "total.gross", DEDUCTIONS, "total.deductions", NET, "total.net");
-    static final int MAX_STATEMENTS = 3;
+    /** The most choices an answer may hold: one per insight type (the three legacy types are never mixed with them). */
+    static final int MAX_STATEMENTS = 7;
     static final int MAX_EVIDENCE_PER_STATEMENT = 8;
 
     private static final List<String> EARNING_CODES = List.of("basicPayable", "overtimePay");
@@ -108,10 +109,36 @@ public class PayslipExplanationService {
         }
     }
 
+    /**
+     * Everything an answer is built from, all of it read for the caller's OWN Paid payslip after it was authorized: the payslip view, the
+     * money facts of the three legacy statements, and the deterministic insights the server wrote from the saved result.
+     */
+    public record Basis(OwnPayslipView payslip, Map<String, Fact> facts, List<ExplanationStatement> insights) {}
+
+    /** Authorizes (the neutral 404 stops here) and gathers the basis: the caller's payslip, its saved result and the previous Paid month. */
+    public Basis basis(UUID employeeId, UUID runId) {
+        PayrollManagementService.OwnPayslipEvidence ev = management.ownPayslipEvidence(employeeId, runId);
+        OwnPayslipView p = ev.view();
+        PayslipInsights.PreviousMonth previous = null;
+        try {
+            String prevRun = management.ownPayslips(employeeId).payslips().stream()
+                    .filter(s -> s.wageMonth().compareTo(p.wageMonth()) < 0)
+                    .max(java.util.Comparator.comparing(s -> s.wageMonth()))
+                    .map(s -> s.runId().toString()).orElse(null);
+            if (prevRun != null) {
+                PayrollManagementService.OwnPayslipEvidence pe = management.ownPayslipEvidence(employeeId, UUID.fromString(prevRun));
+                previous = new PayslipInsights.PreviousMonth(pe.view(), PayslipInsights.Detail.of(pe.result()));
+            }
+        } catch (RuntimeException e) {
+            log.warn("The previous Paid month could not be read for the comparison ({}); it is left out.", e.getClass().getSimpleName());
+        }
+        List<ExplanationStatement> insights = PayslipInsights.build(p, PayslipInsights.Detail.of(ev.result()), previous, "/payslips?payslip=" + runId);
+        return new Basis(p, facts(p), insights);
+    }
+
     /** GET: the saved breakdown plus the job's state and, once finished, its persisted result. Reads only; never calls a provider. */
     public PayslipExplanationView status(UUID employeeId, UUID runId) {
-        OwnPayslipView p = management.ownPayslip(employeeId, runId);          // authorizes: the neutral 404 stops here
-        return view(p, runId, employeeId);
+        return view(basis(employeeId, runId), runId, employeeId);
     }
 
     /**
@@ -119,20 +146,22 @@ public class PayslipExplanationService {
      * duplicates (the unique key and {@code on conflict do nothing}). Independent of the payslip PDF: it works while the document is pending.
      */
     public PayslipExplanationView request(UUID employeeId, UUID runId) {
-        OwnPayslipView p = management.ownPayslip(employeeId, runId);          // authorizes before anything is written
-        if (!available()) return savedBreakdown(p).withJobState(UNAVAILABLE);
+        Basis b = basis(employeeId, runId);                                   // authorizes before anything is written
+        OwnPayslipView p = b.payslip();
+        if (!available()) return savedBreakdown(p).withInsights(b.insights()).withJobState(UNAVAILABLE);
         jdbc.sql("insert into payslip_explanation (id, run_id, employee_id, approved_revision_id, status, attempts, next_attempt_at, created_at) "
                         + "select gen_random_uuid(), r.id, :e, r.approved_revision_id, 'QUEUED', 0, :due, :t from payroll_run r "
                         + "where r.id = :r and r.status = 'PAID' on conflict (run_id, employee_id, approved_revision_id) do nothing")
                 .param("e", employeeId).param("r", runId).param("due", Timestamp.from(Instant.now(operational.clock())))
                 .param("t", Timestamp.from(Instant.now(businessClock))).update();
-        return view(p, runId, employeeId);
+        return view(b, runId, employeeId);
     }
 
     private record Row(String status, String choices, String label) {}
 
-    private PayslipExplanationView view(OwnPayslipView p, UUID runId, UUID employeeId) {
-        PayslipExplanationView saved = savedBreakdown(p);
+    private PayslipExplanationView view(Basis b, UUID runId, UUID employeeId) {
+        OwnPayslipView p = b.payslip();
+        PayslipExplanationView saved = savedBreakdown(p).withInsights(b.insights());
         Optional<Row> row = jdbc.sql("select e.status, e.result_choices::text, e.result_label from payslip_explanation e "
                         + "join payroll_run r on r.id = e.run_id and r.approved_revision_id = e.approved_revision_id "
                         + "where e.run_id = :r and e.employee_id = :e")
@@ -142,15 +171,46 @@ public class PayslipExplanationService {
         Row r = row.get();
         if (QUEUED.equals(r.status())) return saved.withJobState(available() ? QUEUED : UNAVAILABLE);   // a queued job nobody can process is not "in progress"
         if (SUCCEEDED.equals(r.status())) {
-            List<ExplanationStatement> statements = storedStatements(r.choices(), p, runId);
-            if (statements != null) {
-                String text = String.join(" ", statements.stream().map(ExplanationStatement::text).toList());
-                return new PayslipExplanationView(saved.runId(), saved.wageMonth(), saved.status(), text, saved.earnings(), saved.deductions(),
-                        saved.gross(), saved.totalDeductions(), saved.netPay(), r.label(), statements, SUCCEEDED);
+            List<Choice> choices = readChoices(r.choices());
+            if (choices != null && isLegacy(choices)) {
+                // A result stored before the insights existed renders exactly as it did then; the insights are shown beside it, never merged in.
+                List<ExplanationStatement> statements = storedStatements(r.choices(), p, runId);
+                if (statements != null) {
+                    String text = String.join(" ", statements.stream().map(ExplanationStatement::text).toList());
+                    return new PayslipExplanationView(saved.runId(), saved.wageMonth(), saved.status(), text, saved.earnings(), saved.deductions(),
+                            saved.gross(), saved.totalDeductions(), saved.netPay(), r.label(), statements, SUCCEEDED, saved.insights());
+                }
+            } else if (choices != null) {
+                List<Choice> valid = validate(new Suggestion(choices), b);
+                if (valid != null) {
+                    return new PayslipExplanationView(saved.runId(), saved.wageMonth(), saved.status(), saved.explanation(), saved.earnings(),
+                            saved.deductions(), saved.gross(), saved.totalDeductions(), saved.netPay(), r.label(), null, SUCCEEDED, ordered(valid, b.insights()));
+                }
             }
             log.warn("A stored explanation no longer validates; showing the saved breakdown.");
         }
-        return relabel(saved, r.label()).withJobState(FALLBACK);
+        return relabel(saved, r.label()).withInsights(b.insights()).withJobState(FALLBACK);
+    }
+
+    private List<Choice> readChoices(String json) {
+        try {
+            return mapper.readValue(json, new TypeReference<List<Choice>>() {});
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
+    /** True for a result made of the three statement types that existed before the insights (the two sets are disjoint, and never mixed). */
+    static boolean isLegacy(List<Choice> choices) {
+        return !choices.isEmpty() && choices.stream().allMatch(c -> c != null && c.type() != null && APPROVED.containsKey(c.type()));
+    }
+
+    /** The statements the model prioritised come first, in its order; every other available statement follows in the default order. */
+    static List<ExplanationStatement> ordered(List<Choice> chosen, List<ExplanationStatement> available) {
+        List<ExplanationStatement> out = new ArrayList<>();
+        for (Choice c : chosen) available.stream().filter(s -> s.type().equals(c.type())).findFirst().ifPresent(out::add);
+        for (ExplanationStatement s : available) if (!out.contains(s)) out.add(s);
+        return out;
     }
 
     /** Null when the stored choices are unreadable or no longer valid: the caller then shows the saved breakdown, never a partial answer. */
@@ -179,7 +239,7 @@ public class PayslipExplanationService {
 
     static PayslipExplanationView relabel(PayslipExplanationView v, String label) {
         return new PayslipExplanationView(v.runId(), v.wageMonth(), v.status(), v.explanation(), v.earnings(), v.deductions(), v.gross(),
-                v.totalDeductions(), v.netPay(), label);
+                v.totalDeductions(), v.netPay(), label).withInsights(v.insights());
     }
 
     // ---- the saved breakdown (the default answer)
@@ -228,10 +288,41 @@ public class PayslipExplanationService {
         if (amount != null) out.put(id, new Fact(id, code, label, String.valueOf(amount)));
     }
 
-    /** Pay month, approved types and the evidence only: no name, employee or run id, contact detail, identity or raw snapshot. */
-    static Input input(OwnPayslipView p, Map<String, Fact> facts) {
-        List<Evidence> evidence = facts.values().stream().map(f -> new Evidence(f.id(), f.code(), f.amount())).toList();
-        return new Input(p.wageMonth(), Set.copyOf(APPROVED.keySet()), evidence);
+    /**
+     * What a provider is shown: the pay month, the statement types that apply to THIS payslip, and the fixed evidence ids each may cite, with
+     * NO amounts, day counts or minutes at all. A provider only prioritises which of the server-written statements comes first, so it has no
+     * need of any figure; the saved results never leave this server for it. No name, employee or run id, contact detail or identity either.
+     */
+    static Input input(Basis b) {
+        Map<String, Evidence> ids = new LinkedHashMap<>();
+        Set<String> types = new TreeSet<>();
+        for (ExplanationStatement s : b.insights()) {
+            types.add(s.type());
+            for (EvidenceRef e : s.evidence()) ids.putIfAbsent(e.id(), new Evidence(e.id(), s.type(), null));
+        }
+        return new Input(b.payslip().wageMonth(), Set.copyOf(types), List.copyOf(ids.values()));
+    }
+
+    /**
+     * Validates a provider's choice of insight statements as a whole. Null means "not accepted": an unknown type, a type that does not apply to
+     * this payslip, a duplicate, an empty or oversize choice, an evidence id not approved for its type or a missing headline rejects everything.
+     * Otherwise the choices in canonical form (evidence ids in approved order): the only thing stored.
+     */
+    List<Choice> validate(Suggestion s, Basis b) {
+        if (s == null || s.choices() == null || s.choices().isEmpty() || s.choices().size() > MAX_STATEMENTS) return null;
+        Set<String> applicable = new TreeSet<>();
+        for (ExplanationStatement st : b.insights()) applicable.add(st.type());
+        Set<String> seen = new TreeSet<>();
+        List<Choice> out = new ArrayList<>();
+        for (Choice c : s.choices()) {
+            if (c == null || c.type() == null || !applicable.contains(c.type()) || !seen.add(c.type())) return null;
+            List<String> approved = PayslipInsights.EVIDENCE.get(c.type());
+            if (approved == null || c.evidenceIds() == null || c.evidenceIds().isEmpty() || c.evidenceIds().size() > MAX_EVIDENCE_PER_STATEMENT) return null;
+            for (String id : c.evidenceIds()) if (id == null || !approved.contains(id)) return null;
+            if (!c.evidenceIds().contains(approved.get(0))) return null;                                          // the headline is required
+            out.add(new Choice(c.type(), approved.stream().filter(c.evidenceIds()::contains).toList()));
+        }
+        return out;
     }
 
     // ---- validate the structured choice as a whole, then render from the authorized evidence
