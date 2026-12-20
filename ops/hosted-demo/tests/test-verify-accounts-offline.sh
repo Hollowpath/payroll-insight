@@ -100,7 +100,7 @@ yes_ "the sign-in URL carries PKCE (S256) and state, asks only for openid, and n
 V "$TMP/obs-yes" - -- "$VER" check "$ID" bootstrap
 yes_ "bootstrap after sign-in: CONFIRMED" '[ "$RC" -eq 0 ] && printf "%s" "$OUT" | grep -q "PASS B status CONFIRMED"'
 V "$TMP/obs-yes" - -- "$VER" check "$ID" invite
-yes_ "invite: created like the application does, pending, RESEND accepted with the SUBJECT as the username" '[ "$RC" -eq 0 ] && printf "%s" "$OUT" | grep -q "PASS I status FORCE_CHANGE_PASSWORD" && printf "%s" "$OUT" | grep -q "PASS I RESEND accepted with the SUBJECT as the username"'
+yes_ "invite: created like the application does, pending, RESEND accepted with the own ADDRESS of the account as the username" '[ "$RC" -eq 0 ] && printf "%s" "$OUT" | grep -q "PASS I status FORCE_CHANGE_PASSWORD" && printf "%s" "$OUT" | grep -q "PASS I RESEND accepted with the own ADDRESS of the account as the username"'
 dologin "$ID" member 0
 yes_ "the invited member signs in (first sign-in sets a password): CONFIRMED afterwards" '[ "$LRC" = 0 ] && [ -s "$RD/private/tokens-member.json" ]'
 V "$TMP/obs-yes" - -- "$VER" check "$ID" invite
@@ -175,7 +175,7 @@ echo "=== F. the harness REPORTS a provider that deviates from the application's
 CURFD="$FDIR2"; V - - -- "$VER" create; ID2="$(vid)"; RD2="$(RDIR "$ID2")"
 dologin "$ID2" admin 0
 V "$TMP/obs-yes" resend-needs-email -- "$VER" check "$ID2" invite; R1="$RC"; O1="$OUT"
-yes_ "a provider that refuses RESEND with a subject FAILS the invitation check (the application's resend would break)" '[ "$R1" -ne 0 ] && printf "%s" "$O1" | grep -q "FAIL I RESEND with the subject was refused"'
+yes_ "a provider that refuses RESEND with a subject still PASSES the invitation check, because the harness (like the application) resends by the address" '[ "$R1" -eq 0 ] && printf "%s" "$O1" | grep -q "PASS I RESEND accepted with the own ADDRESS of the account"'
 V - - -- "$VER" check "$ID2" invite
 dologin "$ID2" member 0
 dologin "$ID2" member 1 no-scope-issued

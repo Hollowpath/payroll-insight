@@ -59,7 +59,11 @@ class CognitoInvitationProviderTest {
     static AttributeType attr(String name, String value) { return AttributeType.builder().name(name).value(value).build(); }
 
     static AdminGetUserResponse existing(UserStatusType status, String sub) {
-        return AdminGetUserResponse.builder().userStatus(status).userAttributes(List.of(attr("sub", sub))).build();
+        return AdminGetUserResponse.builder().userStatus(status).userAttributes(List.of(attr("sub", sub), attr("email", EMAIL))).build();
+    }
+
+    static AdminGetUserResponse existingWithoutEmail(String sub) {
+        return AdminGetUserResponse.builder().userStatus(UserStatusType.FORCE_CHANGE_PASSWORD).userAttributes(List.of(attr("sub", sub))).build();
     }
 
     @Test
@@ -100,7 +104,7 @@ class CognitoInvitationProviderTest {
     }
 
     @Test
-    void aResendUsesTheSubjectNeverTheAddressAndRestartsTheInvitation() throws Exception {
+    void aResendReadsTheAccountBySubjectThenResendsToTheAddressItHolds() throws Exception {
         when(client.adminGetUser(any(AdminGetUserRequest.class))).thenReturn(existing(UserStatusType.FORCE_CHANGE_PASSWORD, "sub-1"));
         when(client.adminCreateUser(any(AdminCreateUserRequest.class))).thenReturn(createdWith("sub-1"));
 
@@ -111,7 +115,7 @@ class CognitoInvitationProviderTest {
         assertThat(read.getValue().username()).isEqualTo("sub-1");
         ArgumentCaptor<AdminCreateUserRequest> sent = ArgumentCaptor.forClass(AdminCreateUserRequest.class);
         verify(client).adminCreateUser(sent.capture());
-        assertThat(sent.getValue().username()).isEqualTo("sub-1");
+        assertThat(sent.getValue().username()).as("Cognito rejects the subject as a RESEND username").isEqualTo(EMAIL);
         assertThat(sent.getValue().messageAction()).isEqualTo(MessageActionType.RESEND);
         assertThat(sent.getValue().userAttributes()).as("no address is sent on a resend").isEmpty();
     }
@@ -131,6 +135,38 @@ class CognitoInvitationProviderTest {
         when(client.adminCreateUser(any(AdminCreateUserRequest.class))).thenThrow(UnsupportedUserStateException.builder().message("synthetic").build());
         assertThat(resendFailure("sub-1")).isEqualTo(Failure.NOT_PENDING);
         verify(client, never()).adminDeleteUser(any(AdminDeleteUserRequest.class));
+    }
+
+    @Test
+    void aResendFailsClosedWhenTheSubjectReturnedIsNotTheOneAskedFor() {
+        when(client.adminGetUser(any(AdminGetUserRequest.class))).thenReturn(existing(UserStatusType.FORCE_CHANGE_PASSWORD, "sub-1"));
+        when(client.adminCreateUser(any(AdminCreateUserRequest.class))).thenReturn(createdWith("sub-other"));
+        assertThat(resendFailure("sub-1")).isEqualTo(Failure.IDENTITY_MISMATCH);
+
+        when(client.adminCreateUser(any(AdminCreateUserRequest.class)))
+                .thenReturn(AdminCreateUserResponse.builder().user(UserType.builder().attributes(attr("email", EMAIL)).build()).build());
+        assertThat(resendFailure("sub-1")).as("no subject returned").isEqualTo(Failure.NO_SUBJECT);
+
+        when(client.adminCreateUser(any(AdminCreateUserRequest.class))).thenReturn(AdminCreateUserResponse.builder().build());
+        assertThat(resendFailure("sub-1")).as("no user returned").isEqualTo(Failure.NO_SUBJECT);
+        verify(client, never()).adminDeleteUser(any(AdminDeleteUserRequest.class));
+    }
+
+    @Test
+    void aResendNeverSendsWhenThePendingAccountHasNoAddressOrIsNotTheSubjectAsked() {
+        when(client.adminGetUser(any(AdminGetUserRequest.class))).thenReturn(existingWithoutEmail("sub-1"));
+        assertThat(resendFailure("sub-1")).isEqualTo(Failure.REJECTED);
+
+        when(client.adminGetUser(any(AdminGetUserRequest.class))).thenReturn(existing(UserStatusType.FORCE_CHANGE_PASSWORD, "sub-other"));
+        assertThat(resendFailure("sub-1")).isEqualTo(Failure.IDENTITY_MISMATCH);
+        verify(client, never()).adminCreateUser(any(AdminCreateUserRequest.class));
+    }
+
+    @Test
+    void aProviderRefusalOfTheResendIsAFixedCode() {
+        when(client.adminGetUser(any(AdminGetUserRequest.class))).thenReturn(existing(UserStatusType.FORCE_CHANGE_PASSWORD, "sub-1"));
+        when(client.adminCreateUser(any(AdminCreateUserRequest.class))).thenThrow(InvalidParameterException.builder().message("synthetic " + EMAIL).build());
+        assertThat(resendFailure("sub-1")).isEqualTo(Failure.REJECTED);
     }
 
     @Test

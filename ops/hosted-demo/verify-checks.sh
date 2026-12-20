@@ -65,13 +65,13 @@ check_invite() {
   if [ "$(field "$st" 2)" = FORCE_CHANGE_PASSWORD ]; then
     pass I "status FORCE_CHANGE_PASSWORD (pending first sign-in)"
     observe I I-mail "Did the invitation email arrive at the MEMBER mailbox with a temporary password?"
-    if cog admin-create-user "{\"UserPoolId\":\"$COGNITO_POOL_ID\",\"Username\":\"$MEMBER_SUB\",\"MessageAction\":\"RESEND\",\"DesiredDeliveryMediums\":[\"EMAIL\"]}" --query User.Username --output text >/dev/null; then
-      pass I "RESEND accepted with the SUBJECT as the username (what the application's resend sends)"
+    if cog admin-create-user "{\"UserPoolId\":\"$COGNITO_POOL_ID\",\"Username\":\"$MEMBER_MAIL\",\"MessageAction\":\"RESEND\",\"DesiredDeliveryMediums\":[\"EMAIL\"]}" --query User.Username --output text >/dev/null; then
+      pass I "RESEND accepted with the own ADDRESS of the account as the username (what the application resend sends after reading the account by subject)"
       observe I I-resend "Did a SECOND invitation email arrive, and does the FIRST temporary password now fail at sign-in?"
-    else fail I "RESEND with the subject was refused ($(err_class)): the application's resend would fail (docs/hosted-employee-invitations.md)"; fi
+    else fail I "RESEND with the account's address was refused ($(err_class)): the application's resend would fail (docs/hosted-employee-invitations.md)"; fi
   elif [ "$(field "$st" 2)" = CONFIRMED ]; then
     pass I "status CONFIRMED: the member signed in and chose a password"
-    cog admin-create-user "{\"UserPoolId\":\"$COGNITO_POOL_ID\",\"Username\":\"$MEMBER_SUB\",\"MessageAction\":\"RESEND\"}" --query User.Username --output text >/dev/null \
+    cog admin-create-user "{\"UserPoolId\":\"$COGNITO_POOL_ID\",\"Username\":\"$MEMBER_MAIL\",\"MessageAction\":\"RESEND\"}" --query User.Username --output text >/dev/null \
       && info I "RESEND for an already-confirmed user was ACCEPTED (the application refuses this itself: NOT_PENDING)" || info I "RESEND for an already-confirmed user is refused by Cognito: class $(err_class)"
   else fail I "unexpected member status '$(field "$st" 2)'"; fi
 }
