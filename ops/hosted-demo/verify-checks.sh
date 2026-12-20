@@ -51,10 +51,33 @@ check_bootstrap() {
   [ "$(field "$st" 1)" = True ] && pass B "the account is enabled" || fail B "the account is not enabled"
 }
 
+# Live Cognito REJECTS a RESEND whose Username is the subject (InvalidParameterException) and accepts the account's sign-in address. The same safeguards as the application's provider apply before
+# anything is sent: (1) the account read BY SUBJECT has that subject, is pending (FORCE_CHANGE_PASSWORD) and has email_verified=true; (2) the address Cognito holds is the expected one; (3) looking that
+# address up (private JSON, never an argument) resolves to the SAME pending subject; only then RESEND with the address (private JSON), and (4) the answer's sub must equal the subject.
+# rc 0 accepted, 1 refused or not attempted (RESEND_WHY says why when nothing was sent), 2 the answer named a different subject. The address never reaches a command line, report or log.
+by_address() { cog admin-get-user "{\"UserPoolId\":\"$COGNITO_POOL_ID\",\"Username\":\"$1\"}" --query "$2" --output text; }
+resend_member() { # <sub> <expected address> [extra JSON members, e.g. ,"DesiredDeliveryMediums":["EMAIL"]]
+  local st addr got s1 st2 s2; RESEND_WHY=""
+  st="$(user_state "$1")" || { RESEND_WHY="the account cannot be read by its subject ($(err_class)), so nothing was sent"; return 1; }
+  s1="$(awsr cognito-idp admin-get-user --user-pool-id "$COGNITO_POOL_ID" --username "$1" --query "UserAttributes[?Name=='sub'].Value | [0]" --output text 2>/dev/null | tr -d '\r')"
+  [ "$s1" = "$1" ] || { RESEND_WHY="the account read by subject carries a different subject, so nothing was sent"; return 1; }
+  [ "$(field "$st" 2)" = FORCE_CHANGE_PASSWORD ] || { RESEND_WHY="the account is not pending (status $(field "$st" 2)), so nothing was sent"; return 1; }
+  [ "$(field "$st" 4)" = true ] || { RESEND_WHY="email_verified is not true on the pending account, so nothing was sent"; return 1; }
+  addr="$(field "$st" 3)"
+  [ -n "$addr" ] && [ "$addr" = "$2" ] || { RESEND_WHY="the address Cognito holds for that subject is not the expected one, so nothing was sent"; return 1; }
+  st2="$(by_address "$addr" "$Q_USER")" || { RESEND_WHY="the address does not resolve to an account ($(err_class)), so nothing was sent"; return 1; }
+  [ "$(field "$st2" 2)" = FORCE_CHANGE_PASSWORD ] || { RESEND_WHY="the address resolves to an account that is not pending, so nothing was sent"; return 1; }
+  s2="$(by_address "$addr" "UserAttributes[?Name=='sub'].Value | [0]")" || { RESEND_WHY="the address lookup failed ($(err_class)), so nothing was sent"; return 1; }
+  [ "$s2" = "$1" ] || { RESEND_WHY="the address resolves to a DIFFERENT subject, so nothing was sent"; return 1; }
+  got="$(cog admin-create-user "{\"UserPoolId\":\"$COGNITO_POOL_ID\",\"Username\":\"$addr\",\"MessageAction\":\"RESEND\"${3:-}}" --query "User.Attributes[?Name=='sub'].Value | [0]" --output text)" || return 1
+  [ "$got" = "$1" ] || return 2
+  return 0
+}
+
 # ---- I: invitation and resend -------------------------------------------------------------------------------------------------------------------------------------
 check_invite() {
   need_mailboxes; need_state ADMIN_SUB
-  local st sub
+  local st sub rc
   if [ -z "${MEMBER_SUB:-}" ]; then
     sub="$(create_user "$MEMBER_MAIL" no true | tr -d '\r')" || true
     [[ "$sub" =~ ^[0-9a-f-]{36}$ ]] || { fail I "AdminCreateUser for the invited member failed ($(err_class))"; return; }
@@ -65,14 +88,17 @@ check_invite() {
   if [ "$(field "$st" 2)" = FORCE_CHANGE_PASSWORD ]; then
     pass I "status FORCE_CHANGE_PASSWORD (pending first sign-in)"
     observe I I-mail "Did the invitation email arrive at the MEMBER mailbox with a temporary password?"
-    if cog admin-create-user "{\"UserPoolId\":\"$COGNITO_POOL_ID\",\"Username\":\"$MEMBER_SUB\",\"MessageAction\":\"RESEND\",\"DesiredDeliveryMediums\":[\"EMAIL\"]}" --query User.Username --output text >/dev/null; then
-      pass I "RESEND accepted with the SUBJECT as the username (what the application's resend sends)"
-      observe I I-resend "Did a SECOND invitation email arrive, and does the FIRST temporary password now fail at sign-in?"
-    else fail I "RESEND with the subject was refused ($(err_class)): the application's resend would fail (docs/hosted-employee-invitations.md)"; fi
+    resend_member "$MEMBER_SUB" "$(member_email_now)" ',"DesiredDeliveryMediums":["EMAIL"]' && rc=0 || rc=$?
+    case "$rc" in
+      0) pass I "RESEND accepted: subject, pending status and verified email checked, the address looked up (private JSON) to the same subject, and the answer named the same subject (what the application's resend does)"
+         observe I I-resend "Did a SECOND invitation email arrive, and does the FIRST temporary password now fail at sign-in?" ;;
+      2) fail I "RESEND answered for a DIFFERENT subject than the invited member: a resend must never reach or create another account" ;;
+      *) fail I "RESEND was refused (${RESEND_WHY:-class $(err_class)}): the application's resend would fail (docs/hosted-account-lifecycle-contract.md section 7)" ;;
+    esac
   elif [ "$(field "$st" 2)" = CONFIRMED ]; then
     pass I "status CONFIRMED: the member signed in and chose a password"
-    cog admin-create-user "{\"UserPoolId\":\"$COGNITO_POOL_ID\",\"Username\":\"$MEMBER_SUB\",\"MessageAction\":\"RESEND\"}" --query User.Username --output text >/dev/null \
-      && info I "RESEND for an already-confirmed user was ACCEPTED (the application refuses this itself: NOT_PENDING)" || info I "RESEND for an already-confirmed user is refused by Cognito: class $(err_class)"
+    resend_member "$MEMBER_SUB" "$(member_email_now)" \
+      && info I "RESEND for an already-confirmed user was ACCEPTED (the application refuses this itself: NOT_PENDING)" || info I "RESEND for an already-confirmed user is not accepted: ${RESEND_WHY:-class $(err_class)}"
   else fail I "unexpected member status '$(field "$st" 2)'"; fi
 }
 

@@ -17,7 +17,7 @@ and the launch scripts (`ops/hosted-demo/`) meet. If either side changes one of 
 
 | Provider method (`AccountProvider` / `EmployeeInvitationProvider`) | Cognito call | IAM action |
 |---|---|---|
-| send / resend invitation | `AdminCreateUser` | `cognito-idp:AdminCreateUser` |
+| send / resend invitation | `AdminCreateUser` (resend: `MessageAction=RESEND`, **`Username` = the sign-in address**, after the checks in section 7) | `cognito-idp:AdminCreateUser` |
 | describe (state, resend lookup, cleanup check) | `AdminGetUser` | `cognito-idp:AdminGetUser` |
 | cancel invitation (remove unused account) | `AdminDeleteUser` | `cognito-idp:AdminDeleteUser` |
 | suspend | `AdminDisableUser` | `cognito-idp:AdminDisableUser` |
@@ -66,3 +66,13 @@ Recovery of an expired or undelivered initial invitation is in `docs/hosted-demo
 - Address validation (`valid_real_email`/`norm_email` in `ops/hosted-demo/lib.sh`, and the shape check in `host-stages.sh`) now follows the backend: lower-case, at most 254 characters, local part 1 to 64 and domain 1 to 185 characters from `[a-z0-9._%+-]` and `[a-z0-9.-]`. If the backend regex changes, change these together.
 - The harness exercises exactly the eight actions of section 2 plus `VerifyUserAttribute` (holder's own access token with `aws.cognito.signin.user.admin`), `GetUser` (access-token liveness) and the token endpoint's refresh and revoke calls. It needs credentials that can create and delete a pool in the account; that is the owner's own, not the host role.
 - Step-up (verified against `HostedLoginService` and `IdTokenValidator` on `feat/employee-invitations`): the harness sends `nonce` on every sign-in and `prompt=login` plus the extra scope on a step-up, and checks the ID token the way the backend does: nonce equal, one audience equal to the client id, issuer of this pool, `token_use=id`, the account's subject, and for a step-up an `auth_time` from (start - 60 s) to (now + 60 s). If the backend's rule changes, change `verify-accounts.sh` (`AUTH_SKEW` and the checks after the token exchange) with it.
+
+## 7. RESEND takes the address, not the subject (seen against live Cognito)
+
+**Correction to earlier versions of this page and the harness.** They assumed Cognito accepted the subject as the `Username` of a RESEND; that was only ever proven against the offline stand-in, and the live check was incomplete. The first live attempt showed `AdminCreateUser` with `MessageAction=RESEND` is **rejected with `InvalidParameterException` when `Username` is the subject** (an earlier note of this page named `UserNotFoundException`, which was wrong) and **accepted when it is the account's sign-in address**. Every other admin call in section 2 still takes the subject. The application's provider (`CognitoInvitationProvider.resend`, hardened in `e7b4a8c`) and the harness follow the same safeguards, so identity does not weaken:
+
+1. Read the account **by subject**: it carries that subject, is pending (`FORCE_CHANGE_PASSWORD`) and has `email_verified=true`. Take the address from Cognito's record for that subject, never from the application's copy or from input.
+2. **Look that address up** in the pool: it must resolve to an account that is pending and has the **same subject**. Any failure sends nothing.
+3. Send `RESEND` with the address, only inside a private JSON input file (never a command-line argument, log or report), and require the answer's `sub` to equal the subject.
+
+The harness does this in `resend_member` (`ops/hosted-demo/verify-checks.sh`). The stand-in (`tests/fake-cognito.sh`) always rejects a subject for RESEND, and `test-verify-accounts-offline.sh` fails if that is reversed or if a failed precondition still sends. The Administrator recovery steps (runbook, "Initial Administrator invitation: recovery") apply the same three checks by hand. The offline results still do not replace a live run of the whole harness, which has not happened.

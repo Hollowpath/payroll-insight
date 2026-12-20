@@ -100,7 +100,7 @@ yes_ "the sign-in URL carries PKCE (S256) and state, asks only for openid, and n
 V "$TMP/obs-yes" - -- "$VER" check "$ID" bootstrap
 yes_ "bootstrap after sign-in: CONFIRMED" '[ "$RC" -eq 0 ] && printf "%s" "$OUT" | grep -q "PASS B status CONFIRMED"'
 V "$TMP/obs-yes" - -- "$VER" check "$ID" invite
-yes_ "invite: created like the application does, pending, RESEND accepted with the SUBJECT as the username" '[ "$RC" -eq 0 ] && printf "%s" "$OUT" | grep -q "PASS I status FORCE_CHANGE_PASSWORD" && printf "%s" "$OUT" | grep -q "PASS I RESEND accepted with the SUBJECT as the username"'
+yes_ "invite: created like the application does, pending, RESEND accepted after the subject, pending status, verified email and the address-to-subject lookup were checked (same subject answered)" '[ "$RC" -eq 0 ] && printf "%s" "$OUT" | grep -q "PASS I status FORCE_CHANGE_PASSWORD" && printf "%s" "$OUT" | grep -q "PASS I RESEND accepted: subject, pending status and verified email checked"'
 dologin "$ID" member 0
 yes_ "the invited member signs in (first sign-in sets a password): CONFIRMED afterwards" '[ "$LRC" = 0 ] && [ -s "$RD/private/tokens-member.json" ]'
 V "$TMP/obs-yes" - -- "$VER" check "$ID" invite
@@ -174,8 +174,25 @@ yes_ "the test switch for a stand-in token endpoint is refused without VERIFY_OF
 echo "=== F. the harness REPORTS a provider that deviates from the application's contract"
 CURFD="$FDIR2"; V - - -- "$VER" create; ID2="$(vid)"; RD2="$(RDIR "$ID2")"
 dologin "$ID2" admin 0
-V "$TMP/obs-yes" resend-needs-email -- "$VER" check "$ID2" invite; R1="$RC"; O1="$OUT"
-yes_ "a provider that refuses RESEND with a subject FAILS the invitation check (the application's resend would break)" '[ "$R1" -ne 0 ] && printf "%s" "$O1" | grep -q "FAIL I RESEND with the subject was refused"'
+V "$TMP/obs-yes" resend-refused -- "$VER" check "$ID2" invite; R1="$RC"; O1="$OUT"
+yes_ "a provider that refuses the RESEND FAILS the invitation check (the application's resend would break)" '[ "$R1" -ne 0 ] && printf "%s" "$O1" | grep -q "FAIL I RESEND was refused"'
+V "$TMP/obs-yes" resend-other-account -- "$VER" check "$ID2" invite; R1="$RC"; O1="$OUT"
+yes_ "a RESEND that answers for a DIFFERENT subject FAILS the invitation check (identity compared, never assumed)" '[ "$R1" -ne 0 ] && printf "%s" "$O1" | grep -q "FAIL I RESEND answered for a DIFFERENT subject"'
+fcog() { env FAKE_DIR="$FDIR2" FAKE_LOG="$LOG" FAKE_COGNITO=1 FAKE_SCENARIO=ok PATH="$BIN:$PATH" aws --region ap-southeast-1 cognito-idp "$@"; }
+MS2="$(sget "$ID2" MEMBER_SUB)"; JF="$TMP/resend-probe.json"
+printf '{"UserPoolId":"x","Username":"%s","MessageAction":"RESEND"}' "$MS2" > "$JF"; fcog admin-create-user --cli-input-json "file://$JF" >/dev/null 2>"$TMP/p1.err"; P1=$?
+printf '{"UserPoolId":"x","Username":"%s","MessageAction":"RESEND"}' "$MB" > "$JF"; fcog admin-create-user --cli-input-json "file://$JF" >"$TMP/p2.out" 2>/dev/null; P2=$?; rm -f "$JF"
+yes_ "REGRESSION (live Cognito): the stand-in refuses RESEND with the SUBJECT as Username (InvalidParameterException) and accepts the account's own address, answering that account's subject" '[ "$P1" -ne 0 ] && grep -q "InvalidParameterException" "$TMP/p1.err" && [ "$P2" -eq 0 ] && grep -q "$MS2" "$TMP/p2.out"'
+MAILS="$FDIR2/cog/mails"; mc() { cat "$MAILS" 2>/dev/null | wc -l; }; UF="$FDIR2/cog/users/$MS2"; M0="$(mc)"
+sed -i 's/^verified=.*/verified=false/' "$UF"; V "$TMP/obs-yes" - -- "$VER" check "$ID2" invite; R1="$RC"; O1="$OUT"; sed -i 's/^verified=.*/verified=true/' "$UF"
+yes_ "PRECONDITION: a pending account whose email_verified is not true FAILS the check and nothing is sent" '[ "$R1" -ne 0 ] && printf "%s" "$O1" | grep -q "FAIL I RESEND was refused (email_verified is not true" && [ "$(mc)" = "$M0" ]'
+V "$TMP/obs-yes" address-resolves-elsewhere -- "$VER" check "$ID2" invite; R1="$RC"; O1="$OUT"
+yes_ "PRECONDITION: an address that resolves to a DIFFERENT subject FAILS the check and nothing is sent" '[ "$R1" -ne 0 ] && printf "%s" "$O1" | grep -q "FAIL I RESEND was refused (the address resolves to a DIFFERENT subject" && [ "$(mc)" = "$M0" ]'
+sed -i 's/^email=.*/email=someone-else@inbox.admin-mail.net/' "$UF"; V "$TMP/obs-yes" - -- "$VER" check "$ID2" invite; R1="$RC"; O1="$OUT"; sed -i "s/^email=.*/email=$MB/" "$UF"
+yes_ "PRECONDITION: an address that is not the expected one FAILS the check and nothing is sent" '[ "$R1" -ne 0 ] && printf "%s" "$O1" | grep -q "FAIL I RESEND was refused (the address Cognito holds for that subject is not the expected one" && [ "$(mc)" = "$M0" ]'
+V "$TMP/obs-yes" - -- "$VER" check "$ID2" invite
+yes_ "the failed preconditions left the account as it was (a clean run still passes and sends once)" '[ "$RC" -eq 0 ] && [ "$(mc)" = "$((M0+1))" ]'
+yes_ "the harness never sends the subject as the RESEND username, and the address goes only through the private input file" '! grep -n "Username.*MEMBER_SUB.*RESEND\|MEMBER_SUB.*MessageAction" "$OPS/verify-checks.sh" && grep -q "Username..:..\$addr" "$OPS/verify-checks.sh"'
 V - - -- "$VER" check "$ID2" invite
 dologin "$ID2" member 0
 dologin "$ID2" member 1 no-scope-issued

@@ -3,7 +3,8 @@
 # ONE user pool in $FAKE_DIR/cog (users, pending email changes, the sign-out epoch, revoked tokens) so the verification harness can be exercised end to end WITHOUT contacting AWS. It models
 # what the application's contract expects Cognito to do; FAKE_COG_QUIRK=<comma list> makes it misbehave on purpose so the harness can be shown to REPORT a deviation:
 #   immediate-email (AdminUpdateUserAttributes applies at once)  dup-allowed (duplicates accepted)  no-scope-check (VerifyUserAttribute ignores the scope)
-#   refresh-survives (a disabled account's refresh token still works)  signout-noop (global sign-out changes nothing)  resend-needs-email (RESEND refuses a subject)
+#   refresh-survives (a disabled account's refresh token still works)  signout-noop (global sign-out changes nothing)  resend-refused (RESEND refuses everything)  resend-other-account (RESEND answers with another subject)  address-resolves-elsewhere (AdminGetUser by address names another subject)
+# REAL BEHAVIOUR, always modelled (seen against live Cognito): RESEND accepts the account's sign-in ADDRESS as Username and refuses its SUBJECT (InvalidParameterException).
 # Exit 99 = "not mine": fake-aws.sh then falls through to its own cases. Errors look like the real CLI's: "An error occurred (Class) when calling the Op operation: ...".
 C="$FAKE_DIR/cog"; mkdir -p "$C/users"
 args=("$@"); a="$*"
@@ -73,10 +74,11 @@ case "$CMD" in
     body="$(jfile)"; [ -n "$body" ] || exit 99
     un="$(printf '%s' "$body" | jstr Username)"; ma="$(printf '%s' "$body" | jstr MessageAction)"
     if [ "$ma" = RESEND ]; then
-      if q resend-needs-email && [[ "$un" =~ ^[0-9a-f-]{36}$ ]]; then err UserNotFoundException AdminCreateUser "User does not exist."; fi
+      if [[ "$un" =~ ^[0-9a-f-]{36}$ ]]; then err InvalidParameterException AdminCreateUser "1 validation error detected: Value at username failed to satisfy constraint (the subject is not accepted as the RESEND username)."; fi
+      if q resend-refused; then err UserNotFoundException AdminCreateUser "User does not exist."; fi
       s="$(user_or_die "$un" AdminCreateUser)" || exit 254
       [ "$(uget "$s" status)" = FORCE_CHANGE_PASSWORD ] || err UnsupportedUserStateException AdminCreateUser "User is not in a pending state."
-      echo "resend $s" >> "$C/mails"; echo "$s"; exit 0
+      echo "resend $s" >> "$C/mails"; if q resend-other-account; then echo "3c0ffee0-0000-4000-8000-999999999999"; else echo "$s"; fi; exit 0
     fi
     em="$(printf '%s' "$body" | attr email)"; ev="$(printf '%s' "$body" | attr email_verified)"; em="$(lc "${em:-$un}")"
     if ! q dup-allowed && holder_of "$em" >/dev/null; then err UsernameExistsException AdminCreateUser "An account with the given email already exists."; fi
@@ -85,6 +87,7 @@ case "$CMD" in
     echo "$s" ;;
   admin-get-user)
     un="$(opt --username)"; [ -n "$un" ] || un="$(jfile | jstr Username)"; s="$(user_or_die "$un" AdminGetUser)" || exit 254
+    if [[ "$un" == *@* ]] && q address-resolves-elsewhere; then case "$a" in *UserStatus*) ;; *) echo "3c0ffee0-0000-4000-8000-888888888888"; exit 0 ;; esac; fi
     case "$a" in *UserStatus*) printf '%s\t%s\t%s\t%s\n' "$(uget "$s" enabled)" "$(uget "$s" status)" "$(uget "$s" email)" "$(uget "$s" verified)" ;; *sub*) echo "$s" ;; *) echo "$s" ;; esac ;;
   admin-update-user-attributes)
     body="$(jfile)"; s="$(user_or_die "$(printf '%s' "$body" | jstr Username)" AdminUpdateUserAttributes)" || exit 254; ne="$(lc "$(printf '%s' "$body" | attr email)")"
