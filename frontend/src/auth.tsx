@@ -26,6 +26,8 @@ export interface SessionWarning {
   kind: 'idle' | 'absolute';
   /** Epoch milliseconds on the server's clock. */
   endsAt: number;
+  /** idle only: the absolute limit too, when it is also near, so both are explained. */
+  absoluteEndsAt?: number;
 }
 
 interface AuthState {
@@ -62,7 +64,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   userRef.current = user;
   const [sessionWarning, setSessionWarning] = useState<SessionWarning | null>(null);
   const clockOffset = useRef(0);
-  const applyTiming = useRef<(t: SessionTiming) => void>(() => undefined);
+  const stay = useRef<() => Promise<void>>(async () => undefined);
   const serverNow = useCallback(() => Date.now() + clockOffset.current, []);
 
   // Mode discovery, then (hosted only) restoring the user from the session cookie. Local mode has no restore: the bearer token is
@@ -103,65 +105,80 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => setUnauthorizedHandler(null);
   }, []);
 
-  // Hosted mode: watch the two limits. The end times are read every pollMs with the background marker, so reading them never extends the session;
-  // the person's own keyboard or pointer use is reported (at most every reportMs) because a long form involves no requests and must not count as idle.
+  // Hosted mode: watch the two limits. The end times are read every pollMs with the background marker, so reading them never extends the session.
+  // The person's own keyboard or pointer use is reported when it happens (at most once per reportMs), never queued and replayed later, because a long
+  // form involves no requests and must not count as idle. Requests are numbered: an answer older than one already applied, or from an earlier sign-in,
+  // is ignored, and a poll is never started while another is still in flight.
   useEffect(() => {
     if (status !== 'hosted' || !user) {
       setSessionWarning(null);
+      stay.current = async () => undefined;
       return undefined;
     }
     let live = true;
     let idleEnd = 0;
     let absoluteEnd = 0;
-    let usedSinceReport = false;
+    let issued = 0;
+    let applied = 0;
+    let polling = false;
+    let reporting = false;
     let lastReport = Date.now();
     const evaluate = () => {
       const now = Date.now() + clockOffset.current;
-      if (absoluteEnd && absoluteEnd - now <= sessionTiming.warnMs) setSessionWarning({ kind: 'absolute', endsAt: absoluteEnd });
-      else if (idleEnd && idleEnd - now <= sessionTiming.warnMs) setSessionWarning({ kind: 'idle', endsAt: idleEnd });
-      else setSessionWarning(null);
-    };
-    applyTiming.current = (t) => {
-      if (!live) return;
-      clockOffset.current = Date.parse(t.serverTime) - Date.now();
-      idleEnd = Date.parse(t.idleExpiresAt);
-      absoluteEnd = Date.parse(t.absoluteExpiresAt);
-      evaluate();
-    };
-    const tick = async () => {
-      try {
-        if (usedSinceReport && Date.now() - lastReport >= sessionTiming.reportMs) {
-          usedSinceReport = false;
-          lastReport = Date.now();
-          applyTiming.current(await api.sessionActivity());
-        } else {
-          applyTiming.current(await api.sessionTiming());
-        }
-      } catch {
-        evaluate();      // a 401 is the shared handler's business; any other failure keeps the last known end times
+      const idleSoon = idleEnd > 0 && idleEnd - now <= sessionTiming.warnMs;
+      const absoluteSoon = absoluteEnd > 0 && absoluteEnd - now <= sessionTiming.warnMs;
+      if (idleSoon && idleEnd < absoluteEnd) {
+        // Inactivity ends it first: staying signed in helps, but only up to the absolute limit, which is also named when it is near.
+        setSessionWarning({ kind: 'idle', endsAt: idleEnd, absoluteEndsAt: absoluteSoon ? absoluteEnd : undefined });
+      } else if (absoluteSoon) {
+        setSessionWarning({ kind: 'absolute', endsAt: absoluteEnd });
+      } else {
+        setSessionWarning(null);
       }
     };
+    const run = async (read: () => Promise<SessionTiming>) => {
+      const mine = ++issued;
+      try {
+        const t = await read();
+        if (!live || mine < applied) return;      // another session's answer, or one older than what is already shown
+        applied = mine;
+        clockOffset.current = Date.parse(t.serverTime) - Date.now();
+        idleEnd = Date.parse(t.idleExpiresAt);
+        absoluteEnd = Date.parse(t.absoluteExpiresAt);
+        evaluate();
+      } catch {
+        if (live) evaluate();      // a 401 is the shared handler's business; any other failure keeps the last known end times
+      }
+    };
+    stay.current = () => run(() => api.sessionActivity());
+    const tick = () => {
+      if (polling) return;
+      polling = true;
+      void run(() => api.sessionTiming()).finally(() => {
+        polling = false;
+      });
+    };
     const used = () => {
-      usedSinceReport = true;
+      if (reporting || Date.now() - lastReport < sessionTiming.reportMs) return;
+      reporting = true;
+      lastReport = Date.now();
+      void run(() => api.sessionActivity()).finally(() => {
+        reporting = false;
+      });
     };
     const events = ['keydown', 'pointerdown', 'wheel', 'touchstart'] as const;
     events.forEach((e) => window.addEventListener(e, used, { passive: true }));
-    const timer = setInterval(() => void tick(), sessionTiming.pollMs);
+    const timer = setInterval(tick, sessionTiming.pollMs);
     return () => {
       live = false;
       clearInterval(timer);
       events.forEach((e) => window.removeEventListener(e, used));
+      stay.current = async () => undefined;
       setSessionWarning(null);
     };
   }, [status, user]);
 
-  const staySignedIn = useCallback(async () => {
-    try {
-      applyTiming.current(await api.sessionActivity());
-    } catch {
-      /* a 401 ended the session (handled elsewhere); anything else: the warning stays and the person can try again */
-    }
-  }, []);
+  const staySignedIn = useCallback(() => stay.current(), []);
 
   const login = useCallback(async (email: string, password: string) => {
     const result = await api.login(email, password);

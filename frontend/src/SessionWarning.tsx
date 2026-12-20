@@ -38,7 +38,13 @@ export function SessionWarningBanner() {
   return (
     <div role="alert" className="state state-error" style={{ margin: 0, textAlign: 'center' }}>
       <p style={{ margin: 0 }}>
-        You have been inactive for a while. You will be signed out at {clock(sessionWarning.endsAt)} ({remaining} left) unless you stay signed in.{' '}
+        You have been inactive for a while. You will be signed out at {clock(sessionWarning.endsAt)} ({remaining} left) unless you stay signed in.
+        {sessionWarning.absoluteEndsAt !== undefined && (
+          <>
+            {' '}Separately, your session reaches its maximum length at {clock(sessionWarning.absoluteEndsAt)} and will end then whatever you do, so staying signed in
+            only helps until then.
+          </>
+        )}{' '}
         <button
           type="button"
           disabled={busy}

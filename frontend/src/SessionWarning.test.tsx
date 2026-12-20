@@ -89,10 +89,31 @@ describe('the warnings before a session ends', () => {
     expect(screen.queryByRole('button', { name: 'Stay signed in' })).not.toBeInTheDocument();
   });
 
-  it('shows the absolute warning when both limits are near, because staying active cannot help', async () => {
-    mockApi({ ...base, 'GET /api/auth/session': timing(2, 4) });
+  it('shows the earliest end when both are near (inactivity in two minutes, the absolute limit in four), keeps Stay signed in and names both', async () => {
+    let stayed = false;
+    mockApi({
+      ...base,
+      'GET /api/auth/session': (i) => (stayed ? timing(30, 4)(i) : timing(2, 4)(i)),
+      'POST /api/auth/activity': (i) => { stayed = true; return timing(30, 4)(i); },
+    });
+    const user = open();
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent(/inactive/i);
+    expect(alert).toHaveTextContent(/unless you stay signed in/i);
+    expect(alert).toHaveTextContent(/maximum length/i);
+    expect(alert).toHaveTextContent(/whatever you do/i);
+    expect(screen.getByRole('button', { name: 'Stay signed in' })).toBeInTheDocument();
+    // Having stayed, only the absolute limit is left, and it is explained as the one that cannot be extended.
+    await user.click(screen.getByRole('button', { name: 'Stay signed in' }));
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(/maximum length/i));
+    expect(screen.queryByRole('button', { name: 'Stay signed in' })).not.toBeInTheDocument();
+  });
+
+  it('shows the absolute warning first when it is the earlier end', async () => {
+    mockApi({ ...base, 'GET /api/auth/session': timing(4, 2) });
     open();
-    expect(await screen.findByRole('alert')).toHaveTextContent(/maximum length/i);
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent(/maximum length/i);
     expect(screen.queryByRole('button', { name: 'Stay signed in' })).not.toBeInTheDocument();
   });
 
@@ -107,8 +128,59 @@ describe('the warnings before a session ends', () => {
     const calls = mockApi({ ...base, 'GET /api/auth/session': timing(25, 400), 'POST /api/auth/activity': timing(30, 400) });
     const user = open();
     await screen.findByRole('navigation', { name: 'Main' });
+    await new Promise((r) => setTimeout(r, 60));                       // past the first throttle window
     await user.keyboard('abc');
-    await waitFor(() => expect(calls.some((c) => c.key === 'POST /api/auth/activity')).toBe(true));
+    await waitFor(() => expect(calls.filter((c) => c.key === 'POST /api/auth/activity').length).toBe(1));   // one report for the burst
+  });
+
+  it('never replays old keyboard activity later: input inside the throttle window is dropped, not queued', async () => {
+    Object.assign(sessionTiming, { reportMs: 200 });
+    const calls = mockApi({ ...base, 'GET /api/auth/session': timing(25, 400), 'POST /api/auth/activity': timing(30, 400) });
+    const user = open();
+    await screen.findByRole('navigation', { name: 'Main' });
+    await user.keyboard('abc');                                        // inside the first window: dropped
+    await new Promise((r) => setTimeout(r, 450));                      // the window passes with several polls and no input
+    expect(calls.some((c) => c.key === 'POST /api/auth/activity')).toBe(false);
+    await user.keyboard('d');                                          // fresh input is reported
+    await waitFor(() => expect(calls.filter((c) => c.key === 'POST /api/auth/activity').length).toBe(1));
+  });
+
+  it('ignores a slower, older timing answer that arrives after a newer one, and a poll is not started while one is pending', async () => {
+    let polls = 0;
+    let releaseFirst: (v: ReturnType<ReturnType<typeof timing>>) => void = () => {};
+    const calls = mockApi({
+      ...base,
+      'GET /api/auth/session': (i) => {
+        polls += 1;
+        if (polls === 1) return new Promise((r) => { releaseFirst = r; });          // slow, and says the end is four minutes away
+        return timing(25, 400)(i);
+      },
+      'POST /api/auth/activity': timing(30, 400),
+    });
+    open();
+    await screen.findByRole('navigation', { name: 'Main' });
+    await new Promise((r) => setTimeout(r, 120));                                    // several poll intervals pass while the first is pending
+    expect(calls.filter((c) => c.key === 'GET /api/auth/session').length).toBe(1);
+    releaseFirst(timing(1, 400)(undefined));
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(/inactive/i));   // it is the newest answer so far: applied
+    await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());       // and the next poll replaces it
+  });
+
+  it('an answer for a session that has since ended is not applied to the next one', async () => {
+    let release: (v: ReturnType<ReturnType<typeof timing>>) => void = () => {};
+    mockApi({
+      ...base,
+      'GET /api/auth/session': () => new Promise((r) => { release = r; }),
+      'POST /api/auth/logout': () => ({ status: 200, body: {} }),
+    });
+    const user = open();
+    await screen.findByRole('navigation', { name: 'Main' });
+    await waitFor(() => expect(release).not.toBe(undefined));
+    await user.click(await screen.findByRole('button', { name: /account menu/ }));
+    await user.click(await screen.findByRole('button', { name: 'Sign out' }));
+    release(timing(1, 400)(undefined));
+    await new Promise((r) => setTimeout(r, 60));
+    expect(screen.queryByText(/inactive/i)).not.toBeInTheDocument();
   });
 
   it('does not run any of this in local mode', async () => {
