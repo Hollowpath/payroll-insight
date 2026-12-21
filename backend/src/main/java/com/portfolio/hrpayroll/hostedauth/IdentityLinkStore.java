@@ -27,11 +27,21 @@ public class IdentityLinkStore {
         return id;
     }
 
-    /** The ACTIVE link for a provider identity, only if its account is active. Empty for an unknown, revoked or inactive identity. */
+    /** The ACTIVE link for a provider identity, only if its account is active and not suspended. Empty for an unknown, revoked, suspended or inactive identity. */
     public java.util.Optional<UUID> findActive(String issuer, String subject) {
         return jdbc.query("SELECT l.id FROM identity_link l JOIN user_identity u ON u.id = l.user_identity_id "
-                + "WHERE l.issuer = ? AND l.subject = ? AND l.status = 'ACTIVE' AND u.active",
+                + "WHERE l.issuer = ? AND l.subject = ? AND l.status = 'ACTIVE' AND u.active"
+                + " AND NOT EXISTS (SELECT 1 FROM account_suspension sp WHERE sp.user_identity_id = u.id AND sp.reinstated_at IS NULL)",
                 (rs, n) -> rs.getObject("id", UUID.class), issuer, subject).stream().findFirst();
+    }
+
+    /**
+     * True when the account has a REVOKED link that was not an Admin's cancellation of a pending invitation: revoked Employee access is
+     * final. The database enforces the same rule on insert (V23); this is for a clear refusal first.
+     */
+    public boolean hasFinalRevocation(UUID userIdentityId) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS (SELECT 1 FROM identity_link l WHERE l.user_identity_id = ? AND l.status = 'REVOKED' "
+                + "AND NOT EXISTS (SELECT 1 FROM employee_invitation_cancellation c WHERE c.identity_link_id = l.id))", Boolean.class, userIdentityId));
     }
 
     /**
@@ -51,5 +61,10 @@ public class IdentityLinkStore {
 
     private OffsetDateTime now() {
         return OffsetDateTime.ofInstant(clock.clock().instant(), ZoneOffset.UTC);
+    }
+
+    /** The account a link belongs to (any status). */
+    public java.util.Optional<UUID> accountOf(UUID linkId) {
+        return jdbc.queryForList("SELECT user_identity_id FROM identity_link WHERE id = ?", UUID.class, linkId).stream().findFirst();
     }
 }

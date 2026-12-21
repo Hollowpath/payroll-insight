@@ -52,7 +52,7 @@ export async function runChecks({ browserPath, control, app, idp, launchArgs = [
   };
   const cookieNames = async (req) => ((await req.allHeaders()).cookie ?? '').split(';').map((c) => c.trim().split('=')[0]).filter(Boolean);
   const cookieNamed = async (context, name) => (await context.cookies(APP)).find((c) => c.name === name);
-  const signInButton = (page) => page.getByRole('button', { name: /sign in with your organization account/i });
+  const signInButton = (page) => page.getByRole('button', { name: /continue to sign in/i });
   const nav = (page) => page.getByRole('navigation', { name: 'Main' });
   const apiFetch = (page, path, init = {}) => page.evaluate(async ([p, i]) => {
     const r = await fetch(p, { credentials: 'same-origin', ...i });

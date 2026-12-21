@@ -1,20 +1,10 @@
-import { useState, type FormEvent } from 'react';
+import { useCallback, useState, type FormEvent } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { ApiError, api } from '../api';
-import {
-  DefinitionList,
-  Empty,
-  ErrorState,
-  Field,
-  Loading,
-  SupportBadge,
-  dependantsLabel,
-  maritalLabel,
-  money,
-  residencyLabel,
-  roleLabel,
-  useLoad,
-} from '../components';
+import { useAuth } from '../auth';
+import { EmployeeAccessSection } from './EmployeeAccess';
+import { PayrollDeclarationsSection } from './PayrollDeclarations';
+import { BreakableText, DefinitionList, Empty, ErrorState, Field, Loading, SupportBadge, TableRegion, dependantsLabel, maritalLabel, money, residencyLabel, roleLabel, useLoad } from '../components';
 import type {
   AdminEmployeeView,
   ClassificationView,
@@ -92,7 +82,7 @@ function DeclareClassificationForm({ employeeId, onDeclared }: { employeeId: str
 }
 
 /** Occupational classification for overtime eligibility. Admin may declare; the Payroll Officer reads only. */
-function ClassificationSection({ employeeId, canEdit }: { employeeId: string; canEdit: boolean }) {
+function ClassificationSection({ employeeId, canEdit, onChanged }: { employeeId: string; canEdit: boolean; onChanged?: () => void }) {
   const { data, error, loading, reload } = useLoad(() => api.classification(employeeId), [employeeId]);
   return (
     <section aria-labelledby="cls-h">
@@ -115,7 +105,7 @@ function ClassificationSection({ employeeId, canEdit }: { employeeId: string; ca
             <p className="muted">Overtime cannot be submitted until a classification is declared. Only standard non-manual employees are supported.</p>
           )}
           {data.history.length > 0 && (
-            <table className="table table--stacked">
+            <TableRegion><table className="table table--stacked">
               <caption className="visually-hidden">Classification history</caption>
               <thead>
                 <tr><th>Effective from</th><th>Classification</th><th>Reason</th></tr>
@@ -129,12 +119,12 @@ function ClassificationSection({ employeeId, canEdit }: { employeeId: string; ca
                   </tr>
                 ))}
               </tbody>
-            </table>
+            </table></TableRegion>
           )}
           {!canEdit && <p className="muted">Read-only. Only the Admin can declare a classification.</p>}
         </>
       )}
-      {canEdit && <DeclareClassificationForm employeeId={employeeId} onDeclared={() => reload()} />}
+      {canEdit && <DeclareClassificationForm employeeId={employeeId} onDeclared={() => { reload(); onChanged?.(); }} />}
     </section>
   );
 }
@@ -179,7 +169,7 @@ function SalaryHistory({ rows }: { rows: SalaryVersion[] }) {
       {rows.length === 0 ? (
         <Empty>No salary recorded.</Empty>
       ) : (
-        <table className="table table--stacked">
+        <TableRegion><table className="table table--stacked">
           <thead>
             <tr>
               <th>Effective from</th>
@@ -196,7 +186,7 @@ function SalaryHistory({ rows }: { rows: SalaryVersion[] }) {
               </tr>
             ))}
           </tbody>
-        </table>
+        </table></TableRegion>
       )}
     </section>
   );
@@ -261,8 +251,12 @@ function AddSalaryForm({ employeeId, onAdded }: { employeeId: string; onAdded: (
   );
 }
 
-function AuditList({ employeeId, refreshKey }: { employeeId: string; refreshKey: string }) {
-  const { data, error, loading, reload } = useLoad(() => api.audit(employeeId), [employeeId, refreshKey]);
+/**
+ * The employee's audit trail. `refreshKey` is an explicit signal from the page: it changes after every mutation made on it (salary,
+ * declarations, classification, access), so the list is re-read whatever else did or did not change. A refresh keeps the rows on screen.
+ */
+function AuditList({ employeeId, refreshKey }: { employeeId: string; refreshKey: number }) {
+  const { data, error, loading, reload } = useLoad(() => api.audit(employeeId), [employeeId], refreshKey);
   return (
     <section aria-labelledby="audit-h">
       <h2 id="audit-h">Audit history</h2>
@@ -285,6 +279,9 @@ function AuditList({ employeeId, refreshKey }: { employeeId: string; refreshKey:
 
 function AdminDetail({ initial }: { initial: AdminEmployeeView }) {
   const [view, setView] = useState(initial);
+  const [auditTick, setAuditTick] = useState(0);
+  const auditChanged = useCallback(() => setAuditTick((n) => n + 1), []);
+  const hosted = useAuth().status === 'hosted';
   return (
     <>
       <div className="page-head">
@@ -300,7 +297,7 @@ function AdminDetail({ initial }: { initial: AdminEmployeeView }) {
           ['Identity number', view.identityNumber],
           ['Date of birth', view.dateOfBirth],
           ['Citizenship', 'Malaysian'],
-          ['Login email', view.loginEmail],
+          ['Login email', <BreakableText key="email" value={view.loginEmail} />],
           ['Phone', view.phone],
           ['Join date', view.joinDate],
           ['Last working day', view.lastWorkingDay],
@@ -308,9 +305,11 @@ function AdminDetail({ initial }: { initial: AdminEmployeeView }) {
       />
       <Declarations d={view.declarations} support={view.payrollSupport} />
       <SalaryHistory rows={view.salaryHistory} />
-      <AddSalaryForm employeeId={view.id} onAdded={setView} />
-      <ClassificationSection employeeId={view.id} canEdit />
-      <AuditList employeeId={view.id} refreshKey={`${view.version}-${view.salaryHistory.length}`} />
+      <AddSalaryForm employeeId={view.id} onAdded={(v) => { setView(v); auditChanged(); }} />
+      {hosted && (view.role === 'EMPLOYEE' || view.role === 'PAYROLL_OFFICER') && <EmployeeAccessSection employeeId={view.id} onChanged={auditChanged} />}
+      <PayrollDeclarationsSection employeeId={view.id} canEdit onChanged={auditChanged} />
+      <ClassificationSection employeeId={view.id} canEdit onChanged={auditChanged} />
+      <AuditList employeeId={view.id} refreshKey={auditTick} />
     </>
   );
 }
@@ -331,6 +330,7 @@ function OfficerDetail({ view }: { view: OfficerEmployeeView }) {
       />
       <Declarations d={view.declarations} support={view.payrollSupport} />
       <SalaryHistory rows={view.salaryHistory} />
+      <PayrollDeclarationsSection employeeId={view.id} canEdit={false} />
       <ClassificationSection employeeId={view.id} canEdit={false} />
     </>
   );
@@ -343,7 +343,7 @@ export function EmployeeDetailPage() {
   return (
     <section>
       <p>
-        <Link to="/employees">← All employees</Link>
+        <Link to="/employees" className="back-link">← All employees</Link>
       </p>
       {loading && <Loading label="Loading employee…" />}
       {!loading && error != null && <ErrorState error={error} onRetry={reload} />}

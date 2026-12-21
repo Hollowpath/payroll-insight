@@ -89,16 +89,18 @@ unknown one ("This payslip is not available."). A payslip appears only after ext
 not make payments and is not a guarantee of statutory compliance.
 
 ## Flow 8: compare two Paid months (separate demo database)
+> **Owner-only worked example.** Flow 8 records how the owner reached and compared two Paid months on the private `hrpayroll_demo` database using the owner's helper script `scripts\demo-db.ps1`, which is git-ignored and **not published**; the commands that call it do not work in a fresh clone. Public readers can follow the documented [local setup](../README.md#run-locally) and the payroll workflow in the earlier flows (4 and 5) to reach Paid months by hand, and use the comparison steps below once both are Paid. The business-clock method in Path B uses public backend settings (`APP_DEMO_TIME_ENABLED`, `APP_DEMO_TIME_OFFSET`, see [configuration](configuration.md)) but is written around the private script.
+
 Sample mode only: use the separate synthetic `hrpayroll_demo` database with **Bedrock disabled** (the default; no AWS credentials are used).
 The comparisons are read-only, use fixed wording from saved results and show "Sample explanation — no AI model called."; they need only that both
 months are **Paid**, not that a PDF exists (the document worker may be off). Start the backend with
-`scripts\demo-db.ps1 -Action Run -Port 8080` (see [the demo database](#the-separate-demo-database-hrpayroll_demo-and-what-it-can-and-cannot-show)).
+`scripts\demo-db.ps1 -Action Run -Port 8080` (owner-only and unpublished: the `scripts/` folder is git-ignored; see [the demo database](#the-separate-demo-database-hrpayroll_demo-and-what-it-can-and-cannot-show)).
 **Port 8080 is the default** so the browser's existing `/api` proxy (the frontend dev server on http://localhost:5173) reaches this synthetic backend; stop any
 other backend on 8080 first. The base accounts are in `.local\demo-credentials.txt`.
 
 **Path A: January and February are already Paid.** Go straight to the comparisons below.
 
-**Path B: only January is Paid.** Take February to Paid first, as follows.
+**Path B: only January is Paid (owner-only worked example; the private helper script is unavailable to public readers).** Take February to Paid first, as follows.
 1. **Place the business time on Friday 27 February 2026 after 18:00 Asia/Kuala_Lumpur** (the final scheduled working day; submission opens at
    that time). This is the method that worked in the owner's run: aim the advancing demo clock at **2026-02-27T19:00:00+08:00** by computing the
    seconds from the current time to that moment and using them as the offset. In PowerShell, in the same window you start the backend from
@@ -108,7 +110,7 @@ other backend on 8080 first. The base accounts are in `.local\demo-credentials.t
    $seconds = [long][math]::Floor(([DateTimeOffset]::Now - $target).TotalSeconds)
    $env:APP_DEMO_TIME_ENABLED = 'true'
    $env:APP_DEMO_TIME_OFFSET = "-PT${seconds}S"
-   scripts\demo-db.ps1 -Action Run -Port 8080      # Bedrock stays disabled: set nothing for it
+   scripts\demo-db.ps1 -Action Run -Port 8080      # owner-only, unpublished script; Bedrock stays disabled: set nothing for it
    Remove-Item Env:APP_DEMO_TIME_ENABLED, Env:APP_DEMO_TIME_OFFSET    # afterwards, so later runs use real time
    ```
    The clock advances from 19:00 once the backend starts, so begin soon after it is up. **Before submitting, confirm two things:** the **demo
@@ -132,7 +134,7 @@ other backend on 8080 first. The base accounts are in `.local\demo-credentials.t
   until a month is selected. It shows each month, its status and its revision number, then company and per-employee changes.
 
 ## The separate demo database (`hrpayroll_demo`) and what it can and cannot show
-Created on the owner's explicit approval by `scripts/demo-db.ps1` (see the README). With the demo plan applied:
+Created on the owner's explicit approval by the owner-only, unpublished `scripts/demo-db.ps1` (see the README; not available in a fresh clone). With the demo plan applied:
 
 | Flow | Status with the current owner inputs |
 |---|---|

@@ -143,6 +143,17 @@
         </exclusion>
       </exclusions>
     </dependency>
+    <!-- Amazon Cognito user pools, admin API only: sends Employee invitations when app.hosted.invitations.enabled=true (default off). Synchronous client only. -->
+    <dependency>
+      <groupId>software.amazon.awssdk</groupId>
+      <artifactId>cognitoidentityprovider</artifactId>
+      <exclusions>
+        <exclusion>
+          <groupId>software.amazon.awssdk</groupId>
+          <artifactId>netty-nio-client</artifactId>
+        </exclusion>
+      </exclusions>
+    </dependency>
     <dependency>
       <groupId>software.amazon.awssdk</groupId>
       <artifactId>signin</artifactId>

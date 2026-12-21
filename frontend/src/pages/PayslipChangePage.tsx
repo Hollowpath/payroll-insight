@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import { ArrowLeftIcon, DocumentTextIcon } from '@heroicons/react/24/outline';
 import { Link, useParams } from 'react-router-dom';
 import { ApiError, api } from '../api';
-import { ErrorState, Loading, useLoad } from '../components';
+import { ErrorState, Loading, TableRegion, useLoad } from '../components';
 import { monthNames } from '../months';
 import type { PayslipChange, PayslipChangeLine } from '../types';
 import { NOT_AVAILABLE, UUID } from './PayslipsPage';
@@ -10,30 +10,30 @@ import { NOT_AVAILABLE, UUID } from './PayslipsPage';
 /** Saved amounts and signed changes are shown exactly as the server sent them; nothing is parsed, rounded or recomputed here. */
 const rm = (saved: string | null) => (saved === null ? 'not in this month' : `RM ${saved}`);
 
-function Row({ line }: { line: PayslipChangeLine }) {
+function Row({ line, from, to }: { line: PayslipChangeLine; from: string; to: string }) {
   return (
     <tr>
       <th scope="row">{line.label}</th>
-      <td>{rm(line.previous)}</td>
-      <td>{rm(line.selected)}</td>
-      <td>{line.change}{line.changed ? ' (changed)' : ' (no change)'}</td>
+      <td data-label={`Comparison (${from})`}><span className="nowrap">{rm(line.previous)}</span></td>
+      <td data-label={`Selected (${to})`}><span className="nowrap">{rm(line.selected)}</span></td>
+      <td data-label="Change (selected minus comparison)"><span className="nowrap">{line.change}</span>{line.changed ? ' (changed)' : ' (no change)'}</td>
     </tr>
   );
 }
 
 function Table({ caption, lines, from, to }: { caption: string; lines: PayslipChangeLine[]; from: string; to: string }) {
   return (
-    <table className="table">
+    <TableRegion><table className="table table--stacked">
       <caption>{caption}</caption>
       <thead>
         <tr><th scope="col">Component</th><th scope="col">Comparison ({from})</th><th scope="col">Selected ({to})</th><th scope="col">Change (selected minus comparison)</th></tr>
       </thead>
-      <tbody>{lines.map((l) => <Row key={l.code} line={l} />)}</tbody>
-    </table>
+      <tbody>{lines.map((l) => <Row key={l.code} line={l} from={from} to={to} />)}</tbody>
+    </table></TableRegion>
   );
 }
 
-const BACK_TO_LIST = <p><Link to="/payslips">Back to my payslips</Link></p>;
+const BACK_TO_LIST = <p><Link to="/payslips" className="back-link">Back to my payslips</Link></p>;
 
 /** The page title with, beside it, the actions that apply to it. The actions wrap, and each one stays together as a unit, on a narrow screen. */
 function PageHead({ children }: { children?: ReactNode }) {

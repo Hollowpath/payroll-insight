@@ -7,7 +7,10 @@
 ```
 Test totals drift; run the commands. The suites were migrated to Spring Boot 4.1.2 without changing assertions (imports, starters and Jackson 3 types only).
 
-## Latest evidence (payroll merge, 2026-11-16)
+## Latest local evidence (2026-12-21)
+On integrated revision `704e870` (ahead of `963c5d0`, the revision of the 2026-12-20 AWS rehearsal; local only, not CI, not deployed): backend `./mvnw -B verify` 1,003 tests (0 failures, 0 errors, 3 skipped) and frontend 28 files, 320 tests. At `3abf439` (the dependency update): `npm audit` 0 vulnerabilities, then a frontend regression run (lint, typecheck, 28 files, 320 tests, production build) passing. The frontend count was 319 before the redesign, 316 after it (14 account-menu placement tests for deleted positioning code removed, 11 added for the new overlays, dialog and status tones) and 320 after the polish pass. Point-in-time figures that will drift.
+
+## Earlier evidence (payroll merge, 2026-11-16)
 | Source | Result |
 |---|---|
 | GitHub CI, pull request #7 final commit `608fdf8` -> merged as `main` commit `4421c78` | Passed on `608fdf8` (the pull request's final commit) and on the resulting `main` push `4421c78`. The previous pull-request run on `76435a1` failed because `GlossaryReleaseIT` pinned raw-byte hashes of migrations that a Windows checkout holds with CRLF line endings; `608fdf8` hashes canonical LF content |

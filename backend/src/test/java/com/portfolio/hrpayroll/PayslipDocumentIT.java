@@ -396,6 +396,14 @@ class PayslipDocumentIT extends PayrollLifecycleTestBase {
         assertThat(service.sweepOrphans(t0.plus(Duration.ofHours(48)), Duration.ofHours(24))).isZero();
     }
 
+    /**
+     * When the last of the failed jobs becomes due again. The worker schedules each retry from the moment its own attempt failed, so the
+     * persisted value, not a fixed offset from the test's start, says when polling can succeed for all of them.
+     */
+    private Instant latestRetryDue() {
+        return OWNER_JDBC.queryForObject("select max(next_attempt_at) from document_job where status <> 'DONE'", java.time.OffsetDateTime.class).toInstant();
+    }
+
     @Test
     void aReadBackMismatchIsNeverFinalizedAndIsRetried() throws Exception {
         release("PSG-TEST-1", Instant.parse("2026-01-01T00:00:00Z"), true);
@@ -406,7 +414,9 @@ class PayslipDocumentIT extends PayrollLifecycleTestBase {
         assertThat(documents("READY")).isZero();
         assertThat(count("select count(*) from document_job where last_error_code = 'VERIFY'")).isEqualTo(3);
         store.corruptReads = false;
-        assertThat(service.processDue(t0.plusSeconds(31), 10)).containsEntry(Outcome.READY, 3);
+        Instant due = latestRetryDue();
+        assertThat(service.processDue(due, 10)).containsEntry(Outcome.READY, 3);
+        assertThat(documents("READY")).isEqualTo(3);
     }
 
     @Test
@@ -421,7 +431,7 @@ class PayslipDocumentIT extends PayrollLifecycleTestBase {
         assertThat(auditCount("PAYSLIP_ISSUED")).isZero();
         assertThat(count("select count(*) from document_job where last_error_code = 'FINALIZE'")).isEqualTo(3);
         OWNER_JDBC.execute("ALTER TABLE notification DROP CONSTRAINT ck_test_block");
-        assertThat(service.processDue(t0.plusSeconds(31), 10)).containsEntry(Outcome.READY, 3);
+        assertThat(service.processDue(latestRetryDue(), 10)).containsEntry(Outcome.READY, 3);
         assertThat(count("select count(*) from notification where event_type = 'PAYSLIP_AVAILABLE'")).isEqualTo(3);
         assertThat(auditCount("PAYSLIP_ISSUED")).isEqualTo(3);
         assertThat(storedFiles()).isEqualTo(6);                                      // the first attempts' files are orphans
@@ -606,7 +616,7 @@ class PayslipDocumentIT extends PayrollLifecycleTestBase {
             assertThat(new PDFTextStripper().getText(pdf)).contains("\u0141ukasz \u0110or\u0111evi\u0107 Jos\u00e9").doesNotContain("?");
         }
         // It stays pending and retryable, and keeps failing closed (never a placeholder) until a font is approved.
-        assertThat(service.processDue(t0.plusSeconds(31), 10)).containsOnlyKeys(Outcome.FAILED);
+        assertThat(service.processDue(latestRetryDue(), 10)).containsOnlyKeys(Outcome.FAILED);
         assertThat(documents("READY")).isEqualTo(2);
         assertThat(documents("PENDING")).isEqualTo(1);
     }

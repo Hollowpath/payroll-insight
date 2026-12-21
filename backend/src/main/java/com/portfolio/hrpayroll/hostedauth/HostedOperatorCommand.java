@@ -17,9 +17,10 @@ import org.springframework.core.env.Environment;
  * security chain, no endpoints and no provider secrets (see {@code application-operator.yml} and {@link HostedOperatorConfiguration});
  * it runs once and the process ends.
  *
- * <p>Exactly two commands exist: {@code provision-admin} and {@code link-officer}. Replacing or revoking an Admin or Officer link
- * (a lost sign-in, a change of person) is deliberately NOT a command: it stays pending the owner's recovery decision (OQ-H-9), and
- * {@link HostedProvisioning} refuses a different subject for an existing Admin or Officer. Anything else is refused.
+ * <p>Exactly three commands exist: {@code provision-admin}, {@code link-officer} and {@code replace-admin-link} (owner-assisted recovery of a lost
+ * Administrator sign-in, guarded by the fingerprint of the link being replaced; see {@link HostedProvisioning#replaceAdminLink}). Replacing or
+ * revoking the Officer's link is still NOT a command, and {@link HostedProvisioning} refuses a different subject for an existing Admin or Officer
+ * outside that one recovery. Anything else is refused.
  *
  * <p>Input comes from {@code app.hosted.operator.*} (environment variables, e.g. {@code APP_HOSTED_OPERATOR_SUBJECT}, so a subject is
  * not on a command line). The evidence-code allowlist is explicit, required configuration. The output is one line with the command
@@ -30,7 +31,7 @@ public class HostedOperatorCommand implements ApplicationRunner, ExitCodeGenerat
     private static final Logger log = LoggerFactory.getLogger(HostedOperatorCommand.class);
     static final String PREFIX = "app.hosted.operator.";
     static final Pattern CODE = Pattern.compile("[A-Za-z0-9._:-]{1,64}");
-    static final List<String> COMMANDS = List.of("provision-admin", "link-officer");
+    static final List<String> COMMANDS = List.of("provision-admin", "link-officer", "replace-admin-link");
 
     private final HostedProvisioning provisioning;
     private final Environment env;
@@ -69,6 +70,8 @@ public class HostedOperatorCommand implements ApplicationRunner, ExitCodeGenerat
             switch (command) {
                 case "provision-admin" -> result = provisioning.provisionAdmin(value("issuer"), value("subject"), value("admin-email"),
                         value("display-name"), attestation());
+                case "replace-admin-link" -> result = provisioning.replaceAdminLink(value("issuer"), value("subject"), value("admin-email"),
+                        value("current-subject-fingerprint"), attestation());
                 case "link-officer" -> result = provisioning.linkOfficer(value("issuer"), value("subject"), attestation());
                 default -> {
                     finish(shown, "refused reason=UNKNOWN_COMMAND", 3);

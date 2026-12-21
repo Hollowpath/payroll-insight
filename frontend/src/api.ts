@@ -1,4 +1,6 @@
 import type {
+  SessionTiming,
+  EmailChange,
   AllocationHistoryEntry,
   AllocationRow,
   ApprovalsView,
@@ -15,6 +17,7 @@ import type {
   AdminEmployeeView,
   AuditEntry,
   CreatedEmployee,
+  EmployeeAccess,
   EmployeeSummary,
   LoginResponse,
   Me,
@@ -25,6 +28,9 @@ import type {
   PageView,
   BindingResult,
   CompanyJurisdiction,
+  ContributionHistoryView,
+  JurisdictionView,
+  TaxProfileView,
   ForfeiturePolicy,
   GlossaryStatus,
   PayrollEmployeeBreakdown,
@@ -47,7 +53,7 @@ import type {
   SelfProfileView,
 } from './types';
 
-import { ApiError, idempotent, json, request, requestBlob, setAccessToken, setUnauthorizedHandler } from './http';
+import { ApiError, background, idempotent, json, request, requestBlob, setAccessToken, setUnauthorizedHandler } from './http';
 
 export { ApiError, setAccessToken, setUnauthorizedHandler };
 export type { Downloaded } from './http';
@@ -58,6 +64,10 @@ export const api = {
   /** Hosted mode: the signed-in user for the session cookie (401 when there is none). */
   sessionMe: () => request<Me>('/auth/me'),
   /** Hosted mode: CSRF-protected; resolves with the provider logout URL only after the session was revoked. */
+  /** When this session ends (idle and absolute). Never counts as activity. */
+  sessionTiming: () => request<SessionTiming>('/auth/session', background()),
+  /** "Stay signed in": an explicit sign of activity. It cannot extend the absolute end. */
+  sessionActivity: () => request<SessionTiming>('/auth/activity', { method: 'POST' }),
   hostedLogout: () => request<{ logoutUrl?: string }>('/auth/logout', { method: 'POST' }),
   login: (email: string, password: string) =>
     request<LoginResponse>('/auth/login', { method: 'POST', ...json({ email, password }) }),
@@ -76,6 +86,39 @@ export const api = {
   addSalary: (id: string, body: Record<string, unknown>) =>
     request<AdminEmployeeView>(`/employees/${id}/salary-versions`, { method: 'POST', ...json(body) }),
   audit: (id: string) => request<AuditEntry[]>(`/employees/${id}/audit`),
+  /** Hosted mode, Admin only: whether an Employee can sign in, and whether an invitation is pending, expired or revoked. */
+  employeeAccess: (id: string) => request<EmployeeAccess>(`/employees/${id}/access`),
+  /** Sends or re-sends the invitation. Safe to repeat: it never makes a second account or link. */
+  inviteEmployee: (id: string) => request<EmployeeAccess>(`/employees/${id}/access/invitation`, { method: 'POST' }),
+  /** Ends a PENDING invitation (never signed in) so a new one can be sent, for example to a corrected address. */
+  cancelEmployeeInvitation: (id: string) => request<EmployeeAccess>(`/employees/${id}/access/cancel`, { method: 'POST', ...json({}) }),
+  /** Ends the Employee's sign-in access and every live session. Employment and payroll records are not changed. */
+  revokeEmployeeAccess: (id: string, reason: string) =>
+    request<EmployeeAccess>(`/employees/${id}/access/revoke`, { method: 'POST', ...json({ reason }) }),
+  jurisdiction: (id: string) => request<JurisdictionView>(`/employees/${id}/jurisdiction`),
+  myJurisdiction: () => request<JurisdictionView>('/me/jurisdiction'),
+  declareJurisdiction: (id: string, body: Record<string, unknown>) => request<JurisdictionView>(`/employees/${id}/jurisdiction`, { method: 'POST', ...json(body) }),
+  taxProfile: (id: string) => request<TaxProfileView>(`/employees/${id}/tax-declaration`),
+  myTaxProfile: () => request<TaxProfileView>('/me/tax-declaration'),
+  declareTaxProfile: (id: string, body: Record<string, unknown>) => request<TaxProfileView>(`/employees/${id}/tax-declaration`, { method: 'POST', ...json(body) }),
+  contributionHistory: (id: string) => request<ContributionHistoryView>(`/employees/${id}/contribution-history`),
+  myContributionHistory: () => request<ContributionHistoryView>('/me/contribution-history'),
+  declareContributionHistory: (id: string, body: Record<string, unknown>) =>
+    request<ContributionHistoryView>(`/employees/${id}/contribution-history`, { method: 'POST', ...json(body) }),
+  /** Reversible: ends every application session at once and blocks sign-in until reinstated. Employment and payroll records are not changed. */
+  suspendEmployeeAccess: (id: string, reason: string) => request<EmployeeAccess>(`/employees/${id}/access/suspend`, { method: 'POST', ...json({ reason }) }),
+  reinstateEmployeeAccess: (id: string, reason: string) => request<EmployeeAccess>(`/employees/${id}/access/reinstate`, { method: 'POST', ...json({ reason }) }),
+  resetEmployeePassword: (id: string) => request<EmployeeAccess>(`/employees/${id}/access/reset-password`, { method: 'POST', ...json({}) }),
+  reconcileEmployeeAccess: (id: string) => request<EmployeeAccess>(`/employees/${id}/access/reconcile`, { method: 'POST', ...json({}) }),
+  myEmailChange: () => request<EmailChange>('/account/email-change'),
+  startMyEmailChange: (newEmail: string) => request<EmailChange>('/account/email-change', { method: 'POST', ...json({ newEmail }) }),
+  confirmMyEmailChange: (code: string) => request<EmailChange>('/account/email-change/confirm', { method: 'POST', ...json({ code }) }),
+  cancelMyEmailChange: () => request<EmailChange>('/account/email-change/cancel', { method: 'POST', ...json({}) }),
+  reconcileMyEmailChange: () => request<EmailChange>('/account/email-change/reconcile', { method: 'POST', ...json({}) }),
+  employeeEmailChange: (id: string) => request<EmailChange>(`/employees/${id}/access/email-change`),
+  startEmployeeEmailChange: (id: string, newEmail: string) => request<EmailChange>(`/employees/${id}/access/email-change`, { method: 'POST', ...json({ newEmail }) }),
+  cancelEmployeeEmailChange: (id: string) => request<EmailChange>(`/employees/${id}/access/email-change/cancel`, { method: 'POST', ...json({}) }),
+  reconcileEmployeeEmailChange: (id: string) => request<EmailChange>(`/employees/${id}/access/email-change/reconcile`, { method: 'POST', ...json({}) }),
   myClassification: () => request<ClassificationView>('/me/classification'),
   classification: (id: string) => request<ClassificationView>(`/employees/${id}/classification`),
   declareClassification: (id: string, body: Record<string, unknown>) =>
@@ -178,9 +221,11 @@ export const api = {
   markNotificationRead: (id: string) => request<NotificationItem>(`/notifications/${id}/read`, { method: 'POST' }),
 
   // Employee self-service payslips
-  myPayslips: () => request<OwnPayslipList>('/me/payslips'),
+  /** `poll`: a periodic status check, not something the person did, so it does not count as session activity. */
+  myPayslips: (poll = false) => request<OwnPayslipList>('/me/payslips', poll ? background() : {}),
   myPayslip: (runId: string) => request<OwnPayslip>(`/me/payslips/${runId}`),
-  myPayslipExplanation: (runId: string) => request<PayslipExplanation>(`/me/payslips/${runId}/explanation`),
+  myPayslipExplanation: (runId: string, poll = false) =>
+    request<PayslipExplanation>(`/me/payslips/${runId}/explanation`, poll ? background() : {}),
   /** Queues the explanation (idempotent). 202 while queued; 200 with the saved result or the UNAVAILABLE state. The provider is called later, by the server's worker. */
   requestPayslipExplanation: (runId: string) =>
     request<PayslipExplanation>(`/me/payslips/${runId}/explanation`, { method: 'POST' }),

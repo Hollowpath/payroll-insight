@@ -6,6 +6,11 @@ set -u
 export MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*'
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; OPS="$HERE/.."; ROOT="$(cd "$OPS/../.." && pwd)"
 FAILS=0; PASSES=0; SKIPS=0
+# ISOLATION: the scripts under test read run state from state.env, but also from the CALLER'S environment (20-cognito.sh refuses a run whose COGNITO_POOL_ID is already
+# set, and dies on a stray ADMIN_EMAIL outside invitations mode). A shell that had sourced a real or verification run's cognito.env therefore failed the 20-cognito
+# check alone. scrub_env drops every such variable, so the suite depends only on what it sets itself.
+scrub_env() { local v; for v in $(compgen -v); do case "$v" in COGNITO_*|ADMIN_EMAIL*|ADMIN_SUB|INVITATION*|INVITATIONS_*|EMPLOYEE_*|ROLE_CREATED|LIFECYCLE_*|VERIFY_*|DB_HOST|DATA_VOLUME_ID) unset "$v";; esac; done; }
+scrub_env
 ok()  { PASSES=$((PASSES+1)); echo "PASS $*"; }
 bad() { FAILS=$((FAILS+1)); echo "FAIL $*"; }
 yes_() { if eval "$2"; then ok "$1"; else bad "$1"; fi; }
@@ -84,7 +89,7 @@ openssl x509 -req -in "$(_cp "$TMP/evil.csr")" -CA "$(_cp "$CAPEM")" -CAkey "$(_
 yes_ "a certificate this CA signs for bank.example.com does not verify" '! openssl verify -CAfile "$(_cp "$CAPEM")" -purpose sslserver "$(_cp "$TMP/evil.pem")" 2>&1 | grep -q ": OK$"'
 
 new_env() { RUNS="$TMP/runs-$1"; FDIR="$TMP/fake-$1"; LOG="$TMP/calls-$1.log"; mkdir -p "$RUNS/images" "$FDIR"; : > "$LOG"; for i in migrate backend frontend; do printf '%s' "$i" > "$RUNS/images/$i.tar.gz"; done; }
-COMMON_ENV() { echo "HOSTED_DEMO_RUNS_DIR=$RUNS RDS_REHEARSAL_RUNS_DIR=$RUNS EXPECTED_ACCOUNT_ID=123456789012 ASSUME_YES=1 FAKE_LOG=$LOG FAKE_DIR=$FDIR FAKE_DBID=hrp-demo-x
+COMMON_ENV() { echo "FAKE_BRANDING_CHECKS=$OPS/branding/checks.tsv HOSTED_DEMO_RUNS_DIR=$RUNS RDS_REHEARSAL_RUNS_DIR=$RUNS EXPECTED_ACCOUNT_ID=123456789012 ASSUME_YES=1 FAKE_LOG=$LOG FAKE_DIR=$FDIR FAKE_DBID=hrp-demo-x
   SSM_ONLINE_ATTEMPTS=2 SSM_POLL_SECONDS=0 READY_POLL_ATTEMPTS=2 READY_POLL_SECONDS=0 SSM_STAGE_POLL_ATTEMPTS=2 SSM_STAGE_POLL_SECONDS=0 PGROUP_SYNC_ATTEMPTS=2 PGROUP_SYNC_SECONDS=0 ENI_WAIT_ATTEMPTS=1 ENI_WAIT_SECONDS=0 CERT_DNS_ATTEMPTS=2 CERT_DNS_SECONDS=0"; }
 E() { env $(COMMON_ENV) PATH="$BIN:$PATH" "$@"; }
 LENV="DEMO_HOST=$HOSTN ALLOWED_HTTPS_CIDR=$CIDR DEMO_DEADLINE_UTC=$DEADLINE CERT_METHOD=local-ca CERT_DIR=$LEAF LOCAL_CA_CERT=$CAPEM COMPOSE_VERSION=v2.40.3 COMPOSE_SHA256=$SHA"
@@ -102,6 +107,7 @@ refuse "the CA's own key where the CA certificate is expected" LOCAL_CA_CERT="$T
 new_env r2; OUT="$(E DEMO_HOST=$HOSTN ALLOWED_HTTPS_CIDR=$CIDR DEMO_DEADLINE_UTC=$DEADLINE CERT_METHOD=dns01-file CERT_DIR=$LEAF COMPOSE_VERSION=v2.40.3 COMPOSE_SHA256=$SHA FAKE_SCENARIO=ok bash "$OPS/10-launch.sh" 2>&1)"; RC=$?
 yes_ "a .test name with a public method (dns01-file) is refused: no public CA can certify it" '[ "$RC" -ne 0 ] && [ ! -s "$LOG" ] && printf "%s" "$OUT" | grep -q "use CERT_METHOD=local-ca"'
 
+yes_ "ISOLATION: stray COGNITO_POOL_ID, ADMIN_EMAIL and invitation variables from the caller's shell are dropped before any script runs" '( export COGNITO_POOL_ID=ap-southeast-1_Stray ADMIN_EMAIL=stray@example.org INVITATIONS_USED=yes COGNITO_CLIENT_ID=x; scrub_env; [ -z "${COGNITO_POOL_ID:-}${ADMIN_EMAIL:-}${INVITATIONS_USED:-}${COGNITO_CLIENT_ID:-}" ] )'
 echo "=== C. a healthy local-ca launch, certificate stage, Cognito"
 new_env c; OUT="$(E $LENV FAKE_SCENARIO=ok bash "$OPS/10-launch.sh" 2>&1)"; RC=$?; RD="$(ls -d "$RUNS"/d*-* 2>/dev/null | head -1)"; RID="$(basename "${RD:-none}")"
 [ "$RC" -eq 0 ] && ok "10-launch.sh completes with CERT_METHOD=local-ca" || { bad "launch exit $RC"; printf '%s\n' "$OUT" | tail -6; }
@@ -132,6 +138,7 @@ cat > "$BIN/curl" <<'CEOF'
 #!/bin/sh
 echo "$*" >> "$CURL_LOG"
 case "$*" in
+  *--version*) printf 'curl 8.0.0 (x86_64-pc-mingw64) %s\n' "${STUB_CURL_SSL:-libcurl/8.0.0 OpenSSL/3.0.0}"; exit 0 ;;
   *"http://"*) exit 7 ;;
   *remote_ip*) printf '%s' "$STUB_IP" ;;
   *"-D -"*) printf 'HTTP/1.1 302 Found\r\nLocation: https://x.auth.ap-southeast-1.amazoncognito.com/oauth2/authorize?code_challenge_method=S256&redirect_uri=https%%3A%%2F%%2F%s%%2Fapi%%2Fauth%%2Fhosted%%2Fcallback\r\n\r\n' "$STUB_HOST" ;;
@@ -150,6 +157,19 @@ smoke pass
 yes_ "with the Windows-store check passing, every automated smoke item passes (exit 0)" '[ "$SRC" -eq 0 ] && ! printf "%s" "$SOUT" | grep -q "^FAIL"'
 yes_ "the Windows-store script was run for this host and the Elastic IP" 'grep -q -- "-DemoHost $HOSTN -ExpectedIp 198.51.100.7" "$CURL_LOG"'
 yes_ "curl verified against the demo CA certificate and never skipped verification (-k / --insecure)" 'grep -q -- "--cacert $CAPEM" "$CURL_LOG" && ! grep -qE -- "(^| )(-k|--insecure)( |$)" "$CURL_LOG"'
+echo "--- Schannel curl: revocation best-effort, verification kept"
+yes_ "an OpenSSL curl gets no --ssl-revoke-best-effort" '! grep -q -- "--ssl-revoke-best-effort" "$CURL_LOG" && ! printf "%s" "$SOUT" | grep -q "^INFO curl uses Schannel"'
+sch() { export CURL_LOG="$TMP/curl.log"; : > "$CURL_LOG"; SOUT="$(env HOSTED_DEMO_RUNS_DIR="$RUNS" PATH="$BIN:$PATH" CURL_LOG="$CURL_LOG" STUB_IP=198.51.100.7 STUB_HOST="$HOSTN" STUB_PS=pass STUB_CURL_SSL="${1:-Schannel}" LOCAL_CA_CERT="$CAPEM" bash "$OPS/50-smoke.sh" "$RID" 2>&1)"; SRC=$?; }
+sch Schannel
+yes_ "a Schannel curl with the local CA passes (exit 0)" '[ "$SRC" -eq 0 ] && ! printf "%s" "$SOUT" | grep -q "^FAIL"'
+yes_ "every curl call carries --ssl-revoke-best-effort AND --cacert, and none is -k, --insecure or --ssl-no-revoke" '[ "$(grep -c -- "--ssl-revoke-best-effort" "$CURL_LOG")" -ge 4 ] && [ "$(grep -c -- "--ssl-revoke-best-effort" "$CURL_LOG")" = "$(grep -c -- "--cacert $CAPEM" "$CURL_LOG")" ] && ! grep -qE -- "(^| )(-k|--insecure|--ssl-no-revoke)( |$)" "$CURL_LOG"'
+yes_ "the Schannel relaxation is announced as an INFO line" 'printf "%s" "$SOUT" | grep -q "^INFO curl uses Schannel"'
+yes_ "the independent Windows-store check still runs with a Schannel curl" 'grep -q -- "smoke-system-trust" "$CURL_LOG" || grep -q -- "-DemoHost" "$CURL_LOG"'
+sch schannel
+yes_ "the Schannel match is case-insensitive" 'grep -q -- "--ssl-revoke-best-effort" "$CURL_LOG"'
+export STUB_PS=fail; SOUT="$(env HOSTED_DEMO_RUNS_DIR="$RUNS" PATH="$BIN:$PATH" CURL_LOG="$CURL_LOG" STUB_IP=198.51.100.7 STUB_HOST="$HOSTN" STUB_PS=fail STUB_CURL_SSL=Schannel LOCAL_CA_CERT="$CAPEM" bash "$OPS/50-smoke.sh" "$RID" 2>&1)"; SRC=$?
+yes_ "a Schannel curl does not hide a failing Windows-store check (still FAILS)" '[ "$SRC" -ne 0 ] && printf "%s" "$SOUT" | grep -q "^FAIL"'
+yes_ "static: the flag appears only behind a Schannel test; 50-smoke.sh never uses -k, --insecure or --ssl-no-revoke" 'grep -q "curl --version.*schannel.*--ssl-revoke-best-effort" "$OPS/50-smoke.sh" && ! grep -v "^ *#" "$OPS/50-smoke.sh" | grep -E "(^| )(-k|--insecure|--ssl-no-revoke)( |$)" | grep -qv "never"'
 smoke fail
 yes_ "if the Windows store does not trust the certificate, the smoke test FAILS (exit non-zero)" '[ "$SRC" -ne 0 ] && printf "%s" "$SOUT" | grep -q "^FAIL"'
 smoke pass hidden

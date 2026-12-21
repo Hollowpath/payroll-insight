@@ -38,6 +38,13 @@ public class HostedSessionFilter extends OncePerRequestFilter {
     /** Stable, machine-readable problem types: the SPA keys on these, never on the human text. */
     public static final String CSRF_PROBLEM_TYPE = "urn:hrpayroll:problem:csrf-refused";
     public static final String ORIGIN_PROBLEM_TYPE = "urn:hrpayroll:problem:origin-refused";
+    /**
+     * Sent by the SPA on its own periodic checks (not on anything the person did): such a request is authenticated as usual but does NOT count as
+     * activity, so background polling can never keep an abandoned session alive. Honoured on safe methods only.
+     */
+    public static final String BACKGROUND_HEADER = "X-Background-Poll";
+    /** Reading the session's end times is never activity, whatever the caller sends. */
+    public static final String TIMING_PATH = "/api/auth/session";
     private static final Set<String> SAFE_METHODS = Set.of("GET", "HEAD", "OPTIONS");
 
     /** The raw cookie is kept in the request only so logout can revoke by it; it is never logged or exposed in a response. */
@@ -77,6 +84,7 @@ public class HostedSessionFilter extends OncePerRequestFilter {
             refuse(response, CSRF_PROBLEM_TYPE, "The CSRF token is missing or invalid.");
             return;
         }
+        if (session != null && countsAsActivity(request, unsafe)) sessions.touch(session.resolved().sessionId());   // after the CSRF check: a refused request is not activity
         SecurityContext previous = SecurityContextHolder.getContext();
         try {
             if (session != null) {
@@ -89,6 +97,11 @@ public class HostedSessionFilter extends OncePerRequestFilter {
         } finally {
             SecurityContextHolder.setContext(previous);
         }
+    }
+
+    private static boolean countsAsActivity(HttpServletRequest request, boolean unsafe) {
+        if (TIMING_PATH.equals(request.getRequestURI())) return false;
+        return unsafe || request.getHeader(BACKGROUND_HEADER) == null;
     }
 
     /** Unsafe requests must carry an Origin (or, failing that, a Referer) equal to the configured application origin. */

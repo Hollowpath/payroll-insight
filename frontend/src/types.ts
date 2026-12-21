@@ -4,6 +4,16 @@ export type MaritalStatus = 'SINGLE' | 'NOT_SINGLE' | 'NOT_DECLARED';
 export type Dependants = 'NONE' | 'ONE_OR_MORE' | 'NOT_DECLARED';
 export type PayrollSupport = 'SUPPORTED' | 'UNSUPPORTED' | 'INCOMPLETE';
 
+/** When the signed-in session ends, from the server (its own clock included, so the browser's is not trusted). */
+export interface SessionTiming {
+  /** Last activity + the idle timeout: the session ends here unless there is activity first. */
+  idleExpiresAt: string;
+  /** Eight hours after sign-in; activity never moves it. */
+  absoluteExpiresAt: string;
+  serverTime: string;
+  idleTimeoutSeconds: number;
+}
+
 export interface Me {
   userId: string;
   role: Role;
@@ -511,6 +521,8 @@ export interface SubstituteHoliday {
   scheduledDate: string | null;
   scheduledAt: string | null;
   version: number;
+  /** The one year the server accepts a substitute day in. Absent from older servers: then only the server checks it. */
+  scheduleYear?: number;
 }
 
 export interface BindingResult {
@@ -566,13 +578,30 @@ export interface PayslipExplanation {
   statements?: ExplanationStatement[];
   /** The async job: UNAVAILABLE (worker or provider off: show the sample, no button), NOT_REQUESTED, QUEUED, SUCCEEDED or FALLBACK. Absent means UNAVAILABLE. */
   jobState?: 'UNAVAILABLE' | 'NOT_REQUESTED' | 'QUEUED' | 'SUCCEEDED' | 'FALLBACK';
+  /**
+   * Points the server wrote from the saved payroll result (how basic pay was reached, what overtime was paid for, the wages contributions were
+   * calculated on, the previous month's differences). Never provider output; present with or without an AI model. A model only orders them.
+   */
+  insights?: ExplanationStatement[];
 }
 
 /** One accepted statement. `text` and every evidence `amount` and `link` are rendered by the server from the caller's saved payslip. */
 export interface ExplanationStatement {
   type: string;
   text: string;
-  evidence: { id: string; label: string; amount: string; link: string }[];
+  evidence: ExplanationEvidence[];
+}
+
+/** What a cited value is. Absent (an older server) means money. A day count or a number of minutes is never shown as money. */
+export type EvidenceUnit = 'MYR' | 'DAYS' | 'MINUTES' | 'COUNT';
+
+export interface ExplanationEvidence {
+  id: string;
+  label: string;
+  /** The saved value as the server rendered it: a decimal for money (signed for a difference), a whole number otherwise. */
+  amount: string;
+  link: string;
+  unit?: EvidenceUnit;
 }
 
 /** "Why did my net pay change?": selected month minus comparison month. Every figure is a saved decimal string; `change` is signed. */
@@ -673,4 +702,63 @@ export interface GlossaryStatus {
   verified: boolean;
   versionId: string | null;
   reviewedAt: string | null;
+}
+
+/** The Admin's view of an Employee's sign-in access (hosted mode). No address, subject or provider text. */
+export type AccessStatus = 'NOT_APPLICABLE' | 'NOT_INVITED' | 'PENDING' | 'ACTIVE' | 'SUSPENDED' | 'REVOKED';
+
+export interface EmployeeAccess {
+  status: AccessStatus;
+  invitationsEnabled: boolean;
+  canInvite: boolean;
+  canRevoke: boolean;
+  canCancel: boolean;
+  invitationExpired: boolean;
+  sending: boolean;
+  interrupted: boolean;
+  recipientChanged: boolean;
+  needsReconciliation: boolean;
+  lastSendFailed: boolean;
+  failureMessage: string | null;
+  sentAt: string | null;
+  expiresAt: string | null;
+  acceptedAt: string | null;
+  attempts: number;
+  /** Suspension is reversible and separate from revocation (which is permanent). */
+  canSuspend?: boolean;
+  canReinstate?: boolean;
+  canResetPassword?: boolean;
+  /** Whether the sign-in provider has been brought into line with the application's decision (the application already enforces it). */
+  providerSync?: 'IN_SYNC' | 'PENDING' | 'FAILED' | null;
+}
+
+// Effective-dated payroll declarations per employee (append-only; "NOT_DECLARED" is a stated unknown, never a value).
+export type TriState = 'YES' | 'NO' | 'NOT_DECLARED';
+export interface JurisdictionEntry { id: string; effectiveFrom: string; jurisdiction: CompanyJurisdiction; reason: string; createdAt: string }
+export interface JurisdictionView { employeeId: string; status: 'DECLARED' | 'NOT_DECLARED'; current: JurisdictionEntry | null; history: JurisdictionEntry[] }
+export interface TaxProfileEntry {
+  id: string; effectiveFrom: string; taxResidency: TaxResidency; category1: TriState; priorEmployerIncome: TriState; tp1OptionalClaims: TriState;
+  zakat: TriState; disability: TriState; dependants: TriState; benefitsInKind: TriState; livingAccommodation: TriState;
+  additionalRemuneration: TriState; specialTaxRegime: TriState; reason: string; createdAt: string;
+}
+export interface TaxProfileView { employeeId: string; status: 'DECLARED' | 'NOT_DECLARED'; current: TaxProfileEntry | null; history: TaxProfileEntry[] }
+export type ContributionAct = 'ACT_4' | 'ACT_800';
+export interface ContributionEntry { id: string; effectiveFrom: string; firstContributionDate: string | null; noPriorContribution: boolean; reason: string; createdAt: string }
+export interface ContributionActView { act: ContributionAct; status: 'DECLARED' | 'NOT_DECLARED'; current: ContributionEntry | null; history: ContributionEntry[] }
+export interface ContributionHistoryView { employeeId: string; acts: ContributionActView[] }
+
+
+export type EmailChangeState = 'NONE' | 'REQUESTING' | 'AWAITING_CODE' | 'CONFIRMING' | 'COMMITTED' | 'CANCELLED' | 'EXPIRED' | 'FAILED';
+export interface EmailChange {
+  state: EmailChangeState;
+  expiresAt: string | null;
+  /** The new address with most of it hidden (first character and domain initial only). */
+  maskedNewEmail: string | null;
+  startedByAdmin: boolean;
+  /** The provider has a different address than this application and no change is open: needs the owner. */
+  diverged: boolean;
+  failureMessage: string | null;
+  canStart: boolean;
+  canConfirm: boolean;
+  canCancel: boolean;
 }

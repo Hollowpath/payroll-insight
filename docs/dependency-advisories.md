@@ -40,8 +40,18 @@ Re-resolved backend: 164 Maven artifacts, all scopes. Re-queried against OSV.dev
 "No such fields/annotations" means a search of `backend/src/main` found no use of the annotation or type in the models bound by
 Jackson (request/response records contain strings, numbers, booleans, dates, enums and lists).
 
+## Frontend update, 2026-12-21
+`npm audit` reported two advisories in the frontend lockfile (development tooling only; `npm audit --omit=dev` was already clean):
+
+| Package | Was | Now | Advisory | Notes |
+|---|---|---|---|---|
+| cross-spawn (critical) | 7.0.6 | 7.1.2 | GHSA-ghv9-86vm-4v8m, GHSA-m6qr-m48x-3xhh, GHSA-w3gc-668g-rf8f (Windows command and argument injection) | Pulled in by ESLint. Fixed from 7.1.1. |
+| minimatch (low) | 11.0.9 | 11.0.19 | GHSA-3924-r96c-gp9w (proto key bypasses cache-key weighting in the shared matcher cache) | Under `@typescript-eslint/typescript-estree`. Fixed from 11.0.10. |
+
+Applied with `npm audit fix --package-lock-only` (no `--force`); only `package-lock.json` changed. The one other lockfile change is `@isaacs/nonrecursive-glob-match` 1.1.0 to 1.1.9, which the new minimatch requires (`^1.1.8`). After `npm ci`, `npm audit` reports 0 vulnerabilities; lint, typecheck, the full test suite (28 files, 320 tests) and the production build pass. Reachability was not assessed: the tooling only runs on fixed local patterns and commands.
+
 ## Still open
-- **minimatch (CVE-2026-118764, GHSA-g3hv-75wg-m249)**, development tooling only; unchanged, not suppressed and not accepted. The newest `typescript-eslint` (8.72.1, installed) still depends on `minimatch` `^10.2.2`. Revisit when it moves to 11 or later; the risk decision stays with the owner.
+- Nothing in the frontend lockfile. The earlier minimatch 10.x finding (CVE-2026-118764, GHSA-g3hv-75wg-m249) no longer applies: `typescript-eslint` 8.74.0 resolves `minimatch` 11.0.19. Backend: 0 advisories as of the Spring Boot 4.1.2 migration (point-in-time; not re-queried on 2026-12-21).
 
 ## Method and limits
 OSV-Scanner's release binary was blocked by the machine's application-control policy and was not worked around. Instead the

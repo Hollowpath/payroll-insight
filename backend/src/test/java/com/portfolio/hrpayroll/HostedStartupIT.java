@@ -109,6 +109,17 @@ class HostedStartupIT {
         assertThat(runOperator(operator("link-officer", "officer-sub", Map.of()))[1]).contains("OFFICER_ACCOUNT_MISSING");
         assertThat(IntegrationTestBase.OWNER_JDBC.queryForObject("SELECT count(*) FROM identity_link", Long.class)).isEqualTo(1);
         assertThat(IntegrationTestBase.OWNER_JDBC.queryForObject("SELECT count(*) FROM user_identity WHERE password_hash IS NOT NULL", Long.class)).isZero();
+
+        // The same Administrator subject with a different email is a mismatch, not a silent no-op.
+        assertThat(runOperator(operator("provision-admin", adminSub, Map.of("app.hosted.operator.admin-email", "other@example.invalid", "app.hosted.operator.display-name", "Hosted Admin")))).containsExactly("2", "command=provision-admin refused reason=ADMIN_EMAIL_MISMATCH");
+        // Owner-assisted recovery: the wrong target is refused; the right fingerprint replaces the link, and the output shows neither subject nor email.
+        String newSub = "synthetic-replacement-" + UUID.randomUUID();
+        assertThat(runOperator(operator("replace-admin-link", newSub, Map.of("app.hosted.operator.admin-email", "admin@example.invalid", "app.hosted.operator.current-subject-fingerprint", "000000000000"))))
+                .containsExactly("2", "command=replace-admin-link refused reason=RECOVERY_TARGET_MISMATCH");
+        String[] replaced = runOperator(operator("replace-admin-link", newSub, Map.of("app.hosted.operator.admin-email", "admin@example.invalid",
+                "app.hosted.operator.current-subject-fingerprint", com.portfolio.hrpayroll.hostedauth.SubjectFingerprint.of(HostedTestSupport.ISSUER, adminSub))));
+        assertThat(replaced).containsExactly("0", "command=replace-admin-link result=REPLACED");
+        assertThat(IntegrationTestBase.OWNER_JDBC.queryForObject("SELECT subject FROM identity_link WHERE status = 'ACTIVE'", String.class)).isEqualTo(newSub);
     }
 
     @Test

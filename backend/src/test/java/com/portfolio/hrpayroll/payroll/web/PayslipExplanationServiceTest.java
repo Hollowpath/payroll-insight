@@ -79,16 +79,71 @@ class PayslipExplanationServiceTest {
     }
 
     @Test
-    void theProviderInputIsOnlyTheMonthApprovedTypesAndEvidence() throws Exception {
-        OwnPayslipView p = slip();
-        Input input = PayslipExplanationService.input(p, PayslipExplanationService.facts(p));
+    void theProviderInputIsOnlyTheMonthApplicableTypesAndEvidenceIdsWithNoFigures() throws Exception {
+        OwnPayslipView p = PayslipInsightsTest.slip();
+        PayslipExplanationService.Basis basis = new PayslipExplanationService.Basis(p, PayslipExplanationService.facts(p),
+                PayslipInsights.build(p, PayslipInsightsTest.detail(), PayslipInsightsTest.previous(), "/payslips?payslip=" + RUN));
+        Input input = PayslipExplanationService.input(basis);
         String seen = new JsonMapper().writeValueAsString(input);
-        assertThat(seen).contains("2026-01").contains("4000.00").contains("3482.35").contains("earn.basicPayable").contains("ded.pcb").contains("NET_PAY_SUMMARY");
+        assertThat(seen).contains("2026-03").contains("BASIC_PAY_DERIVATION").contains("earn.basicPayable").contains("MONTH_COMPARISON");
         for (String forbidden : List.of("Synthetic Person Name", "EMP-7777", "4321", RUN.toString(), EMP.toString(), "Employer Sdn Bhd", "employerContributions", "520.00",
-                "scheduledNormalWorkingDays")) {
+                "4000.00", "3584.84", "3483.87", "395.00", "120.00", "544.35", "3040.49", "100.97", "516.13", "210", "8000.00")) {
             assertThat(seen).as("provider input must not contain " + forbidden).doesNotContain(forbidden);
         }
-        assertThat(input.evidence()).hasSize(10);                                       // 2 earnings + gross + 5 deductions + total deductions + net
+        assertThat(input.evidence()).allMatch(e -> e.amount() == null);                // not one amount, day count or minute is sent
+        assertThat(input.statementTypes()).isSubsetOf(PayslipInsights.ORDER).doesNotContain("NET_PAY_SUMMARY");
+    }
+
+    @Test
+    void insightChoicesAreValidatedAsAWholeAgainstTheTypesThatApplyAndStoredCanonically() {
+        OwnPayslipView p = PayslipInsightsTest.slip();
+        PayslipExplanationService.Basis basis = new PayslipExplanationService.Basis(p, PayslipExplanationService.facts(p),
+                PayslipInsights.build(p, PayslipInsightsTest.detail(), PayslipInsightsTest.previous(), "/x"));
+        List<Choice> ok = service.validate(pick(new Choice("MONTH_COMPARISON", List.of("cmp.netChange", "total.net")),
+                new Choice("BASIC_PAY_DERIVATION", List.of("earn.basicPayable"))), basis);
+        assertThat(ok).containsExactly(new Choice("MONTH_COMPARISON", List.of("total.net", "cmp.netChange")), new Choice("BASIC_PAY_DERIVATION", List.of("earn.basicPayable")));
+        List<Suggestion> rejected = java.util.Arrays.asList(
+                pick(new Choice("NOT_A_TYPE", List.of("ot.minutes"))),                                           // an unknown type
+                pick(new Choice("BASIC_PAY_DERIVATION", List.of("earn.basicPayable", "total.net"))),             // an id that belongs to another type
+                pick(new Choice("BASIC_PAY_DERIVATION", List.of("basic.reduction"))),                            // headline missing
+                pick(new Choice("NET_PAY_SUMMARY", List.of("total.net"))),                                       // legacy types are not offered any more
+                pick(new Choice("MONTH_COMPARISON", List.of("total.net")), new Choice("MONTH_COMPARISON", List.of("total.net"))),
+                pick(new Choice("MONTH_COMPARISON", List.of("total.net")), new Choice("MADE_UP", List.of("x"))),
+                pick(new Choice("MONTH_COMPARISON", List.of())), new Suggestion(List.of()), null);
+        for (Suggestion bad : rejected) assertThat(service.validate(bad, basis)).isNull();
+    }
+
+    @Test
+    void anIdThatIsInTheTypesCatalogueButNotInThisPayslipsStatementIsRejected() {
+        // EIS exempt and no SKBBK: the contribution statement for THIS payslip does not cite ded.eis or ded.skbbk, though the type's catalogue lists both.
+        OwnPayslipView p = PayslipInsightsTest.slip("2026-03", "7000.00", "0.00", "7000.00", "770.00", "29.75", "0.00", "0.00", "300.00", "1099.75", "5900.25");
+        p.deductions().put("eisExempt", true);
+        PayslipInsights.Detail d = new PayslipInsights.Detail(31, 31, 22, 22, 0, 0, 0, 0, new java.math.BigDecimal("7000.00"), 31, new java.math.BigDecimal("7000.00"),
+                new java.math.BigDecimal("0.00"), 0, new java.math.BigDecimal("0.00"), List.of(), new java.math.BigDecimal("7000.00"), new java.math.BigDecimal("7000.00"),
+                new java.math.BigDecimal("6000.00"), true, null);
+        PayslipExplanationService.Basis basis = new PayslipExplanationService.Basis(p, PayslipExplanationService.facts(p), PayslipInsights.build(p, d, null, "/x"));
+        List<String> cited = basis.insights().stream().filter(x -> x.type().equals("CONTRIBUTION_BASIS")).findFirst().orElseThrow().evidence().stream()
+                .map(PayrollManagementViews.EvidenceRef::id).toList();
+        assertThat(cited).doesNotContain("ded.eis", "ded.skbbk");
+        assertThat(PayslipInsights.EVIDENCE.get("CONTRIBUTION_BASIS")).contains("ded.eis", "ded.skbbk");
+        assertThat(service.validate(pick(new Choice("CONTRIBUTION_BASIS", List.of("wage.epf", "ded.eis"))), basis)).isNull();
+        assertThat(service.validate(pick(new Choice("CONTRIBUTION_BASIS", List.of("wage.epf", "ded.skbbk"))), basis)).isNull();
+        assertThat(service.validate(pick(new Choice("CONTRIBUTION_BASIS", List.of("wage.epf", "ded.epf"))), basis)).containsExactly(new Choice("CONTRIBUTION_BASIS", List.of("wage.epf", "ded.epf")));
+        // A type that does not apply to this payslip (no overtime, no proration) is refused outright.
+        assertThat(service.validate(pick(new Choice("OVERTIME_SUMMARY", List.of("ot.minutes"))), basis)).isNull();
+        // And the provider is offered exactly the ids the statements cite, nothing the payslip lacks.
+        assertThat(PayslipExplanationService.input(basis).evidence()).extracting(ExplanationProvider.Evidence::id).doesNotContain("ded.eis", "ded.skbbk", "ot.minutes");
+    }
+
+    @Test
+    void theModelsOrderComesFirstAndEveryOtherStatementStillFollows() {
+        OwnPayslipView p = PayslipInsightsTest.slip();
+        List<ExplanationStatement> all = PayslipInsights.build(p, PayslipInsightsTest.detail(), PayslipInsightsTest.previous(), "/x");
+        List<ExplanationStatement> out = PayslipExplanationService.ordered(List.of(new Choice("MONTH_COMPARISON", List.of("total.net"))), all);
+        assertThat(out).extracting(ExplanationStatement::type).startsWith("MONTH_COMPARISON").containsExactlyInAnyOrderElementsOf(
+                all.stream().map(ExplanationStatement::type).toList());
+        assertThat(PayslipExplanationService.isLegacy(List.of(new Choice("NET_PAY_SUMMARY", List.of("total.net"))))).isTrue();
+        assertThat(PayslipExplanationService.isLegacy(List.of(new Choice("MONTH_COMPARISON", List.of("total.net"))))).isFalse();
     }
 
     @Test

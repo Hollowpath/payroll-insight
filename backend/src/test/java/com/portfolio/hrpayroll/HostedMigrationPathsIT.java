@@ -112,6 +112,70 @@ class HostedMigrationPathsIT {
         assertThat(grants(h1, "hrpayroll_app")).isEqualTo(runtimeBefore);
     }
 
+    /**
+     * V27 (inactivity): existing sessions keep their original expiry, every row (revoked ones included, which the update guard would otherwise
+     * refuse) gets last_seen_at = created_at, the guard is enabled again afterwards and still protects revoked rows, and the lifetime rule becomes
+     * "positive, at most 8 hours" without disturbing a 15-minute row.
+     */
+    @Test
+    void theInactivityMigrationKeepsEveryExistingSessionsExpiryAndBackfillsActiveExpiredAndRevokedRows() {
+        createDatabase("mg", null);
+        JdbcTemplate mg = admin("mg");
+        runProvisioning(mg, "/db/provisioning/runtime_role.sql", "app.runtime_role_password", RUNTIME_PW);
+        migrate("mg", PG.getUsername(), PG.getPassword(), "26");
+        assertThat(mg.queryForObject("SELECT count(*) FROM information_schema.columns WHERE table_name = 'auth_session' AND column_name = 'last_seen_at'", Long.class)).isZero();
+
+        java.util.UUID account = java.util.UUID.randomUUID();
+        java.util.UUID link = java.util.UUID.randomUUID();
+        java.time.OffsetDateTime t0 = java.time.OffsetDateTime.parse("2026-12-20T10:00:00Z");
+        mg.update("INSERT INTO user_identity (id, email, password_hash, role, employee_id, display_name, active, created_at) VALUES (?, 'admin@example.invalid', NULL, 'ADMIN', NULL, 'Test Admin', true, ?)", account, t0.minusDays(30));
+        mg.update("INSERT INTO identity_link (id, user_identity_id, issuer, subject, status, created_at) VALUES (?, ?, 'https://idp.example.invalid/pool-1', 'synthetic-subject', 'ACTIVE', ?)", link, account, t0.minusDays(30));
+        java.util.Map<String, java.util.UUID> rows = new java.util.LinkedHashMap<>();
+        // active (inside its 15 minutes), expired (long past), revoked before its end, and revoked after it ended.
+        record Seed(String name, java.time.OffsetDateTime created, java.time.OffsetDateTime revoked) {}
+        for (Seed seed : List.of(new Seed("active", t0, null), new Seed("expired", t0.minusDays(2), null),
+                new Seed("revoked", t0.minusMinutes(3), t0.minusMinutes(1)), new Seed("revokedAfterEnd", t0.minusDays(1), t0.minusDays(1).plusMinutes(20)))) {
+            java.util.UUID tx = java.util.UUID.randomUUID();
+            mg.update("INSERT INTO auth_login_transaction (id, state_hash, binder_hash, nonce, return_path, created_at, expires_at, consumed_at) VALUES (?, ?, ?, 'nonce-nonce-nonce-1', '/', ?, ?, ?)",
+                    tx, (java.util.UUID.randomUUID().toString() + java.util.UUID.randomUUID()).replace("-", "").substring(0, 64),
+                    (java.util.UUID.randomUUID().toString() + java.util.UUID.randomUUID()).replace("-", "").substring(0, 64),
+                    seed.created().minusSeconds(60), seed.created().minusSeconds(60).plusMinutes(10), seed.created().minusSeconds(5));
+            java.util.UUID id = java.util.UUID.randomUUID();
+            mg.update("INSERT INTO auth_session (id, token_hash, user_identity_id, identity_link_id, login_transaction_id, created_at, expires_at, revoked_at, revoked_reason) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    id, (java.util.UUID.randomUUID().toString() + java.util.UUID.randomUUID()).replace("-", "").substring(0, 64), account, link, tx,
+                    seed.created(), seed.created().plusMinutes(15), seed.revoked(), seed.revoked() == null ? null : "LOGOUT");
+            rows.put(seed.name(), id);
+        }
+        java.util.Map<java.util.UUID, java.time.Instant> expiryBefore = new java.util.HashMap<>();
+        for (java.util.UUID id : rows.values()) expiryBefore.put(id, mg.queryForObject("SELECT expires_at FROM auth_session WHERE id = ?", java.time.OffsetDateTime.class, id).toInstant());
+
+        migrate("mg", PG.getUsername(), PG.getPassword(), "27");
+
+        for (var e : rows.entrySet()) {
+            assertThat(mg.queryForObject("SELECT expires_at FROM auth_session WHERE id = ?", java.time.OffsetDateTime.class, e.getValue()).toInstant())
+                    .as(e.getKey() + " keeps its original expiry").isEqualTo(expiryBefore.get(e.getValue()));
+            assertThat(mg.queryForObject("SELECT last_seen_at = created_at FROM auth_session WHERE id = ?", Boolean.class, e.getValue())).as(e.getKey() + " backfilled").isTrue();
+            assertThat(mg.queryForObject("SELECT expires_at = created_at + interval '15 minutes' FROM auth_session WHERE id = ?", Boolean.class, e.getValue())).isTrue();
+        }
+        assertThat(mg.queryForObject("SELECT count(*) FROM auth_session WHERE revoked_at IS NOT NULL", Long.class)).as("revocations untouched").isEqualTo(2);
+        assertThat(mg.queryForObject("SELECT count(*) FROM auth_session WHERE last_seen_at IS NULL", Long.class)).isZero();
+        assertThat(mg.queryForObject("SELECT is_nullable FROM information_schema.columns WHERE table_name = 'auth_session' AND column_name = 'last_seen_at'", String.class)).isEqualTo("NO");
+        assertThat(mg.queryForObject("SELECT tgenabled::text FROM pg_trigger WHERE tgname = 'auth_session_update_guard'", String.class)).as("the guard is back on").isEqualTo("O");
+        // The guard protects again: a revoked row is immutable, a normal row may only move last_seen_at forward and inside the windows.
+        assertThatThrownBy(() -> mg.update("UPDATE auth_session SET last_seen_at = last_seen_at + interval '1 minute' WHERE id = ?", rows.get("revoked")))
+                .rootCause().hasMessageContaining("revoked session is immutable");
+        assertThatThrownBy(() -> mg.update("UPDATE auth_session SET expires_at = expires_at + interval '1 hour' WHERE id = ?", rows.get("active")))
+                .rootCause().hasMessageContaining("immutable");
+        mg.update("UPDATE auth_session SET last_seen_at = last_seen_at + interval '1 minute' WHERE id = ?", rows.get("active"));
+        assertThatThrownBy(() -> mg.update("UPDATE auth_session SET last_seen_at = created_at WHERE id = ?", rows.get("active"))).rootCause().hasMessageContaining("only moves forward");
+        // The runtime role can record activity and nothing else on the row, and still cannot touch a revoked one.
+        JdbcTemplate app = new JdbcTemplate(ds("mg", "hrpayroll_app", RUNTIME_PW));
+        assertThat(app.update("UPDATE auth_session SET last_seen_at = last_seen_at + interval '1 minute' WHERE id = ?", rows.get("active"))).isEqualTo(1);
+        assertThatThrownBy(() -> app.update("UPDATE auth_session SET expires_at = expires_at + interval '1 hour' WHERE id = ?", rows.get("active"))).rootCause().hasMessageContaining("permission denied");
+        assertThatThrownBy(() -> app.update("UPDATE auth_session SET last_seen_at = last_seen_at + interval '1 minute' WHERE id = ?", rows.get("revoked")))
+                .rootCause().hasMessageContaining("revoked session is immutable");
+    }
+
     @Test
     void aMigrationOwnerWithoutCreateRoleNeedsTheRolePrecreatedAndGetsAClearMessageOtherwise() {
         admin(PG.getDatabaseName()).execute("CREATE ROLE mig_owner LOGIN NOSUPERUSER NOCREATEROLE NOCREATEDB PASSWORD '" + OWNER_PW + "'");
@@ -125,5 +189,30 @@ class HostedMigrationPathsIT {
         migrate("h3", "mig_owner", OWNER_PW, null);
         assertThat(grants(admin("h3"), "hrpayroll_maint")).hasSize(4);
         assertThat(can(admin("h3"), "hrpayroll_maint", "h3")).isTrue();
+    }
+
+    @Test
+    void v26BacksUpAnExistingConfirmingRowFromAV25Database() {
+        createDatabase("h4", null);
+        JdbcTemplate h4 = admin("h4");
+        runProvisioning(h4, "/db/provisioning/runtime_role.sql", "app.runtime_role_password", RUNTIME_PW);
+        migrate("h4", PG.getUsername(), PG.getPassword(), "25");
+        // A change that was mid-confirmation when the V25 application stopped (FKs bypassed: this row only needs to exist).
+        h4.execute((ConnectionCallback<Void>) con -> {
+            try (var st = con.createStatement()) {
+                st.execute("SET session_replication_role = replica");
+                st.execute("INSERT INTO account_email_change (id, user_identity_id, new_email, initiated_by, state, created_at, expires_at, confirm_started_at) "
+                        + "VALUES (gen_random_uuid(), gen_random_uuid(), 'mid@example.invalid', gen_random_uuid(), 'CONFIRMING', now() - interval '1 hour', now() + interval '1 hour', now() - interval '5 minutes')");
+                st.execute("SET session_replication_role = DEFAULT");
+            }
+            return null;
+        });
+
+        migrate("h4", PG.getUsername(), PG.getPassword(), "26");                       // must not fail on the pre-existing row
+
+        assertThat(h4.queryForObject("SELECT state FROM account_email_change", String.class)).isEqualTo("CONFIRMING");
+        assertThat(h4.queryForObject("SELECT confirm_attempt IS NOT NULL FROM account_email_change", Boolean.class)).as("given its own attempt id").isTrue();
+        assertThat(h4.queryForObject("SELECT confirm_started_at IS NOT NULL FROM account_email_change", Boolean.class)).as("lease kept for reconcile").isTrue();
+        assertThatThrownBy(() -> h4.update("UPDATE account_email_change SET confirm_attempt = NULL")).hasMessageContaining("ck_email_change_attempt");
     }
 }

@@ -133,6 +133,8 @@ is not a command**; it stays pending the owner's recovery decision (OQ-H-9).
    **passwordless** in hosted mode (no initial password is returned).
 3. **Operator:** `link-officer` with the Officer's provider subject. The Officer can then sign in.
 4. **Admin:** links Employee accounts in the application (`POST /api/identity-links`); Admin and Officer links are operator-only.
+   Or, with the optional invitation feature, **sends an invitation from the Employee record** and later revokes access there: see
+   [hosted-employee-invitations.md](hosted-employee-invitations.md). It is off by default and needs a Cognito pool set up for it.
 
 ## Cleanup command
 
@@ -185,3 +187,18 @@ real-Cognito spike. The automated startup checks are `HostedRuntimeSettingsTest`
 Billing confirmation for both Cognito spikes (unverified); the RDS verification of the database setup path (see "Database setup order"); scheduling the cleanup command (its role provisioning is the explicit step 2, tested on disposable PostgreSQL only); Admin and Officer
 replacement (OQ-H-9); the real pool, domain and callback configuration and production secret handling; production TLS and reverse
 proxy; `return_path` is not restored after sign-in. No AWS resource is created by this repository's change.
+
+## Session lifetime
+
+A session ends **30 minutes after the last activity** or **8 hours after sign-in**, whichever comes first. Both are enforced on the server for every request
+(`auth_session.last_seen_at` and the fixed `expires_at`); the browser only warns five minutes before either end.
+
+- Activity is any request the person caused, plus a report of their own keyboard or pointer use at most every five minutes (so a long form is not idle).
+  Periodic status checks the page makes on its own (payslip and explanation polling, the session-timing read) carry `X-Background-Poll` or use
+  `GET /api/auth/session`, and are **never** activity: an abandoned page cannot keep a session alive.
+- Activity is written at most once a minute per session, by one conditional UPDATE that cannot revive a revoked, expired or idle-expired session; the database
+  guard refuses the same thing independently. Logout, link revocation and suspension still end a session immediately.
+- The 8-hour end is fixed when the session is issued (`expires_at`, immutable) and activity never moves it. "Stay signed in" (`POST /api/auth/activity`) therefore
+  helps only against the inactivity end; the page says so when the 8-hour end is the nearer.
+- Both cookies carry `Max-Age=28800`; the server, not the cookie, decides when the session is over.
+- Migration V27 keeps every existing session's original `expires_at` (15 minutes) and backfills `last_seen_at = created_at`, including revoked rows.

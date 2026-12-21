@@ -1,8 +1,28 @@
 # Bedrock-backed "Explain my pay" (optional, off by default)
 
+## Insights (richer, deterministic, with or without a model)
+
+The explanation page also carries `insights`: points the **server** writes from the saved payroll result, whether or not any model is called.
+Types: `DAYS_SUMMARY`, `BASIC_PAY_DERIVATION`, `OVERTIME_SUMMARY`, `CONTRIBUTION_BASIS`, `PCB_CONTEXT`, `MONTH_COMPARISON` (needs an earlier Paid month of
+the same employee) and `DEDUCTION_GLOSSARY`. Each is produced only when it says something the totals do not (an ordinary full month has no proration
+or overtime point), and only after the server re-checks the arithmetic it is about to state (paid = scheduled − unpaid; basic = monthly × eligible ÷
+calendar days rounded half-up; overtime = the once-rounded-up sum; PCB equals the saved deduction). A statement that does not reconcile is left out
+and logged. The wording states saved figures and relations the calculator defines; it never states a cause of a change (the comparison ends "These
+figures do not record why they changed.").
+
+A cited figure links to the payslip it comes from: this month's figures to this payslip, the previous month's net pay in a comparison to that month's own payslip. What a model may select for a type is only what that type's statement actually cites for this payslip (not the type's whole catalogue), so an id the payslip does not have (EIS when exempt, SKBBK when zero, overtime when none) is rejected.
+
+Every cited value has a `unit`: `MYR` (money), `DAYS`, `MINUTES` or `COUNT`; a day count or minutes is never rendered as money.
+
+**What the provider receives:** only the month, the insight types that apply and fixed evidence ids. **No amount, day count or other figure is sent**
+(`Evidence.amount` is null). The AI action only asks the model to choose which of the existing points to show first; it writes nothing new. The model only orders the points; the server renders every word and number. Results stored before this change (the three
+composition types) validate and render exactly as before, with the insights beside them; the access rule is unchanged (an employee reads only their
+own Paid payslip).
+
+
 Status: the PostgreSQL-backed asynchronous flow (POST queues, a worker calls the provider, GET and polling read the saved result) is implemented
 and tested offline with a fake provider. The owner observed one live API smoke test of it on 2026-12-09 (see
-[London, Mantle, asynchronous flow](#london-mantle-asynchronous-flow-2026-12-09)); **browser submission and polling of the async flow is still outstanding** (viewing a saved result in the browser was observed on 2026-12-10). The provider seam itself was implemented earlier and tested offline with a fake Bedrock client. Live Nova Micro Runtime attempts failed in Sydney (2026-12-05, HTTP 429
+[London, Mantle, asynchronous flow](#london-mantle-asynchronous-flow-2026-12-09)); **browser submission and polling of the async flow was not separately verified** (viewing a saved result in the browser was observed on 2026-12-10, and on 2026-12-20 an employee's explanation of February pay was requested and displayed in the browser of a temporary AWS rehearsal, with its backend diagnostics and attempt budget not checked; see [the entry](#aws-rehearsal-browser-explanation-2026-12-20)). The provider seam itself was implemented earlier and tested offline with a fake Bedrock client. Live Nova Micro Runtime attempts failed in Sydney (2026-12-05, HTTP 429
 `ThrottlingException`) and London (2026-12-06, HTTP 403 `AccessDeniedException`). The owner then observed one successful end-to-end smoke test
 on 2026-12-09 using the opt-in Mantle API with `openai.gpt-oss-20b` in `eu-west-2` (see
 [Latest recorded live attempts](#latest-recorded-live-attempts)). The cause of the London Nova Micro 403 is unknown and an AWS Support case is
@@ -178,6 +198,11 @@ the asynchronous worker flow. The asynchronous flow has its own separate entry a
 - This is a single manual observation of viewing a saved result, not an automated test.
 - **Not verified:** browser submission and polling (the button, `POST` and `GET` polling), and the billing impact (unconfirmed).
 
+### AWS rehearsal, browser explanation (2026-12-20)
+- Owner-observed in the browser of a temporary AWS rehearsal (infrastructure in Singapore, Bedrock Mantle `openai.gpt-oss-20b` configured for London): an employee requested an AI-assisted explanation of February pay and the displayed result showed gross RM 3,900.00, deductions RM 469.90 and net RM 3,430.10, matching the payslip. The owner judged the explanation **insufficiently informative**.
+- **Observed:** the request and the displayed result in the browser. **Not checked:** the backend job record and diagnostics (status, delivery path, fallback label, error code) and the usage-budget record, so that the provider call ran and was counted against the daily cap is not verified here. Billing is pending.
+- This is a single manual observation, not an automated test. Record: [deployment-verification-2026-12-20.md](deployment-verification-2026-12-20.md).
+
 Account identifiers, request IDs, support case IDs and credentials are deliberately not recorded in this repository.
 
 ## Before enabling (owner)
@@ -186,7 +211,7 @@ model in the AWS account. Then set `hrpayroll.explanation.bedrock.enabled=true`,
 `hrpayroll.explanation.worker.enabled=true`.
 
 ## First live check of the asynchronous flow (owner)
-The API path was observed on 2026-12-09 (see above). Viewing a saved result in the browser was observed on 2026-12-10 (with the worker and Bedrock disabled). The browser submission and polling steps below, and the billing check, have **not** been done.
+The API path was observed on 2026-12-09 (see above). Viewing a saved result in the browser was observed on 2026-12-10 (with the worker and Bedrock disabled). A browser request and displayed result were observed on 2026-12-20 in an AWS rehearsal (see above), without checking the backend diagnostics. The step-by-step browser submission and polling check below, with the database queries, and the billing check, have **not** been done.
 
 0. **Setup:** apply any pending Flyway migrations (V19 creates `payslip_explanation`) to the demo database **before starting the async worker**.
    Without it, the first `GET` fails with HTTP 500 because the table is missing. Restart the app after applying.

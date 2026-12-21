@@ -31,4 +31,4 @@ Rules: generate secrets randomly per machine; never commit `.env` or `.local/`; 
 standard input, not command-line arguments; logs never contain credentials. The application has no other configuration
 surface today (no AWS, email or third-party service settings).
 
-Hosted mode (profile `hosted`) has its own required settings, the operator command and the first-Admin sequence: see [hosted-runbook.md](hosted-runbook.md).
+Hosted mode (profile `hosted`) has its own required settings, the operator command and the first-Admin sequence: see [hosted-runbook.md](hosted-runbook.md). Optional Employee invitations (`APP_HOSTED_INVITATIONS_*`, off by default): [hosted-employee-invitations.md](hosted-employee-invitations.md).

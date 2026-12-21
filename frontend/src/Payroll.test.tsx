@@ -282,6 +282,22 @@ describe('run readiness and blocking reasons', () => {
     expect(await screen.findByText('Ready: every check is met.')).toBeInTheDocument();
   });
 
+  it('does not call a Paid month "not ready": readiness is explained as a submission gate and the checks stay listed for reference', async () => {
+    base(admin, {
+      'GET /api/payroll/runs/2026-01/readiness': () => ({ status: 200, body: { ...readiness(), runStatus: 'PAID' } }),
+      'GET /api/payroll/runs/2026-01': () => ({ status: 200, body: { run: run({ status: 'PAID', csvAvailable: true, actualPaymentDate: '2026-01-30', includedEmployees: 1, blockedEmployees: 1 }), employees: twoLines } }),
+    });
+    const user = start('/payroll/2026-01');
+    await signIn(user);
+    const section = (await screen.findByRole('heading', { name: 'Readiness (for reference)' })).closest('section')!;
+    expect(within(section).getByRole('status')).toHaveTextContent(/This month is Paid, so readiness no longer decides anything here/);
+    expect(screen.queryByText(/Not ready:/)).not.toBeInTheDocument();
+    expect(screen.queryByText('Ready: every check is met.')).not.toBeInTheDocument();
+    // Nothing is hidden: every check and its reason is still listed, exactly as evaluated.
+    expect(within(section).getAllByText('Blocking')).toHaveLength(3);
+    expect(within(section).getByText('1 employee is not calculated: unsupported tax profile.')).toBeInTheDocument();
+  });
+
   it('shows a readiness failure with a retry, and rejects a malformed month without calling the server', async () => {
     let fail = true;
     const calls = base(admin, { 'GET /api/payroll/runs/2026-01/readiness': () => (fail ? { status: 500, body: { title: 'Error', detail: 'Readiness is unavailable.' } } : { status: 200, body: readiness() }) });

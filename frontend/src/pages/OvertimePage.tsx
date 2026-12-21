@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { ApiError, api } from '../api';
-import { Empty, ErrorState, Field, Loading, useLoad } from '../components';
+import { Empty, ErrorState, Field, Loading, TableRegion, statusTone, useLoad } from '../components';
 
 export const overtimeStatusLabel: Record<string, string> = {
   PENDING: 'Pending',
@@ -92,24 +92,24 @@ export function OvertimePage() {
       {!entries.loading && entries.error != null && <ErrorState error={entries.error} onRetry={entries.reload} />}
       {!entries.loading && !entries.error && entries.data && entries.data.length === 0 && <Empty>No overtime entries yet.</Empty>}
       {!entries.loading && !entries.error && entries.data && entries.data.length > 0 && (
-        <table className="table" aria-label="My overtime">
+        <TableRegion><table className="table table--stacked" aria-label="My overtime">
           <thead>
             <tr><th>Date</th><th>Time</th><th>Reason</th><th>Status</th><th>Decision note</th><th>Submitted</th><th>Decided</th></tr>
           </thead>
           <tbody>
             {entries.data.map((r) => (
               <tr key={r.id}>
-                <td>{r.workDate}</td>
-                <td>{minutesLabel(r.minutes)}</td>
-                <td>{r.reason}</td>
-                <td><span className="badge">{overtimeStatusLabel[r.status]}</span></td>
-                <td>{r.status === 'INVALIDATED' ? (r.invalidationReason ?? '—') : (r.decisionReason ?? '—')}</td>
-                <td>{formatWhen(r.submittedAt)}</td>
-                <td>{formatWhen(r.decidedAt)}</td>
+                <td data-label="Date">{r.workDate}</td>
+                <td data-label="Time">{minutesLabel(r.minutes)}</td>
+                <td data-label="Reason">{r.reason}</td>
+                <td data-label="Status"><span className={`badge ${statusTone(r.status)}`}>{overtimeStatusLabel[r.status]}</span></td>
+                <td data-label="Decision note">{r.status === 'INVALIDATED' ? (r.invalidationReason ?? '—') : (r.decisionReason ?? '—')}</td>
+                <td data-label="Submitted">{formatWhen(r.submittedAt)}</td>
+                <td data-label="Decided">{formatWhen(r.decidedAt)}</td>
               </tr>
             ))}
           </tbody>
-        </table>
+        </table></TableRegion>
       )}
     </section>
   );

@@ -373,7 +373,7 @@ try {
     const context = await payBrowser.newContext({ ignoreHTTPSErrors: true });
     const page = await context.newPage();
     await page.goto(`${APP}/employees`);
-    await page.getByRole('button', { name: /sign in with your organization account/i }).click();
+    await page.getByRole('button', { name: /continue to sign in/i }).click();
     await page.getByRole('navigation', { name: 'Main' }).waitFor({ timeout: 30000 });
     return { context, page };
   };

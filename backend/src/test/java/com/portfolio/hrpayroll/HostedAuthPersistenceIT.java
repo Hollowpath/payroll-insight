@@ -54,6 +54,7 @@ class HostedAuthPersistenceIT extends IntegrationTestBase {
     SessionStore sessions;
     UUID accountA;
     UUID accountB;
+    UUID officerAccount;
 
     @BeforeEach
     void setUp() {
@@ -66,6 +67,7 @@ class HostedAuthPersistenceIT extends IntegrationTestBase {
         Accounts acc = seedAccounts();
         accountA = identityId(acc.employeeAEmail());
         accountB = identityId(acc.employeeBEmail());
+        officerAccount = identityId(acc.officerEmail());
     }
 
     UUID identityId(String email) {
@@ -171,7 +173,7 @@ class HostedAuthPersistenceIT extends IntegrationTestBase {
         // The unique index is the backstop even if the store logic were wrong: a direct insert is refused.
         assertThatThrownBy(() -> OWNER_JDBC.update("INSERT INTO auth_session (id, token_hash, user_identity_id, identity_link_id, "
                 + "login_transaction_id, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)", UUID.randomUUID(), OpaqueValue.hash("z"),
-                accountA, link, tx, ts(T0), ts(T0.plus(SessionStore.LIFETIME)))).isInstanceOf(DuplicateKeyException.class)
+                accountA, link, tx, ts(T0), ts(T0.plus(SessionStore.ABSOLUTE)))).isInstanceOf(DuplicateKeyException.class)
                 .hasMessageContaining("uq_auth_session_transaction");
     }
 
@@ -196,7 +198,7 @@ class HostedAuthPersistenceIT extends IntegrationTestBase {
         UUID linkB = links.create(accountB, ISSUER, "sub-2", null);
         assertThatThrownBy(() -> OWNER_JDBC.update("INSERT INTO auth_session (id, token_hash, user_identity_id, identity_link_id, "
                 + "login_transaction_id, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)", UUID.randomUUID(), OpaqueValue.hash("q"),
-                accountA, linkB, consumedTransaction(), ts(T0), ts(T0.plus(SessionStore.LIFETIME))))
+                accountA, linkB, consumedTransaction(), ts(T0), ts(T0.plus(SessionStore.ABSOLUTE))))
                 .hasMessageContaining("active identity link");   // the insert guard fires before the composite FK, which backs it up
 
         // The store refuses a revoked link and an inactive account.
@@ -207,12 +209,15 @@ class HostedAuthPersistenceIT extends IntegrationTestBase {
     }
 
     @Test
-    void theSessionLifetimeIsFixedAtFifteenMinutesByTheDatabase() {
+    void theSessionLifetimeIsAtMostEightHoursAndPositiveByTheDatabase() {
         UUID link = links.create(accountA, ISSUER, "sub-1", null);
         UUID tx = consumedTransaction();
         assertRejected(() -> jdbc.update("INSERT INTO auth_session (id, token_hash, user_identity_id, identity_link_id, login_transaction_id, "
                 + "created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)", UUID.randomUUID(), OpaqueValue.hash("a"), accountA, link, tx,
-                ts(T0), ts(T0.plus(Duration.ofMinutes(16)))), "ck_auth_session_lifetime");
+                ts(T0), ts(T0.plus(Duration.ofHours(8)).plusSeconds(1))), "ck_auth_session_lifetime");
+        assertRejected(() -> jdbc.update("INSERT INTO auth_session (id, token_hash, user_identity_id, identity_link_id, login_transaction_id, "
+                + "created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)", UUID.randomUUID(), OpaqueValue.hash("a0"), accountA, link, tx,
+                ts(T0), ts(T0)), "ck_auth_session_lifetime");
         assertRejected(() -> jdbc.update("INSERT INTO auth_login_transaction (id, state_hash, binder_hash, nonce, return_path, created_at, "
                 + "expires_at) VALUES (?, ?, ?, ?, '/x', ?, ?)", UUID.randomUUID(), OpaqueValue.hash("s"), OpaqueValue.hash("b"),
                 "n".repeat(20), ts(T0), ts(T0.plus(Duration.ofMinutes(11)))), "ck_login_tx_lifetime");
@@ -238,7 +243,7 @@ class HostedAuthPersistenceIT extends IntegrationTestBase {
         for (Instant created : List.of(consumedAt.plus(SessionStore.ISSUE_DEADLINE).plusMillis(1), consumedAt.minusMillis(1))) {
             assertThatThrownBy(() -> OWNER_JDBC.update("INSERT INTO auth_session (id, token_hash, user_identity_id, identity_link_id, login_transaction_id, "
                     + "created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)", UUID.randomUUID(), OpaqueValue.hash("late" + created), accountA, link, late,
-                    ts(created), ts(created.plus(SessionStore.LIFETIME)))).hasMessageContaining("within 15 seconds");
+                    ts(created), ts(created.plus(SessionStore.ABSOLUTE)))).hasMessageContaining("within 15 seconds");
         }
     }
 
@@ -256,15 +261,38 @@ class HostedAuthPersistenceIT extends IntegrationTestBase {
     }
 
     @Test
-    void theSessionExpiresAbsolutelyAtFifteenMinutesAndActivityDoesNotExtendIt() {
+    void theSessionEndsThirtyMinutesAfterTheLastActivityAndEightHoursAfterSignInWhicheverComesFirst() {
         String cookie = signedIn(accountA, "sub-1", null);
-        clock.advance(Duration.ofMinutes(10));
-        assertThat(sessions.resolve(cookie, ISSUER)).isPresent();            // activity at 10:00 ...
-        clock.set(T0.plus(Duration.ofMinutes(14)).plusSeconds(59));
-        assertThat(sessions.resolve(cookie, ISSUER)).isPresent();            // 14:59
-        clock.set(T0.plus(Duration.ofMinutes(15)));
-        assertThat(sessions.resolve(cookie, ISSUER)).isEmpty();              // 15:00 exactly, not extended by the earlier use
-        assertThat(OWNER_JDBC.queryForObject("SELECT expires_at = created_at + interval '15 minutes' FROM auth_session", Boolean.class)).isTrue();
+        UUID id = sessions.resolve(cookie, ISSUER).orElseThrow().sessionId();
+        assertThat(OWNER_JDBC.queryForObject("SELECT expires_at = created_at + interval '8 hours' AND last_seen_at = created_at FROM auth_session", Boolean.class)).isTrue();
+        clock.set(T0.plus(Duration.ofMinutes(29)).plusSeconds(59));
+        assertThat(sessions.resolve(cookie, ISSUER)).as("29:59 with no activity").isPresent();      // resolving alone is not activity
+        clock.set(T0.plus(Duration.ofMinutes(30)));
+        assertThat(sessions.resolve(cookie, ISSUER)).as("30:00 with no activity: idle").isEmpty();
+        assertThat(sessions.isLive(id, accountA, ISSUER)).isFalse();
+
+        clock.set(T0.plus(Duration.ofMinutes(20)));
+        assertThat(sessions.touch(id)).isTrue();                                                  // activity at 20:00 ...
+        clock.set(T0.plus(Duration.ofMinutes(49)).plusSeconds(59));
+        assertThat(sessions.resolve(cookie, ISSUER)).as("49:59").isPresent();
+        clock.set(T0.plus(Duration.ofMinutes(50)));
+        assertThat(sessions.resolve(cookie, ISSUER)).as("50:00 = 20:00 + 30 minutes").isEmpty();
+
+        // The absolute end never moves: activity every 20 minutes keeps it going until exactly 8 hours.
+        String long_ = sessions.issue(consumedTransaction(), OWNER_JDBC.queryForObject("SELECT id FROM identity_link WHERE user_identity_id = ?", UUID.class, accountA)).orElseThrow();
+        UUID longId = sessions.resolve(long_, ISSUER).orElseThrow().sessionId();
+        Instant start = clock.instant();
+        for (int m = 20; m < 480; m += 20) {
+            clock.set(start.plus(Duration.ofMinutes(m)));
+            assertThat(sessions.touch(longId)).as("activity at " + m).isTrue();
+            assertThat(sessions.resolve(long_, ISSUER)).isPresent();
+        }
+        clock.set(start.plus(Duration.ofHours(8)).minusSeconds(1));
+        assertThat(sessions.resolve(long_, ISSUER)).isPresent();
+        clock.set(start.plus(Duration.ofHours(8)));
+        assertThat(sessions.resolve(long_, ISSUER)).as("exactly 8 hours").isEmpty();
+        assertThat(sessions.touch(longId)).isFalse();
+        assertThat(OWNER_JDBC.queryForObject("SELECT expires_at = created_at + interval '8 hours' FROM auth_session WHERE id = ?", Boolean.class, longId)).isTrue();
     }
 
     @Test
@@ -297,8 +325,9 @@ class HostedAuthPersistenceIT extends IntegrationTestBase {
 
     @Test
     void revokingALinkMarksItsSessionsAndASupersedingLinkDoesNotRevivethem() {
+        // An Officer account: revoked Employee access is final (V23), so linking again is only possible for the other roles.
         UUID[] old = new UUID[1];
-        String oldCookie = signedIn(accountA, "sub-1", old);
+        String oldCookie = signedIn(officerAccount, "sub-1", old);
         assertThat(links.revoke(old[0], null, "re-link")).isTrue();
         assertThat(links.revoke(old[0], null, "again")).isFalse();
         assertThat(OWNER_JDBC.queryForObject("SELECT revoked_reason FROM auth_session", String.class)).isEqualTo("LINK_REVOKED");
@@ -306,7 +335,7 @@ class HostedAuthPersistenceIT extends IntegrationTestBase {
 
         // The same subject is linked again (a new link id) and signs in: the old session still fails, the new one works.
         UUID[] fresh = new UUID[1];
-        String newCookie = signedIn(accountA, "sub-1", fresh);
+        String newCookie = signedIn(officerAccount, "sub-1", fresh);
         assertThat(fresh[0]).isNotEqualTo(old[0]);
         assertThat(sessions.resolve(newCookie, ISSUER)).isPresent();
         assertThat(sessions.resolve(oldCookie, ISSUER)).isEmpty();
@@ -320,7 +349,7 @@ class HostedAuthPersistenceIT extends IntegrationTestBase {
         String cookie = signedIn(accountA, "sub-1", null);
         OWNER_JDBC.update("UPDATE user_identity SET active = false WHERE id = ?", accountA);
         assertThat(sessions.resolve(cookie, ISSUER)).isEmpty();
-        // Accepted and bounded by the absolute expiry (design 12.2): reactivation inside the 15 minutes makes it work again.
+        // Accepted and bounded by the absolute expiry (design 12.2): reactivation inside the session's lifetime makes it work again.
         OWNER_JDBC.update("UPDATE user_identity SET active = true WHERE id = ?", accountA);
         assertThat(sessions.resolve(cookie, ISSUER)).isPresent();
     }
@@ -358,7 +387,7 @@ class HostedAuthPersistenceIT extends IntegrationTestBase {
         assertRejected(() -> jdbc.update("UPDATE identity_link SET created_at = created_at + interval '1 day'"), "permission denied");
         // A consumed transaction cannot be un-consumed (the column is writable, so the trigger is what stops it).
         assertRejected(() -> jdbc.update("UPDATE auth_login_transaction SET consumed_at = NULL"), "consumed login transaction is immutable");
-        // The 15-minute rule and the data are intact.
+        // The session rules and the data are intact.
         assertThat(sessions.resolve(cookie, ISSUER)).isPresent();
         assertThat(OWNER_JDBC.queryForObject("SELECT count(*) FROM auth_session", Long.class)).isEqualTo(1);
     }
@@ -373,7 +402,7 @@ class HostedAuthPersistenceIT extends IntegrationTestBase {
         List<String> columnUpdates = OWNER_JDBC.queryForList("SELECT table_name || '.' || column_name FROM information_schema.column_privileges "
                 + "WHERE grantee = ? AND privilege_type = 'UPDATE' AND table_name IN ('identity_link', 'auth_login_transaction', 'auth_session') "
                 + "ORDER BY 1", String.class, RUNTIME_ROLE);
-        assertThat(columnUpdates).containsExactly("auth_login_transaction.consumed_at", "auth_session.revoked_at",
+        assertThat(columnUpdates).containsExactly("auth_login_transaction.consumed_at", "auth_session.last_seen_at", "auth_session.revoked_at",
                 "auth_session.revoked_reason", "identity_link.revoke_reason", "identity_link.revoked_at", "identity_link.revoked_by",
                 "identity_link.status");
         assertThat(OWNER_JDBC.queryForObject("SELECT count(*) FROM flyway_schema_history WHERE version IN ('1','2','3','4','5','6','7','8','9','10','11','12','13','14') "

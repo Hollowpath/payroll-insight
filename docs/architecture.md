@@ -12,7 +12,7 @@ only, for a supported 2026 profile, and is not certified payroll software or leg
   Router. The access token lives only in memory (lost on reload); Vite proxies `/api` to the backend.
 - **Database:** PostgreSQL 16 (Docker Compose, loopback only). Tests use the same image through Testcontainers. The ordinary local
   database and the separate demo database `hrpayroll_demo` are distinct; the demo database had V1 to V14 applied when last observed (the script applies any pending migrations), and the
-  ordinary owner database was last observed (2026-11-16) at V1 to V4 only, migrated by the owner with `scripts\migrate.ps1`.
+  ordinary owner database was last observed (2026-11-16) at V1 to V4 only, migrated by the owner with the owner-only, unpublished `scripts\migrate.ps1`.
 - **PDF and fonts:** Apache PDFBox 3 with the bundled Noto Sans Regular and Bold (SIL OFL 1.1), embedded as subsets
   ([third-party notices](third-party-notices.md)).
 
@@ -28,12 +28,12 @@ missed-window rule), `web` (payroll views and the employee payslip endpoints) an
 and worker, local document store, PDF renderer, fonts).
 
 ## Authentication and authorization
-- Local profile only: HS256 tokens (15 minutes) signed with a locally generated secret. Any other Spring profile refuses to start.
+- Local profile only: HS256 tokens (15 minutes; hosted sessions are separate: 30 minutes idle, 8 hours absolute, see [hosted-runbook.md](hosted-runbook.md#session-lifetime)) signed with a locally generated secret. Any other Spring profile refuses to start.
 - The role is re-read from the database on every request; the token carries no authority.
 - Roles are enforced on the server twice: URL rules in `SecurityConfig` and `@PreAuthorize` on controllers. Responses are
   role-specific projections: the Payroll Officer receives a masked identity number and no contact details or date of birth.
 - **Hosted authentication is implemented and verified in isolated tests; a standing deployment is pending** (one temporary smoke test reached Admin sign-in over HTTPS: see `docs/hosted-demo-runbook.md`, section 17). A second mode (profile `hosted`) uses a
-  confidential OIDC client (Amazon Cognito), an opaque server-side session cookie (15-minute absolute expiry), a CSRF token, and
+  confidential OIDC client (Amazon Cognito), an opaque server-side session cookie (ends after 30 minutes without activity or 8 hours after sign-in, whichever comes first; activity never moves the 8-hour end), a CSRF token, and
   explicit `(issuer, subject)` identity links. Exactly one mode starts; hosted has no local password, bearer, seeding or demo path.
   The first Admin and Officer link come from a one-shot operator command, and a one-shot cleanup command (dedicated `hrpayroll_maint`
   role, 24-hour retention) removes finished sessions and transactions while keeping links and audit rows. It has run against
@@ -145,7 +145,7 @@ documents, document jobs), V14 (release of glossary `PSG-2026-01`).
 - **Clocks:** a business clock (offsettable in the local profile only, for demonstrations) decides payroll dates and cut-offs; an
   operational clock (always real) is used for leases, backoff and file ages.
 - **Synthetic demonstration:** `seed` holds the payroll fixture seeder, the demo plan and a calendar reconciler; the plan and
-  reconciler refuse any database whose live `current_database()` is not exactly `hrpayroll_demo`. `scripts/demo-db.ps1` creates and
+  reconciler refuse any database whose live `current_database()` is not exactly `hrpayroll_demo`. the owner-only, unpublished `scripts/demo-db.ps1` creates and
   runs that database; it never touches the ordinary one.
 
 ## Not built

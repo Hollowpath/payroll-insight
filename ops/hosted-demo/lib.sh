@@ -92,6 +92,21 @@ check_inputs() {
       [[ "$BEDROCK_MODEL_ID" =~ ^[A-Za-z0-9._:-]{3,100}$ ]] || die "BEDROCK_MODEL_ID is not a plain model id (for example openai.gpt-oss-20b)" ;;
     *) die "EXPLANATIONS must be bedrock-mantle or unset (SQS delivery is a separate verification item, section 22, and is not wired into the launch)" ;;
   esac
+  case "${EMPLOYEE_INVITATIONS:-}" in   # OPT-IN, off by default: a disposable email-sign-in pool the app invites Employees into (docs/hosted-employee-invitations.md, runbook section 24)
+    ""|no) [ -z "${INVITATION_VALIDITY_DAYS:-}" ] || die "INVITATION_VALIDITY_DAYS only applies with EMPLOYEE_INVITATIONS=yes" ;;
+    yes) INVITATION_DAYS="${INVITATION_VALIDITY_DAYS:-1}"
+         [[ "$INVITATION_DAYS" =~ ^[1-7]$ ]] || die "INVITATION_VALIDITY_DAYS must be a whole number of days from 1 to 7 (it is both the pool's temporary-password validity and the app's invitation expiry, P<days>D)" ;;
+    *) die "EMPLOYEE_INVITATIONS must be yes or unset (yes creates the email-sign-in pool, grants the host role the account-lifecycle Cognito actions on that pool only and turns the app's invitation feature on)" ;;
+  esac
+  # Real-email Administrator bootstrap: REQUIRED whenever invitations are on (the email-sign-in pool has no usable synthetic address), refused otherwise (the legacy username pool cannot take one).
+  # The Administrator is a real inbox, invited by Cognito itself, so no password is ever made or stored by the scripts. The address is NEVER recorded in state or run.env (they go to the bucket);
+  # it is given again to 20-cognito.sh, and reaches the host only inside the private secrets/cognito.env.
+  if [ "${EMPLOYEE_INVITATIONS:-}" = yes ]; then
+    [ -n "${ADMIN_EMAIL:-}" ] || die "EMPLOYEE_INVITATIONS=yes needs ADMIN_EMAIL=<a real inbox you control>: Cognito emails the Administrator's temporary password there (the demo no longer makes a synthetic Administrator in this mode)"
+    valid_real_email "$ADMIN_EMAIL" || die "ADMIN_EMAIL must be one real, deliverable address (name@domain.tld; no reserved or example domains, no spaces, quotes or separators)"
+  elif [ -n "${ADMIN_EMAIL:-}" ]; then
+    die "ADMIN_EMAIL only applies with EMPLOYEE_INVITATIONS=yes (the default pool signs in by username and cannot take an email address)"
+  fi
   case "${REHEARSAL:-}" in
     ""|no) ;;
     yes) [ "$CERT_METHOD" = local-ca ] || die "REHEARSAL=yes (the synthetic rehearsal clock) needs the domain-free restricted launch: CERT_METHOD=local-ca, a reserved DEMO_HOST name and a /32 ALLOWED_HTTPS_CIDR" ;;
@@ -126,7 +141,36 @@ use_run() {
   [[ "$RUN_ID" =~ ^d[0-9]{10}-[0-9a-f]{6}$ ]] || die "bad run id '$RUN_ID' (expected dYYMMDDHHMM-xxxxxx)"
   RUN_DIR="$RUNS_DIR/$RUN_ID"; STATE="$RUN_DIR/state.env"
   NAME="$PROJECT-$RUN_ID"
+  INVITE_POLICY_NAME="$NAME-invitations"      # the host role's SECOND inline policy: the eight account-lifecycle actions on the run's own pool (derived, so teardown finds it without state)
   DB_ID="$NAME"; BUCKET="$NAME"; PGROUP="$NAME-pg16"; DBSUBNETGRP="$NAME-subnets"; ROLE_NAME="$NAME-host"; PROFILE_NAME="$NAME-host"
+}
+# The account-lifecycle policy document: exactly the eight Cognito admin actions the application's account provider calls, on this run's own pool ARN. Nothing else, no wildcard resource, no other action.
+#   invite / cancel / read: AdminCreateUser, AdminGetUser, AdminDeleteUser   suspend / reinstate: AdminDisableUser, AdminEnableUser   end tokens: AdminUserGlobalSignOut
+#   reset password: AdminResetUserPassword   login-email change (held by the pool until the new address is verified): AdminUpdateUserAttributes
+# VerifyUserAttribute is NOT here: the account holder calls it with their own access token, which needs no IAM permission. No AdminSetUserPassword, no AdminConfirmSignUp, no pool-level action.
+LIFECYCLE_ACTIONS=(AdminCreateUser AdminGetUser AdminDeleteUser AdminDisableUser AdminEnableUser AdminResetUserPassword AdminUpdateUserAttributes AdminUserGlobalSignOut)
+invitation_policy_json() { # <pool id> -> JSON on stdout
+  [[ "${1:-}" =~ ^ap-southeast-1_[A-Za-z0-9]+$ ]] || die "not a pool id in $REGION: refusing to write an IAM policy"
+  [[ "${ACCOUNT_ID:-}" =~ ^[0-9]{12}$ ]] || die "no account id: refusing to write an IAM policy"
+  local a acts=""; for a in "${LIFECYCLE_ACTIONS[@]}"; do acts="$acts${acts:+,}\"cognito-idp:$a\""; done
+  printf '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":[%s],"Resource":"arn:aws:cognito-idp:%s:%s:userpool/%s"}]}\n' "$acts" "$REGION" "$ACCOUNT_ID" "$1"
+}
+# The address rules are the BACKEND's (HostedProvisioning and AccountEmailChangeService: the address is trimmed and lower-cased, at most 254 characters, and must match
+# [a-z0-9._%+-]{1,64}@[a-z0-9.-]{1,185}), so an address the launch accepts is one the application accepts and stores unchanged. On top of that: a dotted domain ending in a 2 to 24 letter label,
+# no empty, leading or trailing dot-or-hyphen label, and not a reserved or documentation domain (.invalid, .test, .example, .local, example.com/net/org, localhost).
+norm_email() { printf '%s' "${1:-}" | tr 'A-Z' 'a-z'; }           # what the backend stores: lower case (the caller has already refused spaces and other bytes)
+valid_real_email() {
+  local e loc dom label
+  e="$(norm_email "${1:-}")"
+  [ "${#e}" -le 254 ] || return 1
+  [[ "$e" =~ ^[a-z0-9._%+-]{1,64}@[a-z0-9.-]{1,185}$ ]] || return 1           # the backend's own pattern, exactly (64-character local part, 185-character domain)
+  loc="${e%@*}"; dom="${e#*@}"
+  [ "${#loc}" -le 64 ] && [ "${#dom}" -le 185 ] || return 1
+  [[ "$dom" == *.* ]] || return 1
+  [[ "${dom##*.}" =~ ^[a-z]{2,24}$ ]] || return 1
+  local IFS=.; for label in $dom; do [[ "$label" =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?$ ]] || return 1; done
+  case "$dom" in localhost|*.localhost|*.invalid|*.test|*.example|*.local|example.com|example.net|example.org|*.example.com|*.example.net|*.example.org) return 1 ;; esac
+  return 0
 }
 pick_run() {
   local r="${1:-}"
@@ -137,6 +181,11 @@ rec() {
   [[ "$1" =~ ^[A-Z0-9_]+$ ]] || die "bad state key"
   [[ "$2" =~ ^[A-Za-z0-9._:/@=-]+$ ]] || die "bad state value for $1"
   printf '%s=%s\n' "$1" "$2" >> "$STATE"; printf -v "$1" '%s' "$2"; echo "   recorded $1=$2"
+}
+rec_quiet() { # like rec, but never prints the value: a provider subject (kept in state.env so teardown can address the user; not shown, not passed to any other script)
+  [[ "$1" =~ ^[A-Z0-9_]+$ ]] || die "bad state key"
+  [[ "$2" =~ ^[0-9a-f-]{36}$ ]] || die "bad subject value for $1"
+  printf '%s=%s\n' "$1" "$2" >> "$STATE"; printf -v "$1" '%s' "$2"; echo "   recorded $1 (value not shown)"
 }
 load_state() { [ -f "$STATE" ] || die "no state file for $RUN_ID ($STATE)"; set +u; . "$STATE"; set -u; }
 tag_spec() { printf 'ResourceType=%s,Tags=[{Key=Name,Value=%s},{Key=Project,Value=%s},{Key=RunId,Value=%s},{Key=ExpiresBy,Value=%s}]' "$1" "$2" "$PROJECT" "$RUN_ID" "$EXPIRES_BY"; }

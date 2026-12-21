@@ -57,6 +57,9 @@ public class EmployeeIdentityLinks {
             tx.executeWithoutResult(s -> {
                 Boolean ok = jdbc.queryForObject("SELECT active FROM user_identity WHERE id = ? AND role = 'EMPLOYEE' FOR UPDATE", Boolean.class, account);
                 if (!Boolean.TRUE.equals(ok)) throw new ConflictException("That account is not active.");
+                if (links.hasFinalRevocation(account)) {
+                    throw new ConflictException("Access for this account was revoked and cannot be restored here.");   // revocation is final
+                }
                 if (jdbc.queryForObject("SELECT count(*) FROM identity_link WHERE user_identity_id = ? AND status = 'ACTIVE'", Long.class, account) > 0) {
                     throw new ConflictException("That account already has a sign-in link.");
                 }

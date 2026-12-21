@@ -4,7 +4,7 @@ import { Link, useParams } from 'react-router-dom';
 import { monthNames } from '../months';
 import { ApiError, api } from '../api';
 import { plainText } from '../plainText';
-import { ErrorState, Loading, useLoad } from '../components';
+import { ErrorState, Loading, TableRegion, useLoad } from '../components';
 import type { PayrollAmountChange, PayrollCompanyChange, PayrollEmployeeChange } from '../types';
 import { statusText } from './PayrollPage';
 
@@ -26,15 +26,15 @@ const OUTCOME: Record<PayrollEmployeeChange['outcome'], string> = {
 function Totals({ data }: { data: PayrollCompanyChange }) {
   const rows: [string, PayrollAmountChange][] = [['Gross pay', data.gross!], ['Total deductions', data.totalDeductions!], ['Net pay', data.netPay!]];
   return (
-    <table className="table table--totals">
+    <TableRegion><table className="table table--totals table--stacked">
       <caption>Company totals (included employees)</caption>
       <thead>
         <tr><th scope="col">Figure</th><th scope="col">Comparison ({data.comparison.wageMonth})</th><th scope="col">Selected ({data.selected.wageMonth})</th><th scope="col">Change (selected minus comparison)</th></tr>
       </thead>
       <tbody>
-        {rows.map(([label, a]) => <tr key={label} className={label === 'Net pay' ? 'row-net' : undefined}><th scope="row">{label}</th><td>{rm(a.previous)}</td><td>{rm(a.selected)}</td><td>{delta(a)}</td></tr>)}
+        {rows.map(([label, a]) => <tr key={label} className={label === 'Net pay' ? 'row-net' : undefined}><th scope="row">{label}</th><td data-label={`Comparison (${data.comparison.wageMonth})`}><span className="nowrap">{rm(a.previous)}</span></td><td data-label={`Selected (${data.selected.wageMonth})`}><span className="nowrap">{rm(a.selected)}</span></td><td data-label="Change (selected minus comparison)"><span className="nowrap">{delta(a)}</span></td></tr>)}
       </tbody>
-    </table>
+    </table></TableRegion>
   );
 }
 
@@ -68,13 +68,13 @@ function EmployeeRow({ e, data }: { e: PayrollEmployeeChange; data: PayrollCompa
         {/* Each month's record on its own line, captioned with the role that month plays, so the two are told apart by more than a date. */}
         {e.selectedStatus !== null && (
           <div className="flex items-baseline gap-2 whitespace-nowrap">
-            <span className="w-[4.9rem] text-[0.68rem] font-bold tracking-wide text-ink2 uppercase">Selected</span>
+            <span className="w-[6.25rem] text-[0.8125rem] font-bold tracking-wide text-ink2 uppercase">Selected</span>
             <Link to={`/payroll/${data.selected.wageMonth}/employees/${e.employeeId}`} aria-label={`Breakdown for ${e.fullName} in ${data.selected.wageMonth}`}>{data.selected.wageMonth}</Link>
           </div>
         )}
         {e.comparisonStatus !== null && (
           <div className="flex items-baseline gap-2 whitespace-nowrap">
-            <span className="w-[4.9rem] text-[0.68rem] font-bold tracking-wide text-ink2 uppercase">Comparison</span>
+            <span className="w-[6.25rem] text-[0.8125rem] font-bold tracking-wide text-ink2 uppercase">Comparison</span>
             <Link to={`/payroll/${data.comparison.wageMonth}/employees/${e.employeeId}`} aria-label={`Breakdown for ${e.fullName} in ${data.comparison.wageMonth}`}>{data.comparison.wageMonth}</Link>
           </div>
         )}
@@ -123,19 +123,17 @@ function EmployeeChanges({ data }: { data: PayrollCompanyChange }) {
       </div>
       {changesOnly && rows.length === 0 && <p role="status">No employees are marked as changed.</p>}
       <h2 id="pchange-emp-h">Employees matched by employee ID</h2>
-      <div className="table-scroll" role="region" aria-label="Employee changes" tabIndex={0}>
-      <table className="table table--figures" aria-labelledby="pchange-emp-h">
+      <TableRegion><table className="table table--figures" aria-labelledby="pchange-emp-h">
         <thead>
           <tr><th scope="col">Employee</th><th scope="col" className="num">Net-pay change</th><th scope="col">Result</th><th scope="col">Comparison ({data.comparison.wageMonth})</th><th scope="col">Selected ({data.selected.wageMonth})</th><th scope="col">Change (selected minus comparison)</th><th scope="col">Records</th></tr>
         </thead>
         <tbody>{rows.map((e) => <EmployeeRow key={e.employeeId} e={e} data={data} />)}</tbody>
-      </table>
-      </div>
+      </table></TableRegion>
     </>
   );
 }
 
-const BACK = <p><Link to="/payroll">← All payroll runs</Link></p>;
+const BACK = <p><Link to="/payroll" className="back-link">← All payroll runs</Link></p>;
 
 /** The page title with, beside it, the actions that apply to it; each action wraps or stacks as a unit on a narrow screen. */
 function PageHead({ children }: { children?: ReactNode }) {
@@ -207,20 +205,20 @@ function ChangeLoader({ month, comparisonMonth }: { month: string; comparisonMon
               <span className="mt-1 block text-[clamp(2.75rem,9vw,5.25rem)] leading-none font-bold tracking-[-0.045em] text-accent tabular-nums">{headline(data.netPay.change)}</span>
             </p>
           )}
-          <table className="table table--runs">
+          <TableRegion><table className="table table--runs table--stacked">
             <caption>The two runs</caption>
             <thead><tr><th scope="col">Role</th><th scope="col">Month</th><th scope="col">Run status</th><th scope="col">Revision</th></tr></thead>
             <tbody>
               {([['Selected month', data.selected], ['Comparison month', data.comparison]] as const).map(([role, s]) => (
                 <tr key={role}>
                   <th scope="row">{role}</th>
-                  <td><Link to={`/payroll/${s.wageMonth}`}>{s.wageMonth}</Link></td>
-                  <td>{statusText(s.status)}</td>
-                  <td>{s.revisionNo ?? 'None saved'}</td>
+                  <td data-label="Month"><Link to={`/payroll/${s.wageMonth}`}>{s.wageMonth}</Link></td>
+                  <td data-label="Run status">{statusText(s.status)}</td>
+                  <td data-label="Revision">{s.revisionNo ?? 'None saved'}</td>
                 </tr>
               ))}
             </tbody>
-          </table>
+          </table></TableRegion>
           {data.warnings.map((w) => <p key={w} role="alert" className="warning">{w}</p>)}
           <p>{data.direction}</p>
           {!data.comparable ? (

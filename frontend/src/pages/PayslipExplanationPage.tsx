@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { ApiError, api } from '../api';
 import { ErrorState, Loading, useLoad } from '../components';
-import type { PayslipExplanation } from '../types';
+import type { ExplanationEvidence, ExplanationStatement, PayslipExplanation } from '../types';
 import { NOT_AVAILABLE, UUID } from './PayslipsPage';
 
 /**
@@ -15,8 +15,23 @@ export const explanationPolling = { intervalMs: 2000, maxAttempts: 30 };
 /** Amounts are shown exactly as saved (the server sends decimal strings); nothing is parsed, rounded or recomputed here. */
 const rm = (saved: string) => `RM ${saved}`;
 
+/** One cited value in its own unit: money as RM (a signed difference keeps its sign in front), days and minutes as counted things. */
+export function figure(e: ExplanationEvidence): string {
+  const n = Number(e.amount);
+  switch (e.unit) {
+    case 'DAYS': return `${e.amount} ${n === 1 ? 'day' : 'days'}`;
+    case 'MINUTES': return `${e.amount} ${n === 1 ? 'minute' : 'minutes'}`;
+    case 'COUNT': return e.amount;
+    default: {
+      const sign = e.amount.startsWith('-') || e.amount.startsWith('+') ? e.amount[0] : '';
+      return `${sign}RM ${sign ? e.amount.slice(1) : e.amount}`;
+    }
+  }
+}
+
 /** A server-resolved evidence link is followed only if it is exactly this payslip's existing authorized route; anything else is shown as text. */
-const payslipLink = (link: string, runId: string) => link === `/payslips?payslip=${encodeURIComponent(runId)}`;
+/** Only a link to one of the caller's own payslip routes is followed: this payslip, or (for a comparison) the earlier month's, which the server names the same way. */
+const payslipLink = (link: string, runId: string) => link === `/payslips?payslip=${encodeURIComponent(runId)}` || /^\/payslips\?payslip=[0-9a-fA-F-]{36}$/.test(link);
 
 /**
  * The one guided question for one Paid payslip: "Explain my pay". Wording from the saved revision, read-only. By default no AI model is called; when the server includes accepted `statements`, they are shown with their evidence.
@@ -25,6 +40,82 @@ const payslipLink = (link: string, runId: string) => link === `/payslips?payslip
 /** The server's plain-sample label becomes a plain description of the default breakdown; an AI-assisted or fallback label is shown exactly as the server states it. */
 function breakdownLabel(serverLabel: string): string {
   return serverLabel.startsWith('Sample explanation') ? 'Based on your saved payslip' : serverLabel;
+}
+
+/** What each kind of statement is about, as a heading. Unknown kinds (a newer server) get a neutral heading rather than a code name. */
+const HEADINGS: Record<string, string> = {
+  DAYS_SUMMARY: 'Working days and leave',
+  BASIC_PAY_DERIVATION: 'How your basic pay was worked out',
+  OVERTIME_SUMMARY: 'Overtime you were paid for',
+  CONTRIBUTION_BASIS: 'What your contributions were based on',
+  PCB_CONTEXT: 'Your monthly tax deduction (PCB)',
+  MONTH_COMPARISON: 'Compared with the previous month',
+  DEDUCTION_GLOSSARY: 'What each deduction is',
+  NET_PAY_SUMMARY: 'Your net pay',
+  GROSS_PAY_COMPOSITION: 'How your gross pay is made up',
+  DEDUCTIONS_COMPOSITION: 'What was deducted',
+};
+export const statementHeading = (type: string) => HEADINGS[type] ?? 'About your pay';
+
+const PAYSLIP_ID = /^\/payslips\?payslip=([0-9a-fA-F-]{36})$/;
+
+/** The id of another of the caller's payslips that this evidence points at, if it is a followable payslip route and not this payslip. */
+function earlierPayslip(e: ExplanationEvidence, runId: string): string | undefined {
+  if (!payslipLink(e.link, runId)) return undefined;
+  const other = PAYSLIP_ID.exec(e.link)?.[1];
+  return other && other.toLowerCase() !== runId.toLowerCase() ? other : undefined;
+}
+
+/**
+ * One point: a heading that says what it is about, the sentence, and the way on. The saved figures behind it sit in an expandable section,
+ * so the card reads as a sentence first. There is one link to this payslip per card, not one per figure; a figure that belongs to another
+ * month links to that month's own payslip, and the two months to their comparison. Only the caller's own payslip routes are followed
+ * (see payslipLink); anything else is plain text.
+ */
+function StatementCard({ st, runId, evidenceLabel }: { st: ExplanationStatement; runId: string; evidenceLabel: string }) {
+  const own = st.evidence.some((e) => payslipLink(e.link, runId) && !earlierPayslip(e, runId));
+  const earlierId = st.evidence.map((e) => earlierPayslip(e, runId)).find((id) => id !== undefined);
+  return (
+    <li className="insight">
+      <h3>{statementHeading(st.type)}</h3>
+      <p>{st.text}</p>
+      {(own || earlierId) && (
+        <p className="insight-links">
+          {own && <Link to={`/payslips?payslip=${encodeURIComponent(runId)}`}>View in payslip</Link>}
+          {earlierId && <Link to={`/payslips/${encodeURIComponent(runId)}/compare/${encodeURIComponent(earlierId)}`}>Compare the two months</Link>}
+        </p>
+      )}
+      <details className="evidence-details">
+        <summary>Saved figures behind this point ({st.evidence.length})</summary>
+        <ul aria-label={evidenceLabel} className="evidence">
+          {st.evidence.map((e) => {
+            const other = earlierPayslip(e, runId);
+            return (
+              <li key={e.id}>
+                <span>{e.label}: {figure(e)}</span>
+                {other ? <Link to={e.link}>View earlier payslip</Link> : null}
+              </li>
+            );
+          })}
+        </ul>
+      </details>
+    </li>
+  );
+}
+
+/**
+ * Net pay's change from the previous Paid month, from the server's own comparison point (saved figures only; no cause is given).
+ * Absent when the payslip has no comparison point.
+ */
+function monthChange(view: PayslipExplanation, runId: string) {
+  const st = [...(view.insights ?? []), ...(view.statements ?? [])].find((s) => s.type === 'MONTH_COMPARISON');
+  const change = st?.evidence.find((e) => e.id === 'cmp.netChange');
+  const prev = st?.evidence.find((e) => e.id === 'prev.net');
+  if (!st || !change || !prev) return undefined;
+  const earlier = earlierPayslip(prev, runId);
+  const month = prev.label.replace(/^Net pay in /, '');
+  const sign = change.amount.startsWith('-') ? 'lower' : change.amount.startsWith('+') || Number(change.amount) > 0 ? 'higher' : 'the same';
+  return { change, month, earlier, sign, zero: Number(change.amount) === 0 };
 }
 
 export function PayslipExplanationPage() {
@@ -40,7 +131,7 @@ export function PayslipExplanationPage() {
       ) : (
         <>
           <p role="alert" className="state state-error">{NOT_AVAILABLE}</p>
-          <p><Link to="/payslips">Back to my payslips</Link></p>
+          <p><Link to="/payslips" className="back-link">Back to my payslips</Link></p>
         </>
       )}
     </section>
@@ -59,6 +150,7 @@ function ExplanationLoader({ runId }: { runId: string }) {
   const view = live ?? data;
   const queued = view?.jobState === 'QUEUED';
   const unavailable = error instanceof ApiError && error.status === 404;
+  const change = view ? monthChange(view, runId) : undefined;
 
   // Bounded polling: only while queued; stops on unmount, on a refusal, at the attempt limit, and as soon as the job is no longer queued.
   useEffect(() => {
@@ -71,7 +163,7 @@ function ExplanationLoader({ runId }: { runId: string }) {
     const timer = setTimeout(async () => {
       attempts.current += 1;
       try {
-        const next = await api.myPayslipExplanation(runId);
+        const next = await api.myPayslipExplanation(runId, true);
         if (!cancelled) {
           setLive(next);
           setTick((t) => t + 1);
@@ -118,7 +210,7 @@ function ExplanationLoader({ runId }: { runId: string }) {
           {view.jobState === 'NOT_REQUESTED' && (
             <p className="flex flex-wrap items-center gap-x-3 gap-y-2">
               <button type="button" className="button primary" onClick={ask} disabled={asking}>{asking ? 'Requesting…' : 'Get an AI-assisted explanation'}</button>
-              {' '}<span className="muted">The saved breakdown below is already available. This adds a short explanation chosen from your saved figures.</span>
+              {' '}<span className="muted">The saved breakdown and the points below are already available without an AI model. This only asks an AI model to choose which of those existing points to show first; it writes nothing new and is sent no amounts.</span>
             </p>
           )}
           {queued && !gaveUp && !problem && (
@@ -129,26 +221,37 @@ function ExplanationLoader({ runId }: { runId: string }) {
               <button type="button" className="button" onClick={checkAgain}>check again</button>.</p>
           )}
           {problem && <p role="alert" className="state state-error">{problem}</p>}
+          <div className="figure-hero">
+            <div>
+              <span className="label">Your pay for the month</span>
+              <strong className="value">Net pay: {rm(view.netPay)}</strong>
+            </div>
+            {change && (
+              <div>
+                <span className="label">Change from {change.month}</span>
+                <strong className="value sm">{figure(change.change)}</strong>
+                <span className="note">{change.zero ? `The same as ${change.month}.` : `${change.sign === 'lower' ? 'Lower' : 'Higher'} than ${change.month}.`}{change.earlier && <>{' '}<Link to={`/payslips/${encodeURIComponent(runId)}/compare/${encodeURIComponent(change.earlier)}`}>Compare the two months</Link></>}</span>
+              </div>
+            )}
+          </div>
           <dl className="details">
             <div><dt>Pay month</dt><dd>{view.wageMonth}</dd></div>
             <div><dt>Status</dt><dd>{view.status}</dd></div>
           </dl>
           {view.statements && view.statements.length > 0 ? (
             // Server-rendered statements replace the paragraph (their text is that explanation), so it is never shown twice.
-            <ul className="my-4 list-none p-0 [&>li]:mb-3 [&>li]:border-l-4 [&>li]:border-accent [&>li]:py-3 [&>li]:pl-4 [&>li>p]:mb-2 [&>li>p]:text-[1.15rem] [&>li>p]:leading-snug [&>li>p]:font-medium [&>li>ul]:m-0 [&>li>ul]:pl-5 [&>li>ul]:text-ink2 [&>li>ul]:tabular-nums" aria-label="Explanation">
-              {view.statements.map((st, i) => (
-                <li key={`${st.type}-${i}`}>
-                  <p>{st.text}</p>
-                  <ul aria-label="Saved figures cited">
-                    {st.evidence.map((e) => (
-                      <li key={e.id}>{e.label}: {rm(e.amount)}{' '}
-                        {payslipLink(e.link, runId) ? <Link to={e.link}>View in payslip</Link> : null}</li>
-                    ))}
-                  </ul>
-                </li>
-              ))}
+            <ul className="insight-list" aria-label="Explanation">
+              {view.statements.map((st, i) => <StatementCard key={`${st.type}-${i}`} st={st} runId={runId} evidenceLabel="Saved figures cited" />)}
             </ul>
           ) : <p>{view.explanation}</p>}
+          {view.insights && view.insights.length > 0 && (
+            <section aria-labelledby="insights-h">
+              <h2 id="insights-h">What your saved payslip shows</h2>
+              <ul className="insight-list" aria-label="Insights">
+                {view.insights.map((st, i) => <StatementCard key={`${st.type}-${i}`} st={st} runId={runId} evidenceLabel="Saved figures behind this point" />)}
+              </ul>
+            </section>
+          )}
           <h2>Saved earnings</h2>
           <dl className="details">
             {view.earnings.map((l) => <div key={l.code}><dt>{l.label}</dt><dd>{rm(l.amount)}</dd></div>)}
@@ -159,10 +262,9 @@ function ExplanationLoader({ runId }: { runId: string }) {
             {view.deductions.map((l) => <div key={l.code}><dt>{l.label}</dt><dd>{rm(l.amount)}</dd></div>)}
             <div><dt>Total deductions</dt><dd>{rm(view.totalDeductions)}</dd></div>
           </dl>
-          <p className="mt-5 mb-4"><strong className="block text-[clamp(2.25rem,6.5vw,3.4rem)] leading-[1.05] font-bold tracking-[-0.04em] tabular-nums">Net pay: {rm(view.netPay)}</strong></p>
         </>
       )}
-      <p><Link to={`/payslips?payslip=${encodeURIComponent(runId)}`}>Back to this payslip</Link></p>
+      <p><Link to={`/payslips?payslip=${encodeURIComponent(runId)}`} className="back-link">Back to this payslip</Link></p>
     </>
   );
 }

@@ -252,7 +252,7 @@ class HostedLoginFlowIT extends IntegrationTestBase {
         assertThat(r.getResponse().getHeader(HttpHeaders.CACHE_CONTROL)).isEqualTo("no-store");
         List<String> cookies = r.getResponse().getHeaders(HttpHeaders.SET_COOKIE);
         String session = cookies.stream().filter(c -> c.startsWith("__Host-hrp_session=")).findFirst().orElseThrow();
-        assertThat(session).contains("Secure").contains("HttpOnly").contains("SameSite=Strict").contains("Path=/").contains("Max-Age=900").doesNotContain("Domain");
+        assertThat(session).contains("Secure").contains("HttpOnly").contains("SameSite=Strict").contains("Path=/").contains("Max-Age=28800").doesNotContain("Domain");
         assertThat(cookies.stream().filter(c -> c.startsWith("__Host-hrp_tx=")).findFirst().orElseThrow()).contains("Max-Age=0");   // binder cleared
         // One exchange, with the client secret and a verifier that matches the challenge sent at the start.
         assertThat(stub.exchanges.get()).isEqualTo(1);
@@ -434,7 +434,8 @@ class HostedLoginFlowIT extends IntegrationTestBase {
         assertThat(r.getResponse().getHeader(HttpHeaders.LOCATION)).startsWith("/signin/not-authorized");
         assertThat(issuedSession(r)).isFalse();
         // A link from another issuer is inert.
-        UUID otherIssuer = links.create(accountB, "https://other.example.invalid/pool", "sub-B", null);
+        UUID officer = OWNER_JDBC.queryForObject("SELECT id FROM user_identity WHERE role = 'PAYROLL_OFFICER'", UUID.class);   // Employee revocation is final (V23)
+        UUID otherIssuer = links.create(officer, "https://other.example.invalid/pool", "sub-B", null);
         assertThat(otherIssuer).isNotNull();
         Login l2 = begin(null);
         stub.idToken = () -> { try { return validToken(l2, "sub-B"); } catch (Exception e) { throw new IllegalStateException(e); } };

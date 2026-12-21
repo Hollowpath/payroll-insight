@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { api, ApiError, setAccessToken, setUnauthorizedHandler } from './api';
 import { setHostedMode } from './http';
 import { browser } from './navigation';
-import type { Me } from './types';
+import type { Me, SessionTiming } from './types';
 
 /**
  * loading: asking the backend how users sign in (and, when hosted, who the session cookie belongs to).
@@ -13,6 +13,23 @@ export type AuthStatus = 'loading' | 'error' | 'local' | 'hosted';
 export const HOSTED_LOGIN_PATH = '/api/auth/hosted/login';
 const SESSION_ENDED = 'Your session has ended. Please sign in again.';
 
+/**
+ * How the browser keeps track of the session's two limits (the server enforces them; this only tells the person in time).
+ * pollMs: how often the end times are read (never counts as activity). warnMs: how long before an end the warning appears.
+ * reportMs: the least time between two reports of the person's own keyboard or pointer use, which is what keeps a form being filled in
+ * (no requests) from timing out as idle. Mutable so tests can shorten them.
+ */
+export const sessionTiming = { pollMs: 30_000, warnMs: 5 * 60_000, reportMs: 5 * 60_000 };
+
+/** idle: ends soon for lack of activity and "Stay signed in" prevents it. absolute: ends at the eight-hour limit whatever is done. */
+export interface SessionWarning {
+  kind: 'idle' | 'absolute';
+  /** Epoch milliseconds on the server's clock. */
+  endsAt: number;
+  /** idle only: the absolute limit too, when it is also near, so both are explained. */
+  absoluteEndsAt?: number;
+}
+
 interface AuthState {
   status: AuthStatus;
   user: Me | null;
@@ -22,6 +39,12 @@ interface AuthState {
   /** Hosted mode: leaves the SPA for the backend, which redirects to the provider. Only ever called from a user action. */
   startHostedSignIn: () => void;
   logout: () => void;
+  /** Hosted mode only: set while the session is about to end. */
+  sessionWarning: SessionWarning | null;
+  /** The person's own "Stay signed in": records activity now. Does nothing for the absolute limit. */
+  staySignedIn: () => Promise<void>;
+  /** The server's clock as the browser sees it, for showing the end time and a countdown. */
+  serverNow: () => number;
   logoutError: string | null;
   loggingOut: boolean;
   /** Repeats mode discovery and session restore after a failure. */
@@ -39,6 +62,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [attempt, setAttempt] = useState(0);
   const userRef = useRef<Me | null>(null);
   userRef.current = user;
+  const [sessionWarning, setSessionWarning] = useState<SessionWarning | null>(null);
+  const clockOffset = useRef(0);
+  const stay = useRef<() => Promise<void>>(async () => undefined);
+  const serverNow = useCallback(() => Date.now() + clockOffset.current, []);
 
   // Mode discovery, then (hosted only) restoring the user from the session cookie. Local mode has no restore: the bearer token is
   // memory-only, so a reload signs out by design.
@@ -78,6 +105,82 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => setUnauthorizedHandler(null);
   }, []);
 
+  // Hosted mode: watch the two limits. The end times are read every pollMs with the background marker, so reading them never extends the session.
+  // The person's own keyboard or pointer use is reported when it happens (at most once per reportMs), never queued and replayed later, because a long
+  // form involves no requests and must not count as idle. Requests are numbered: an answer older than one already applied, or from an earlier sign-in,
+  // is ignored, and a poll is never started while another is still in flight.
+  useEffect(() => {
+    if (status !== 'hosted' || !user) {
+      setSessionWarning(null);
+      stay.current = async () => undefined;
+      return undefined;
+    }
+    let live = true;
+    let idleEnd = 0;
+    let absoluteEnd = 0;
+    let issued = 0;
+    let applied = 0;
+    let polling = false;
+    let reporting = false;
+    let lastReport = Date.now();
+    const evaluate = () => {
+      const now = Date.now() + clockOffset.current;
+      const idleSoon = idleEnd > 0 && idleEnd - now <= sessionTiming.warnMs;
+      const absoluteSoon = absoluteEnd > 0 && absoluteEnd - now <= sessionTiming.warnMs;
+      if (idleSoon && idleEnd < absoluteEnd) {
+        // Inactivity ends it first: staying signed in helps, but only up to the absolute limit, which is also named when it is near.
+        setSessionWarning({ kind: 'idle', endsAt: idleEnd, absoluteEndsAt: absoluteSoon ? absoluteEnd : undefined });
+      } else if (absoluteSoon) {
+        setSessionWarning({ kind: 'absolute', endsAt: absoluteEnd });
+      } else {
+        setSessionWarning(null);
+      }
+    };
+    const run = async (read: () => Promise<SessionTiming>) => {
+      const mine = ++issued;
+      try {
+        const t = await read();
+        if (!live || mine < applied) return;      // another session's answer, or one older than what is already shown
+        applied = mine;
+        clockOffset.current = Date.parse(t.serverTime) - Date.now();
+        idleEnd = Date.parse(t.idleExpiresAt);
+        absoluteEnd = Date.parse(t.absoluteExpiresAt);
+        evaluate();
+      } catch {
+        if (live) evaluate();      // a 401 is the shared handler's business; any other failure keeps the last known end times
+      }
+    };
+    stay.current = () => run(() => api.sessionActivity());
+    const tick = () => {
+      if (polling) return;
+      polling = true;
+      void run(() => api.sessionTiming()).finally(() => {
+        polling = false;
+      });
+    };
+    const used = () => {
+      if (reporting || Date.now() - lastReport < sessionTiming.reportMs) return;
+      reporting = true;
+      lastReport = Date.now();
+      void run(() => api.sessionActivity()).finally(() => {
+        reporting = false;
+      });
+    };
+    const events = ['keydown', 'pointerdown', 'wheel', 'touchstart'] as const;
+    events.forEach((e) => window.addEventListener(e, used, { passive: true }));
+    tick();      // read the end times now, so a page opened close to an end warns at once instead of one poll later
+    const timer = setInterval(tick, sessionTiming.pollMs);
+    return () => {
+      live = false;
+      clearInterval(timer);
+      events.forEach((e) => window.removeEventListener(e, used));
+      stay.current = async () => undefined;
+      setSessionWarning(null);
+    };
+  }, [status, user]);
+
+  const staySignedIn = useCallback(() => stay.current(), []);
+
   const login = useCallback(async (email: string, password: string) => {
     const result = await api.login(email, password);
     setAccessToken(result.accessToken);
@@ -116,8 +219,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const retry = useCallback(() => setAttempt((n) => n + 1), []);
 
   const value = useMemo(
-    () => ({ status, user, notice, login, startHostedSignIn, logout, logoutError, loggingOut, retry }),
-    [status, user, notice, login, startHostedSignIn, logout, logoutError, loggingOut, retry],
+    () => ({ status, user, notice, login, startHostedSignIn, logout, sessionWarning, staySignedIn, serverNow, logoutError, loggingOut, retry }),
+    [status, user, notice, login, startHostedSignIn, logout, sessionWarning, staySignedIn, serverNow, logoutError, loggingOut, retry],
   );
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

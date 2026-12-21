@@ -1,4 +1,5 @@
 import { api } from '../api';
+import { OwnPayrollDeclarations } from './PayrollDeclarations';
 import type { OccupationalClassification } from '../types';
 import { DefinitionList, ErrorState, Loading, dependantsLabel, maritalLabel, residencyLabel, roleLabel, useLoad } from '../components';
 
@@ -45,6 +46,7 @@ export function ProfilePage() {
             This is your own record. Contact the Admin to correct anything: profiles cannot be edited here.
           </p>
           <DefinitionList
+            className="details--profile"
             items={[
               ['Employee no.', data.employeeNo],
               ['Name', data.fullName],
@@ -60,6 +62,7 @@ export function ProfilePage() {
               ['Dependants', dependantsLabel[data.declarations.dependants]],
             ]}
           />
+          <OwnPayrollDeclarations />
           <OwnClassification />
         </>
       )}

@@ -105,6 +105,8 @@ describe('calendar year status on the company calendar page', () => {
     expect(screen.getByRole('button', { name: 'Edit Synthetic Day' })).toBeInTheDocument();
     const statusCallsBefore = calls.filter((c) => c === STATUS).length;
     await user.click(screen.getByRole('button', { name: 'Remove Synthetic Day' }));
+    expect(await screen.findByRole('alertdialog', { name: 'Remove Synthetic Day?' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Remove holiday' }));
     expect(await screen.findByText('Holiday removed.')).toBeInTheDocument();
     await waitFor(() => expect(calls.filter((c) => c === STATUS).length).toBeGreaterThan(statusCallsBefore));
     await waitFor(() => expect(screen.queryByText('2 holidays are unclassified.')).not.toBeInTheDocument());
@@ -162,15 +164,17 @@ describe('calendar year status on the company calendar page', () => {
     const section = await statusSection();
     await within(section).findByText(/marked Complete by Synthetic Admin/);
 
+    expect(within(section).queryByLabelText('Reason for reopening')).not.toBeInTheDocument(); // revealed only after pressing Reopen
     await user.click(within(section).getByRole('button', { name: `Reopen ${YEAR}` }));
+    await user.click(within(section).getByRole('button', { name: `Confirm reopening ${YEAR}` }));
     expect(await within(section).findByText('A reason is required to reopen a year.')).toBeInTheDocument();
     await user.type(within(section).getByLabelText('Reason for reopening'), '   ');
-    await user.click(within(section).getByRole('button', { name: `Reopen ${YEAR}` }));
+    await user.click(within(section).getByRole('button', { name: `Confirm reopening ${YEAR}` }));
     expect(await within(section).findByText('A reason is required to reopen a year.')).toBeInTheDocument();
     expect(calls.some((c) => c.includes('/reopen'))).toBe(false); // nothing was sent
 
     await user.type(within(section).getByLabelText('Reason for reopening'), '  late holiday announced  ');
-    await user.click(within(section).getByRole('button', { name: `Reopen ${YEAR}` }));
+    await user.click(within(section).getByRole('button', { name: `Confirm reopening ${YEAR}` }));
     expect(await within(section).findByText(`The ${YEAR} calendar was reopened.`)).toBeInTheDocument();
     expect(sent).toEqual({ reason: 'late holiday announced' });
     expect(await within(section).findByText('Draft', { selector: '.badge' })).toBeInTheDocument();
@@ -195,22 +199,61 @@ describe('calendar year status on the company calendar page', () => {
     expect(within(section).getByText('Draft', { selector: '.badge' })).toBeInTheDocument();
   });
 
-  it('shows the server refusal when a holiday cannot be added to a Complete year', async () => {
-    mockApi({
+  it('locks what a Complete year does not allow, says why, and keeps the binding Federal holiday and a rename', async () => {
+    const calls = mockApi({
       'POST /api/auth/login': loginAs(admin),
       'GET /api/employees': () => ({ status: 200, body: employeeList }),
       'GET /api/leave/holidays': () => ({ status: 200, body: holidays }),
       [STATUS]: () => ({ status: 200, body: complete }),
+      'PUT /api/leave/holidays/h1': () => ({ status: 200, body: { ...holidays[0], name: 'Renamed Day', version: 1 } }),
+    });
+    const user = await signInAndOpen('/calendar');
+    await within(await statusSection()).findByText(/marked Complete by/);
+    const note = await screen.findByText(new RegExp(`${YEAR} is Complete, so holidays cannot be removed or moved`));
+    // Remove is off, and the reason is attached to it.
+    const remove = screen.getByRole('button', { name: 'Remove Synthetic Day' });
+    expect(remove).toBeDisabled();
+    expect(remove).toHaveAccessibleDescription(note.textContent!);
+    // Adding: only the binding Federal holiday stays available, and it is the one selected.
+    await user.click(screen.getByRole('button', { name: 'Add holiday' }));
+    const dialog = screen.getByRole('dialog');
+    expect(dialog).toContainElement(document.activeElement as HTMLElement);   // focus moved in even though the first radio is disabled
+    expect(within(dialog).getByRole('radio', { name: 'Company holiday' })).toBeDisabled();
+    expect(within(dialog).getByRole('radio', { name: 'Optional State event' })).toBeDisabled();
+    expect(within(dialog).getByRole('radio', { name: 'Binding Federal holiday' })).toBeEnabled();
+    expect(within(dialog).getByRole('radio', { name: 'Binding Federal holiday' })).toBeChecked();
+    expect(within(dialog).getByRole('radio', { name: 'Company holiday' })).toHaveAccessibleDescription(/only a binding Federal holiday can be recorded/);
+    expect(within(dialog).getByLabelText('Binding holiday date')).toBeInTheDocument();
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    // A rename is still allowed; the date is not.
+    await user.click(screen.getByRole('button', { name: 'Edit Synthetic Day' }));
+    expect(screen.getByLabelText('Holiday date')).toBeDisabled();
+    const name = screen.getByLabelText('Holiday name');
+    await user.clear(name);
+    await user.type(name, 'Renamed Day');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('Holiday updated.')).toBeInTheDocument();
+    expect(calls).toContain('PUT /api/leave/holidays/h1');
+  });
+
+  it('still shows the server refusal when the status is unknown and a holiday cannot be added', async () => {
+    mockApi({
+      'POST /api/auth/login': loginAs(admin),
+      'GET /api/employees': () => ({ status: 200, body: employeeList }),
+      'GET /api/leave/holidays': () => ({ status: 200, body: holidays }),
+      [STATUS]: () => ({ status: 500, body: { title: 'Error', detail: 'x' } }),
       'POST /api/leave/holidays': () => ({
         status: 409,
         body: { title: 'Conflict', detail: `The ${YEAR} holiday calendar is Complete, so a holiday cannot be added, deleted or moved in it.` },
       }),
     });
     const user = await signInAndOpen('/calendar');
-    await within(await statusSection()).findByText(/marked Complete by/);
+    await screen.findByText('The calendar status could not be loaded.');
+    await user.click(screen.getByRole('button', { name: 'Add holiday' }));
     await user.type(screen.getByLabelText('Date'), `${YEAR}-05-01`);
     await user.type(screen.getByLabelText('Name'), 'Synthetic');
-    await user.click(screen.getByRole('button', { name: 'Add holiday' }));
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Add holiday' }));
     expect(await screen.findByText(/is Complete, so a holiday cannot be added, deleted or moved/)).toBeInTheDocument();
   });
 
@@ -287,17 +330,19 @@ describe('calendar year status on the company calendar page', () => {
     await screen.findByText('Synthetic Day');
     expect(screen.queryByRole('option', { name: 'Unclassified' })).not.toBeInTheDocument();
     expect(screen.queryByRole('option', { name: /replacement/i })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Add holiday' }));
     await user.type(screen.getByLabelText('Date'), `${YEAR}-08-31`);
     await user.type(screen.getByLabelText('Name'), 'National Day');
     await user.selectOptions(screen.getByLabelText('Type'), 'MANDATORY');
     await user.selectOptions(screen.getByLabelText('Mandatory category'), 'NATIONAL_DAY');
-    await user.click(screen.getByRole('button', { name: 'Add holiday' }));
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Add holiday' }));
     await screen.findByText('Holiday added.');
+    await user.click(screen.getByRole('button', { name: 'Add holiday' }));
     await user.selectOptions(screen.getByLabelText('Type'), 'SELECTED_SIX');
     expect(screen.queryByLabelText('Mandatory category')).not.toBeInTheDocument();
     await user.type(screen.getByLabelText('Date'), `${YEAR}-09-01`);
     await user.type(screen.getByLabelText('Name'), 'Selected');
-    await user.click(screen.getByRole('button', { name: 'Add holiday' }));
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Add holiday' }));
     await waitFor(() => expect(sent).toHaveLength(2));
     expect(sent[0]).toEqual({ date: `${YEAR}-08-31`, name: 'National Day', type: 'MANDATORY', mandatoryKind: 'NATIONAL_DAY' });
     expect(sent[1]).toEqual({ date: `${YEAR}-09-01`, name: 'Selected', type: 'SELECTED_SIX', mandatoryKind: null });

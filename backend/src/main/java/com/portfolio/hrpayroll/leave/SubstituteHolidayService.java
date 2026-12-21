@@ -44,7 +44,7 @@ public class SubstituteHolidayService {
     public record SubstituteView(UUID id, UUID employeeId, String employeeNo, String employeeName, UUID leaveRequestId,
                                  LocalDate leaveStartDate, LocalDate leaveEndDate, LocalDate originDate,
                                  String originHolidayType, String status, LocalDate scheduledDate, Instant scheduledAt,
-                                 long version) {}
+                                 long version, int scheduleYear) {}
 
     private static final String SELECT = "select s.id, s.employee_id, e.employee_no, e.full_name, s.leave_request_id, "
             + "r.start_date, r.end_date, s.origin_date, s.origin_holiday_type, s.status, s.scheduled_date, "
@@ -270,7 +270,7 @@ public class SubstituteHolidayService {
         return new SubstituteView(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class), rs.getString(3),
                 rs.getString(4), rs.getObject(5, UUID.class), rs.getObject(6, LocalDate.class),
                 rs.getObject(7, LocalDate.class), rs.getObject(8, LocalDate.class), rs.getString(9), rs.getString(10),
-                rs.getObject(11, LocalDate.class), at == null ? null : at.toInstant(), rs.getLong(13));
+                rs.getObject(11, LocalDate.class), at == null ? null : at.toInstant(), rs.getLong(13), SCHEDULE_YEAR);
     }
 
     // ---- displacement by a binding Federal holiday (D-63: always recordable) ---------------------------------

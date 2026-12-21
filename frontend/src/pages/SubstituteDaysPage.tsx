@@ -1,48 +1,106 @@
-import { useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 import { ApiError, api } from '../api';
 import { useAuth } from '../auth';
-import { Empty, ErrorState, Loading, useLoad } from '../components';
+import { Empty, ErrorState, Loading, TableRegion, statusTone, useLoad } from '../components';
 import type { SubstituteHoliday } from '../types';
 
 const statusLabel: Record<string, string> = { ENTITLED: 'Not scheduled yet', SCHEDULED: 'Scheduled' };
 
-function ScheduleRow({ item, onDone }: { item: SubstituteHoliday; onDone: () => void }) {
-  const [date, setDate] = useState(item.scheduledDate ?? '');
-  const [failure, setFailure] = useState<{ message: string; field?: string } | null>(null);
+export interface Note {
+  message: string;
+  /** error: the date was refused; info: the entitlement was refreshed because someone else changed it. */
+  kind: 'error' | 'info';
+}
+
+/** The checks the server also makes, with its wording, so a mistake is explained beside the input without a round trip. */
+export function checkDate(date: string, item: SubstituteHoliday): string | null {
+  if (!date) return 'Choose the date to schedule.';
+  if (item.scheduleYear && Number(date.slice(0, 4)) !== item.scheduleYear) return `Choose a date in ${item.scheduleYear}.`;
+  const day = new Date(`${date}T00:00:00Z`).getUTCDay();
+  if (day === 0 || day === 6) return 'Choose a Monday to Friday working day.';
+  if (date === item.originDate) return 'The substitute day cannot be the holiday it stands in for.';
+  if (date === item.scheduledDate) return `The substitute day is already scheduled for ${date}.`;
+  return null;
+}
+
+interface RowState {
+  drafts: Record<string, string>;
+  notes: Record<string, Note>;
+  setDraft: (id: string, value: string) => void;
+  setNote: (id: string, note: Note | null) => void;
+  /** The date the Admin has typed for this entitlement right now (the latest, even before the next render). */
+  current: (id: string) => string | undefined;
+  /** The entitlement was saved with `submitted`: forget that draft and its message (a newer draft typed meanwhile is kept), then refresh. */
+  saved: (id: string, submitted: string) => void;
+  refresh: () => void;
+}
+
+/**
+ * One row's form. Its draft date and its message live in the page (keyed by entitlement), not here, so a refresh of either list, or a new
+ * version of the row, can never clear what the Admin typed or the message they are reading.
+ */
+function ScheduleRow({ item, rows }: { item: SubstituteHoliday; rows: RowState }) {
   const [busy, setBusy] = useState(false);
+  const date = rows.drafts[item.id] ?? item.scheduledDate ?? '';
+  const note = rows.notes[item.id];
+  const label = `${item.employeeNo} origin ${item.originDate}`;
+  const noteId = `sub-note-${item.id}`;
 
   async function save(e: FormEvent) {
     e.preventDefault();
-    if (!date) {
-      setFailure({ message: 'Choose the date to schedule.' });
+    const problem = checkDate(date, item);
+    if (problem) {
+      rows.setNote(item.id, { message: problem, kind: 'error' });
       return;
     }
     setBusy(true);
-    setFailure(null);
+    rows.setNote(item.id, null);
+    // The input stays editable while saving. What was submitted is remembered, and a result only touches the draft and message if the
+    // Admin has not typed something newer meanwhile.
+    const submitted = date;
     try {
-      await api.scheduleSubstitute(item, date);
-      onDone();
+      await api.scheduleSubstitute(item, submitted);
+      rows.saved(item.id, submitted);
     } catch (err) {
-      // The server's message is shown as given (a stale version, a non-working day, a clash with leave, and so on).
-      setFailure({ message: err instanceof ApiError ? (err.fieldErrors.scheduledDate ?? err.message) : 'Something went wrong.' });
-      if (err instanceof ApiError && err.status === 409) onDone();
+      const stillThisDate = (rows.current(item.id) ?? item.scheduledDate ?? '') === submitted;
+      if (err instanceof ApiError && err.status === 409 && !err.fieldErrors.scheduledDate) {
+        // A stale version: the entitlement changed under the Admin. Refresh the list, keep what was typed, and say why.
+        rows.setNote(item.id, { message: 'This entitlement was changed by someone else and the list has been refreshed. Check the date, then save again.', kind: 'info' });
+        rows.refresh();
+      } else if (stillThisDate) {
+        // A refusal the Admin can fix by choosing another date (or a network failure): the date stays, no refresh. (A refusal of a date
+        // they have already replaced is not shown beside the new one.)
+        rows.setNote(item.id, { message: err instanceof ApiError ? (err.fieldErrors.scheduledDate ?? err.message) : 'Something went wrong.', kind: 'error' });
+      }
     } finally {
       setBusy(false);
     }
   }
 
   return (
-    <form onSubmit={save} className="search" aria-label={`Schedule substitute day for ${item.employeeNo} origin ${item.originDate}`} noValidate>
-      <input type="date" aria-label={`Date for ${item.employeeNo} origin ${item.originDate}`} value={date} onChange={(e) => setDate(e.target.value)} />
+    <form onSubmit={save} className="search" aria-label={`Schedule substitute day for ${label}`} noValidate>
+      <input
+        type="date"
+        aria-label={`Date for ${label}`}
+        value={date}
+        min={item.scheduleYear ? `${item.scheduleYear}-01-01` : undefined}
+        max={item.scheduleYear ? `${item.scheduleYear}-12-31` : undefined}
+        aria-invalid={note?.kind === 'error' ? true : undefined}
+        aria-describedby={note ? noteId : undefined}
+        onChange={(e) => {
+          rows.setDraft(item.id, e.target.value);
+          if (note?.kind === 'error') rows.setNote(item.id, null);
+        }}
+      />
       <button type="submit" className="button" disabled={busy}>{item.status === 'SCHEDULED' ? 'Reschedule' : 'Schedule'}</button>
-      {failure && <span role="alert" className="field-error">{failure.message}</span>}
+      {note && <span id={noteId} role={note.kind === 'error' ? 'alert' : 'status'} className={note.kind === 'error' ? 'field-error' : 'muted'}>{note.message}</span>}
     </form>
   );
 }
 
-function Table({ items, canSchedule, showEmployee, onDone }: { items: SubstituteHoliday[]; canSchedule: boolean; showEmployee: boolean; onDone: () => void }) {
+function Table({ items, canSchedule, showEmployee, rows }: { items: SubstituteHoliday[]; canSchedule: boolean; showEmployee: boolean; rows: RowState }) {
   return (
-    <table className="table">
+    <TableRegion><table className="table table--stacked">
       <thead>
         <tr>
           {showEmployee && <th scope="col">Employee</th>}
@@ -53,16 +111,16 @@ function Table({ items, canSchedule, showEmployee, onDone }: { items: Substitute
       <tbody>
         {items.map((s) => (
           <tr key={s.id}>
-            {showEmployee && <td>{s.employeeNo} {s.employeeName}</td>}
-            <td>{s.originDate}</td>
-            <td>{s.leaveStartDate}{s.leaveEndDate !== s.leaveStartDate ? ` to ${s.leaveEndDate}` : ''}</td>
-            <td><span className="badge">{statusLabel[s.status] ?? s.status}</span></td>
-            <td>{s.scheduledDate ?? '—'}</td>
-            {canSchedule && <td><ScheduleRow key={`${s.id}-${s.version}`} item={s} onDone={onDone} /></td>}
+            {showEmployee && <td data-label="Employee">{s.employeeNo} {s.employeeName}</td>}
+            <td data-label="Holiday on leave">{s.originDate}</td>
+            <td data-label="Leave">{s.leaveStartDate}{s.leaveEndDate !== s.leaveStartDate ? ` to ${s.leaveEndDate}` : ''}</td>
+            <td data-label="Status"><span className={`badge ${statusTone(s.status)}`}>{statusLabel[s.status] ?? s.status}</span></td>
+            <td data-label="Substitute day">{s.scheduledDate ?? '—'}</td>
+            {canSchedule && <td data-label="Schedule"><ScheduleRow item={s} rows={rows} /></td>}
           </tr>
         ))}
       </tbody>
-    </table>
+    </table></TableRegion>
   );
 }
 
@@ -80,6 +138,34 @@ export function SubstituteDaysPage() {
     all.reload();
     own.reload();
   };
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [notes, setNotes] = useState<Record<string, Note>>({});
+  const latest = useRef<Record<string, string>>({});
+  const rows: RowState = {
+    drafts,
+    notes,
+    setDraft: (id, value) => {
+      latest.current = { ...latest.current, [id]: value };
+      setDrafts((d) => ({ ...d, [id]: value }));
+    },
+    current: (id) => latest.current[id],
+    setNote: (id, note) => setNotes((n) => {
+      const next = { ...n };
+      if (note) next[id] = note; else delete next[id];
+      return next;
+    }),
+    saved: (id, submitted) => {
+      if ((latest.current[id] ?? submitted) === submitted) {
+        const next = { ...latest.current };
+        delete next[id];
+        latest.current = next;
+        setDrafts((d) => { const n = { ...d }; delete n[id]; return n; });
+        setNotes((n) => { const next2 = { ...n }; delete next2[id]; return next2; });
+      }
+      reloadAll();
+    },
+    refresh: reloadAll,
+  };
 
   return (
     <section>
@@ -95,7 +181,7 @@ export function SubstituteDaysPage() {
           {!all.loading && all.error != null && <ErrorState error={all.error} onRetry={all.reload} />}
           {!all.loading && !all.error && all.data && (all.data.length === 0
             ? <Empty>No substitute-day entitlements.</Empty>
-            : <Table items={all.data} canSchedule={user?.role === 'ADMIN'} showEmployee onDone={reloadAll} />)}
+            : <Table items={all.data} canSchedule={user?.role === 'ADMIN'} showEmployee rows={rows} />)}
         </section>
       )}
       {hasOwn && (
@@ -105,7 +191,7 @@ export function SubstituteDaysPage() {
           {!own.loading && own.error != null && <ErrorState error={own.error} onRetry={own.reload} />}
           {!own.loading && !own.error && own.data && (own.data.length === 0
             ? <Empty>You have no substitute-day entitlements.</Empty>
-            : <Table items={own.data} canSchedule={false} showEmployee={false} onDone={reloadAll} />)}
+            : <Table items={own.data} canSchedule={false} showEmployee={false} rows={rows} />)}
         </section>
       )}
     </section>

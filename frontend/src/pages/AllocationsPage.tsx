@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { ApiError, api } from '../api';
-import { Empty, ErrorState, Field, Loading, roleLabel, useLoad } from '../components';
+import { Empty, ErrorState, Field, Loading, TableRegion, roleLabel, useLoad } from '../components';
 import type { AllocationHistoryEntry, AllocationRow } from '../types';
 
 /** Admin: assign or change each person's yearly annual-leave entitlement (reason required, history kept). */
@@ -70,18 +70,18 @@ export function AllocationsPage() {
       {!loading && error != null && <ErrorState error={error} onRetry={reload} />}
       {!loading && !error && data && data.length === 0 && <Empty>No employees yet.</Empty>}
       {!loading && !error && data && data.length > 0 && (
-        <table className="table">
+        <TableRegion><table className="table table--stacked">
           <thead>
             <tr><th>Employee</th><th>Entitlement</th><th>Approved / used</th><th>Pending / reserved</th><th>Available</th><th /></tr>
           </thead>
           <tbody>
             {data.map((r) => (
               <tr key={r.employeeId}>
-                <td>{r.employeeName}<br /><small className="muted">{r.employeeNo} · {roleLabel[r.role]}</small></td>
-                <td>{r.balance.allocated ? r.balance.entitlement : 'Not assigned'}</td>
-                <td>{r.balance.used}</td>
-                <td>{r.balance.reserved}</td>
-                <td>{r.balance.available}</td>
+                <td data-label="Employee">{r.employeeName}<br /><small className="muted">{r.employeeNo} · {roleLabel[r.role]}</small></td>
+                <td data-label="Entitlement">{r.balance.allocated ? r.balance.entitlement : 'Not assigned'}</td>
+                <td data-label="Approved / used">{r.balance.used}</td>
+                <td data-label="Pending / reserved">{r.balance.reserved}</td>
+                <td data-label="Available">{r.balance.available}</td>
                 <td>
                   <div className="actions">
                     <button type="button" className="button" onClick={() => open(r)}>
@@ -95,7 +95,7 @@ export function AllocationsPage() {
               </tr>
             ))}
           </tbody>
-        </table>
+        </table></TableRegion>
       )}
 
       {target && (
@@ -118,19 +118,19 @@ export function AllocationsPage() {
       {history && (
         <div className="card">
           <h2>History: {history.row.employeeName}, {year}</h2>
-          <table className="table">
+          <TableRegion><table className="table table--stacked">
             <thead><tr><th>When</th><th>Change</th><th>Reason</th><th>By</th></tr></thead>
             <tbody>
               {history.entries.map((h) => (
                 <tr key={h.id}>
-                  <td>{new Date(h.changedAt).toLocaleString('en-MY')}</td>
-                  <td>{h.previousDays == null ? 'Assigned' : `${h.previousDays} →`} {h.newDays}</td>
-                  <td>{h.reason}</td>
-                  <td>{h.changedByName ?? '—'}</td>
+                  <td data-label="When">{new Date(h.changedAt).toLocaleString('en-MY')}</td>
+                  <td data-label="Change">{h.previousDays == null ? 'Assigned' : `${h.previousDays} →`} {h.newDays}</td>
+                  <td data-label="Reason">{h.reason}</td>
+                  <td data-label="By">{h.changedByName ?? '—'}</td>
                 </tr>
               ))}
             </tbody>
-          </table>
+          </table></TableRegion>
           <button type="button" className="button" onClick={() => setHistory(null)}>Close history</button>
         </div>
       )}

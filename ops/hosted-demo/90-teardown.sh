@@ -75,13 +75,24 @@ esac
 say "2. Cognito: domain, branding, app client, user, pool"
 POOL="${COGNITO_POOL_ID:-$(awsr cognito-idp list-user-pools --max-results 60 --query "UserPools[?Name=='$NAME'].Id | [0]" --output text 2>/dev/null | tr -d '\r')}"
 if [ -z "$POOL" ] || [ "$POOL" = None ]; then echo "gone  no Cognito pool"; else
-  [ -z "${COGNITO_DOMAIN_PREFIX:-}" ] || try "domain $COGNITO_DOMAIN_PREFIX" awsr cognito-idp delete-user-pool-domain --user-pool-id "$POOL" --domain "$COGNITO_DOMAIN_PREFIX" || true
+  # A pool cannot be deleted while a domain is attached. If the prefix was never recorded (the launch stopped between creating the domain and writing it down), ask Cognito which domain
+  # is attached to THIS pool and delete that one. Only a plain prefix is acted on; a value that is not one is reported and the pool is left for a person to look at.
+  DOM="${COGNITO_DOMAIN_PREFIX:-}"; POOL_DELETABLE=1
+  if [ -z "$DOM" ]; then
+    DOM="$(awsr cognito-idp describe-user-pool --user-pool-id "$POOL" --query UserPool.Domain --output text 2>/dev/null | tr -d '\r')" || DOM=""
+    [ "$DOM" != None ] || DOM=""
+    if [ -n "$DOM" ] && ! [[ "$DOM" =~ ^[a-z0-9-]{1,63}$ ]]; then echo "FAIL  the pool has a domain that is not a plain prefix; delete it by hand, then re-run"; ERRS=$((ERRS+1)); DOM=""; POOL_DELETABLE=0
+    elif [ -n "$DOM" ]; then echo "      the domain prefix was not recorded; found $DOM attached to the pool"; fi
+  fi
+  if [ -n "$DOM" ]; then try "domain $DOM" awsr cognito-idp delete-user-pool-domain --user-pool-id "$POOL" --domain "$DOM" || POOL_DELETABLE=0; fi
   [ -z "${COGNITO_BRANDING_ID:-}" ] || try "managed login branding" awsr cognito-idp delete-managed-login-branding --user-pool-id "$POOL" --managed-login-branding-id "$COGNITO_BRANDING_ID" || true
   [ -z "${COGNITO_CLIENT_ID:-}" ] || try "app client" awsr cognito-idp delete-user-pool-client --user-pool-id "$POOL" --client-id "$COGNITO_CLIENT_ID" || true
-  [ -z "${COGNITO_USER_NAME:-}" ] || try "user $COGNITO_USER_NAME" awsr cognito-idp admin-delete-user --user-pool-id "$POOL" --username "$COGNITO_USER_NAME" || true
-  [ -z "${COGNITO_OFFICER_USER:-}" ] || try "user $COGNITO_OFFICER_USER" awsr cognito-idp admin-delete-user --user-pool-id "$POOL" --username "$COGNITO_OFFICER_USER" || true
+  # In an email-sign-in run the stable identifier (sub) was recorded and is what the admin call takes; the email is only the browser sign-in name. Default runs use the username.
+  [ -z "${COGNITO_USER_NAME:-}" ] || try "user $COGNITO_USER_NAME" awsr cognito-idp admin-delete-user --user-pool-id "$POOL" --username "${COGNITO_USER_SUB:-$COGNITO_USER_NAME}" || true
+  [ -z "${COGNITO_OFFICER_USER:-}" ] || try "user $COGNITO_OFFICER_USER" awsr cognito-idp admin-delete-user --user-pool-id "$POOL" --username "${COGNITO_OFFICER_USER_SUB:-$COGNITO_OFFICER_USER}" || true
   [ -z "${COGNITO_EMPLOYEE_USER:-}" ] || try "user $COGNITO_EMPLOYEE_USER" awsr cognito-idp admin-delete-user --user-pool-id "$POOL" --username "$COGNITO_EMPLOYEE_USER" || true
-  try "user pool $POOL" awsr cognito-idp delete-user-pool --user-pool-id "$POOL" || true
+  if [ "$POOL_DELETABLE" = 1 ]; then try "user pool $POOL" awsr cognito-idp delete-user-pool --user-pool-id "$POOL" || true
+  else echo "skip  user pool $POOL (a domain is still attached; fix the FAIL line above and re-run)"; fi
 fi
 
 # 3. the host, its address and the data volume ------------------------------------------------------------------------------------------------
@@ -118,6 +129,7 @@ try "remove role from profile" awsr iam remove-role-from-instance-profile --inst
 try "delete instance profile $PROFILE_NAME" awsr iam delete-instance-profile --instance-profile-name "$PROFILE_NAME" || true
 try "detach SSM policy" awsr iam detach-role-policy --role-name "$ROLE_NAME" --policy-arn arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore || true
 try "delete inline policy" awsr iam delete-role-policy --role-name "$ROLE_NAME" --policy-name "$NAME-inline" || true
+try "delete invitation policy" awsr iam delete-role-policy --role-name "$ROLE_NAME" --policy-name "$INVITE_POLICY_NAME" || true   # by derived name: also after a partial launch, whether or not it was recorded
 try "delete role $ROLE_NAME" awsr iam delete-role --role-name "$ROLE_NAME" || true
 
 say "8. network"

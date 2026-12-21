@@ -31,17 +31,23 @@ import tools.jackson.databind.json.JsonMapper;
  * stuck calls cannot pile up). Nothing about the request or the reply is logged here.
  */
 public class BedrockExplanationProvider implements ExplanationProvider {
-    static final String SYSTEM = "You help explain a monthly payslip. You do not write an explanation. You only choose which approved statement "
-            + "types apply and which evidence ids support each. Use only the statement types and evidence ids in the input. Every statement must "
-            + "include its headline evidence: total.gross for GROSS_PAY_COMPOSITION, total.deductions for DEDUCTIONS_COMPOSITION, total.net for "
-            + "NET_PAY_SUMMARY. Reply with JSON only, exactly in this shape, with no other text: "
-            + "{\"choices\":[{\"type\":\"NET_PAY_SUMMARY\",\"evidenceIds\":[\"total.net\"]}]}";
-    static final String ACCEPTED_LABEL = "AI-assisted explanation — an Amazon Bedrock model chose which saved figures to show. "
+    static final String SYSTEM = "You help decide the order of the points in a monthly payslip explanation. You do not write an explanation and you are "
+            + "given no amounts. The input lists the statement types that apply to this payslip and the fixed evidence ids each may cite. Choose the "
+            + "types the reader most needs, most important first, using only the types and evidence ids in the input. Every choice must include its "
+            + "headline evidence id: " + headlines() + ". Reply with JSON only, exactly in this shape, with no other text: "
+            + "{\"choices\":[{\"type\":\"BASIC_PAY_DERIVATION\",\"evidenceIds\":[\"earn.basicPayable\"]}]}";
+    static final String ACCEPTED_LABEL = "AI-assisted explanation — an Amazon Bedrock model chose which points to show first. "
             + "The wording, amounts and links come from your saved payslip, not from the model.";
     static final String FALLBACK_LABEL = "Saved breakdown — an Amazon Bedrock explanation was attempted but not used.";
     private static final int MAX_CHOICES = PayslipExplanationService.MAX_STATEMENTS;
     private static final int MAX_IDS = PayslipExplanationService.MAX_EVIDENCE_PER_STATEMENT;
     private static final int MAX_TEXT = 64;
+
+    private static String headlines() {
+        StringBuilder b = new StringBuilder();
+        PayslipInsights.EVIDENCE.forEach((type, ids) -> b.append(b.length() == 0 ? "" : ", ").append(ids.get(0)).append(" for ").append(type));
+        return b.toString();
+    }
 
     private final BedrockExplanationClient client;
     private final long timeoutMillis;
@@ -155,7 +161,13 @@ public class BedrockExplanationProvider implements ExplanationProvider {
         m.put("wageMonth", input.wageMonth());
         m.put("statementTypes", input.statementTypes().stream().sorted().toList());
         List<Map<String, String>> evidence = new ArrayList<>();
-        for (Evidence e : input.evidence()) evidence.add(Map.of("id", e.id(), "code", e.code(), "amount", e.amount()));
+        for (Evidence e : input.evidence()) {
+            Map<String, String> item = new LinkedHashMap<>();
+            item.put("id", e.id());
+            item.put("code", e.code());
+            if (e.amount() != null) item.put("amount", e.amount());       // the explanation insights send ids only: no figure leaves the server
+            evidence.add(item);
+        }
         evidence.sort(Comparator.comparing(x -> x.get("id")));
         m.put("evidence", evidence);
         try {

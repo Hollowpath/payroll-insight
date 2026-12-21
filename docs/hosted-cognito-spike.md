@@ -26,7 +26,7 @@ prefix domain with managed login v2 and its branding, one synthetic user. No res
 
 ## Recorded run (2026-12-03)
 
-Account `407295216425`, region `ap-southeast-1`, Chrome 158.0.8127.89 (headless, `playwright-core` 1.65.2), Windows 11. The final run
+The owner's AWS account (number removed from this published page), region `ap-southeast-1`, Chrome 158.0.8127.89 (headless, `playwright-core` 1.65.2), Windows 11. The final run
 executed **20 of 20 checks, all passed**. Earlier runs the same day failed only on test-harness problems (below) and were each torn down.
 
 | Check | Result |
@@ -35,7 +35,7 @@ executed **20 of 20 checks, all passed**. Earlier runs the same day failed only 
 | BT-1.1 Backend authorize request | Sent `code_challenge_method=S256` (43-char challenge), `response_type=code`, `scope` with `openid`, state and nonce, the exact redirect URI; no secret or verifier in the URL; real managed-login page shown |
 | BT-1.2 Sign-in and first API call | Callback (started from the Cognito domain, cross-site) carried the Lax `__Host-hrp_tx` binder and no session cookie; first same-origin call `/api/auth/me` carried the Strict session cookie and no Authorization header; role ADMIN |
 | BT-1.2b Token request and ID token | Exactly one token request; the real ID token passed validation against real discovery and JWKS (a session was issued). **Cognito issued a refresh token; the backend revoked it and Cognito confirmed (1 attempt, 1 confirmed)** |
-| BT-1.3 Cookies and leakage | `__Host-hrp_session`: Secure, HttpOnly, SameSite=Strict, Path=/, host-only, about 900 s; binder cleared; `XSRF-TOKEN` Secure and readable; nothing in storage or the address bar; no code, token or cookie value in any history entry; app-origin entries have no query or fragment; stored hashes are 64-hex only |
+| BT-1.3 Cookies and leakage | `__Host-hrp_session`: Secure, HttpOnly, SameSite=Strict, Path=/, host-only, about 900 s (this was the spike-time lifetime; since then the cookie lasts the 8-hour absolute limit and the server ends the session 30 minutes after the last activity); binder cleared; `XSRF-TOKEN` Secure and readable; nothing in storage or the address bar; no code, token or cookie value in any history entry; app-origin entries have no query or fragment; stored hashes are 64-hex only |
 | BT-1.4 CSRF | No header: 403 `csrf-refused`; foreign Origin with a valid cookie and token: 403; the SPA's normal write: 201 |
 | BT-1.5 Reload and replay | Reload stayed signed in with no new sign-in; replaying the consumed callback URL gave the generic failure page, the session cookie was unchanged, still 1 session and 1 token request |
 | BT-1.6 Logout | `prompt=none` before logout returned a code (provider session live); Sign out was a CSRF-protected POST, followed the Cognito `/logout`, returned to `/login` with the cookie cleared; `prompt=none` after logout returned `error=login_required`; the copied cookie from a clean client got 401 on `/api/auth/me` and on `GET /api/employees`; the session row was revoked with reason `LOGOUT` |
