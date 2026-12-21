@@ -14,7 +14,9 @@ import { createHash, X509Certificate } from 'node:crypto';
 
 /** https.request options trusting only `certPath` and verifying `hostName` (the name the app is served under). */
 export function trustOnly(certPath, hostName) {
-  return { ca: readFileSync(certPath), servername: hostName };
+  // rejectUnauthorized is set explicitly, so a caller's NODE_TLS_REJECT_UNAUTHORIZED=0 cannot switch verification off for these requests.
+  // checkServerIdentity is left at Node's default, which checks the certificate against `servername`.
+  return { ca: readFileSync(certPath), servername: hostName, rejectUnauthorized: true };
 }
 
 /** base64 SHA-256 of the certificate's SubjectPublicKeyInfo: the pin Chrome's flag expects. */

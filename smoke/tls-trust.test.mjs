@@ -68,6 +68,28 @@ const get = (port, extra, host) => new Promise((resolve) => {
   q.end();
 });
 
+test('trustOnly sets rejectUnauthorized true, even with NODE_TLS_REJECT_UNAUTHORIZED=0 in the environment', { skip: !hasOpenssl && 'openssl not on PATH' }, () => {
+  // A child process with the insecure setting: a different certificate must still be refused.
+  const dir = mkdtempSync(path.join(tmpdir(), 'smoke-tls-'));
+  try {
+    makeCert(dir, 'trusted', 'DNS:app.localhost');
+    makeCert(dir, 'other', 'DNS:app.localhost');
+    const script = `
+      import https from 'node:https'; import { readFileSync } from 'node:fs'; import { trustOnly } from ${JSON.stringify(new URL('./tls-trust.mjs', import.meta.url).href)};
+      const d = ${JSON.stringify(dir)};
+      const s = https.createServer({ key: readFileSync(d + '/other.key'), cert: readFileSync(d + '/other.pem') }, (q, a) => a.end('ok'));
+      s.listen(8485, '127.0.0.1', () => {
+        const q = https.request({ host: '127.0.0.1', port: 8485, path: '/', ...trustOnly(d + '/trusted.pem', 'app.localhost') }, (r) => { r.resume(); console.log('OK'); s.close(); });
+        q.on('error', (e) => { console.log('ERR ' + e.code); s.close(); }); q.end();
+      });`;
+    const r = spawnSync(process.execPath, ['--input-type=module', '-e', script], { encoding: 'utf8', env: { ...process.env, NODE_TLS_REJECT_UNAUTHORIZED: '0' } });
+    assert.equal(r.stdout.trim(), 'ERR DEPTH_ZERO_SELF_SIGNED_CERT', r.stderr);
+    assert.equal(trustOnly(path.join(dir, 'trusted.pem'), 'y').rejectUnauthorized, true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('trustOnly: the generated certificate and its name pass; another certificate or another name fail', { skip: !hasOpenssl && 'openssl not on PATH' }, async () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'smoke-tls-'));
   const servers = [];

@@ -12,6 +12,13 @@ const BINDER = '__Host-hrp_tx';
 const XSRF = 'XSRF-TOKEN';
 const CSRF_TYPE = 'urn:hrpayroll:problem:csrf-refused';
 
+/** Signs out through the account menu: Sign out lives inside it and is only in the page once the menu is open (wide screens). */
+export async function signOut(page) {
+  const out = page.getByRole('button', { name: 'Sign out' });
+  if (!(await out.isVisible().catch(() => false))) await page.getByRole('button', { name: /account menu/i }).click();
+  await out.click();
+}
+
 export async function runChecks({ browserPath, control, app, idp, launchArgs = [], trustedCert }) {
   if (!trustedCert) throw new Error('runChecks needs trustedCert: the path of the generated test certificate (certificate validation is never switched off)');
   if (app) APP = app;
@@ -114,12 +121,12 @@ export async function runChecks({ browserPath, control, app, idp, launchArgs = [
       return attrs.join('; ');
     });
 
-    await check('session cookie attributes in the browser jar (__Host-, Secure, HttpOnly, Strict, Path=/, host-only, ~15 min)', async () => {
+    await check('session cookie attributes in the browser jar (__Host-, Secure, HttpOnly, Strict, Path=/, host-only, ~8 h)', async () => {
       const c = await cookieNamed(context, SESSION);
       expect(c, 'session cookie present');
       const lifetime = c.expires - Date.now() / 1000;
       expect(c.secure && c.httpOnly && c.sameSite === 'Strict' && c.path === '/' && c.domain === new URL(APP).hostname, `flags=${JSON.stringify({ secure: c.secure, httpOnly: c.httpOnly, sameSite: c.sameSite, path: c.path, domain: c.domain })}`);
-      expect(lifetime > 600 && lifetime <= 900, `lifetime=${Math.round(lifetime)}s`);
+      expect(lifetime > 28700 && lifetime <= 28800, `lifetime=${Math.round(lifetime)}s`);
       const x = await cookieNamed(context, XSRF);
       sensitive.add(c.value);
       if (x) sensitive.add(x.value);
@@ -235,7 +242,7 @@ export async function runChecks({ browserPath, control, app, idp, launchArgs = [
     await check('logout: CSRF-protected POST, then the provider logout, then back signed out', async () => {
       const logoutReq = page.waitForRequest((r) => new URL(r.url()).pathname === '/api/auth/logout');
       const providerLogout = page.waitForRequest((r) => r.url().startsWith(`${IDP}/logout`));
-      await page.getByRole('button', { name: 'Sign out' }).click();
+      await signOut(page);
       const req = await logoutReq;
       const headers = await req.allHeaders();
       expect(req.method() === 'POST' && typeof headers['x-xsrf-token'] === 'string' && headers['x-xsrf-token'].length > 10, 'POST with X-XSRF-TOKEN');

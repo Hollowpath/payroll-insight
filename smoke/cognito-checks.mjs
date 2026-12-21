@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs';
 import crypto from 'node:crypto';
 import https from 'node:https';
 import { chromeTrustArg, trustOnly } from './tls-trust.mjs';
+import { signOut } from './checks.mjs';
 
 const APP = 'https://app.localhost:8443';
 const CALLBACK_PATH = '/api/auth/hosted/callback';
@@ -215,7 +216,7 @@ export async function runSpike({ browserPath, control, creds, cfg, trustedCert }
       expect(s, 'session cookie present');
       expect(s.secure && s.httpOnly && s.sameSite === 'Strict' && s.path === '/' && s.domain === 'app.localhost', `flags=${JSON.stringify({ secure: s.secure, httpOnly: s.httpOnly, sameSite: s.sameSite, path: s.path, domain: s.domain })}`);
       const life = s.expires - Date.now() / 1000;
-      expect(life > 600 && life <= 900, `lifetime=${Math.round(life)}s`);
+      expect(life > 28700 && life <= 28800, `lifetime=${Math.round(life)}s`);
       expect((await cookieNamed(A.context, BINDER)) === undefined, 'binder cookie is gone');
       const x = await cookieNamed(A.context, XSRF);
       expect(x && x.secure && !x.httpOnly && x.sameSite === 'Strict', 'XSRF-TOKEN flags');
@@ -292,7 +293,7 @@ export async function runSpike({ browserPath, control, creds, cfg, trustedCert }
       await A.page.goto(`${APP}/employees`);
       await nav(A.page).waitFor({ timeout: 20000 });
       const logoutReq = A.page.waitForRequest((r) => new URL(r.url()).pathname === '/api/auth/logout');
-      await A.page.getByRole('button', { name: 'Sign out' }).click();
+      await signOut(A.page);
       const req = await logoutReq;
       const h = await req.allHeaders();
       expect(req.method() === 'POST' && (h['x-xsrf-token'] ?? '').length > 10, 'POST with X-XSRF-TOKEN');
