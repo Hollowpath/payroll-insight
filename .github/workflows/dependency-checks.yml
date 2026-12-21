@@ -1,0 +1,61 @@
+name: Dependency checks
+
+# Two different questions, so two jobs and no overlap with Dependabot (which opens update pull requests, see .github/dependabot.yml):
+#  - dependency-review: does THIS pull request add a dependency with a known high or critical vulnerability? (GitHub's own action; pull requests only)
+#  - osv-scan: does the whole current dependency set (frontend lockfile, backend pom.xml with its resolved tree) have a known vulnerability? OSV-Scanner reads
+#    the OSV database, which also covers advisories published later, so it also runs weekly. Both found nothing when added, so both block.
+# dependency-review needs the repository's dependency graph (on by default for public repositories); this workflow does not change repository settings.
+on:
+  push:
+    branches: [main]
+    paths: ["backend/pom.xml", "frontend/package.json", "frontend/package-lock.json", ".github/workflows/dependency-checks.yml"]
+  pull_request:
+    paths: ["backend/pom.xml", "frontend/package.json", "frontend/package-lock.json", ".github/workflows/dependency-checks.yml"]
+  schedule:
+    - cron: "41 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dependency-checks-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  dependency-review:
+    name: Dependency review (pull requests)
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # No pull-request comment (that would need pull-requests: write); the result is in the job summary and the check status.
+      - name: Review the dependency changes
+        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          fail-on-severity: high
+          comment-summary-in-pr: never
+          license-check: false
+
+  osv-scan:
+    name: OSV-Scanner (frontend lockfile and backend pom)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Exit code 1 = a known vulnerability (fails the job); other codes are scanner or network errors and also fail it. The pom is resolved through Maven Central.
+      - name: Scan
+        run: |
+          set -eu
+          docker run --rm -v "$PWD:/repo:ro" -w /repo \
+            ghcr.io/google/osv-scanner@sha256:ac5adadd5ad1bedcb2b09b68f7955084237754dbcc2cb77220fdb05d3d71cb7e \
+            scan source -L frontend/package-lock.json -L backend/pom.xml

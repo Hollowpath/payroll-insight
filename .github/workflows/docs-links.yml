@@ -1,0 +1,39 @@
+name: Documentation links
+
+# lychee, from a tool image pinned by digest. Every relative link and #anchor between the repository's Markdown files must exist. Offline (no network), fast, and clean
+# when added, so it blocks. This workflow's status badge therefore means only "the documentation's own links are intact".
+# External (http/https) links are checked separately in docs-external-links.yml, so a transient network error there cannot turn this badge red.
+on:
+  push:
+    branches: [main]
+    paths: ["**/*.md", ".github/workflows/docs-links.yml"]
+  pull_request:
+    paths: ["**/*.md", ".github/workflows/docs-links.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docs-links-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  relative-links:
+    name: Relative links and anchors
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check
+        run: |
+          set -eu
+          files=$(git ls-files '*.md')
+          # shellcheck disable=SC2086
+          docker run --rm -v "$PWD:/repo:ro" -w /repo \
+            lycheeverse/lychee@sha256:e2d19e57cf6ab037026f20b8e449a1f30d9d7f81eef4194763aab2eab20bd28d \
+            --offline --include-fragments --no-progress $files

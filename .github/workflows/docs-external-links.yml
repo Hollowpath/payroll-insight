@@ -1,0 +1,42 @@
+name: Documentation external links
+
+# Weekly and manual only; never on a pull request or push. Sites go down, rate limit and time out, so a red run here is a prompt to look, not a regression in the
+# repository. It is a separate workflow so that docs-links.yml (the relative-link check and its badge) never turns red for a transient network error. The result stays
+# visible: the findings are written to the run's job summary, and a failing run appears in the Actions tab and notifies the person who last changed this schedule.
+# localhost and loopback examples in the docs are excluded; 403 and 429 are accepted as "the site is there but blocks bots". Not a required status check.
+on:
+  schedule:
+    - cron: "29 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docs-external-links-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  external-links:
+    name: External links (weekly)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check
+        run: |
+          set -eu
+          files=$(git ls-files '*.md')
+          status=0
+          # shellcheck disable=SC2086
+          docker run --rm -v "$PWD:/repo:ro" -w /repo \
+            lycheeverse/lychee@sha256:e2d19e57cf6ab037026f20b8e449a1f30d9d7f81eef4194763aab2eab20bd28d \
+            --no-progress --format markdown --max-concurrency 8 --timeout 20 --max-retries 2 --accept '200..=299,403,429' \
+            --exclude '^https?://(localhost|127\.0\.0\.1)(:|/|$)' $files > "$RUNNER_TEMP/external-links.md" || status=$?
+          cat "$RUNNER_TEMP/external-links.md"
+          { echo "## External link check"; echo; cat "$RUNNER_TEMP/external-links.md"; } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"

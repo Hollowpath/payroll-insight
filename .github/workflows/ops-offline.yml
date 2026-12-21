@@ -1,0 +1,104 @@
+name: Operational scripts (offline)
+
+# The offline test suites for the hosted-demo and RDS rehearsal scripts. They use stand-ins for the AWS CLI and curl, make NO AWS call, need no credentials and
+# change nothing outside a temporary directory. Runs only when something the suites read changes: the scripts and docs they guard, the hosted-auth code, the
+# V22 migration, the stylesheet colours the Cognito branding is compared with, the callback listener in smoke/, the Dockerfiles and compose files, or this workflow.
+# The path list comes from the files the suites actually open (ops/ tests, $ROOT and ../../ references); extend it when a suite starts reading a new file.
+# A path-filtered workflow is absent on pull requests that touch none of these paths, so it must NOT be a required status check (see .github/CI-CHECKS.md).
+on:
+  push:
+    branches: [main]
+    paths:
+      - "ops/**"
+      - "docs/**"
+      - "hosted/**"
+      - "smoke/**"
+      - "docker-compose*.yml"
+      - ".env*.example"
+      - "backend/Dockerfile"
+      - "frontend/Dockerfile"
+      - "backend/src/main/java/com/portfolio/hrpayroll/hostedauth/**"
+      - "backend/src/main/resources/db/migration/**"
+      - "frontend/src/styles.css"
+      - ".github/workflows/ops-offline.yml"
+  pull_request:
+    paths:
+      - "ops/**"
+      - "docs/**"
+      - "hosted/**"
+      - "smoke/**"
+      - "docker-compose*.yml"
+      - ".env*.example"
+      - "backend/Dockerfile"
+      - "frontend/Dockerfile"
+      - "backend/src/main/java/com/portfolio/hrpayroll/hostedauth/**"
+      - "backend/src/main/resources/db/migration/**"
+      - "frontend/src/styles.css"
+      - ".github/workflows/ops-offline.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ops-offline-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  offline-suites:
+    name: Hosted-demo and RDS rehearsal offline suites
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The local-CA suite compiles the application's real HostedEndpointPolicy with javac (Java 21, as the backend job uses).
+      - name: Set up Java
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      # The verification-harness suite runs the harness's loopback sign-in listener (smoke/cognito-callback.mjs) with Node, as the frontend job does.
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+
+      # Several suites call `python`; the runner image provides python3 only, so link it (openssl, jq and Docker are on the image; no package is installed).
+      - name: Provide python
+        run: |
+          set -eu
+          if ! command -v python >/dev/null 2>&1; then
+            mkdir -p "$HOME/.local/bin"
+            ln -s "$(command -v python3)" "$HOME/.local/bin/python"
+            echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          fi
+
+      # The pg_stat_statements suites start a disposable PostgreSQL 16 and, by design, never pull: without the image they print "SKIP" and exit 0. Pull it here
+      # (the official image, the same tag the compose files and the tests use) so those database tests cannot be skipped on a fresh runner.
+      - name: Pull the PostgreSQL image the database tests need
+        run: |
+          set -eu
+          docker pull postgres:16-alpine
+          docker image inspect postgres:16-alpine --format '{{.Id}}'
+
+      # Syntax of every script, then the hosted-demo suites (account lifecycle, verification harness, branding, local CA, launch and teardown, and the others)
+      # and the rehearsal create-order, readiness and pg_stat_statements suites.
+      # Each suite prints a trailing "SKIP: Docker..." line when it could not run its database or Compose checks. With the image pulled that must not happen, so any
+      # such line fails the step (an intentional skip, e.g. PowerShell on Linux, prints elsewhere and is not matched).
+      - name: Hosted-demo suites
+        run: |
+          set -eu -o pipefail
+          bash ops/hosted-demo/tests/run-all.sh </dev/null | tee "$RUNNER_TEMP/hosted-demo.log"
+          if grep -nE '^SKIP: [Dd]ocker' "$RUNNER_TEMP/hosted-demo.log"; then echo "::error::a Docker-dependent suite was skipped"; exit 1; fi
+
+      # Also covers what the step above does not: the setting probe and the network verifier's carriage-return handling.
+      - name: RDS rehearsal suites
+        run: |
+          set -eu -o pipefail
+          bash ops/rds-rehearsal/tests/run-all.sh </dev/null | tee "$RUNNER_TEMP/rds.log"
+          if grep -nE '^SKIP: [Dd]ocker' "$RUNNER_TEMP/rds.log"; then echo "::error::a Docker-dependent suite was skipped"; exit 1; fi

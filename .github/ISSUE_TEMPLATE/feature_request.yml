@@ -1,0 +1,26 @@
+name: Feature or documentation request
+description: Suggest an improvement within the demonstration's scope
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This is a synthetic-data demonstration for a supported 2026 Malaysian profile, not certified payroll software.
+        Please read the README's "Scope and limits" first. Requests that need real data or payment execution are out of scope.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem would this solve?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What would you like to see?
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Sources or evidence
+      description: For payroll rules or statutory values, cite the source document.

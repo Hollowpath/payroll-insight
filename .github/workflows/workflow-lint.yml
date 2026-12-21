@@ -1,0 +1,59 @@
+name: Workflow lint and security
+
+# actionlint (workflow syntax, expressions, embedded shell) and zizmor (workflow security audits). Both run from tool images pinned by digest, the same way
+# the Gitleaks and Semgrep jobs in ci.yml do, so no third-party action is added. They run only when a workflow changes, and weekly because zizmor's online
+# audits read GitHub's advisory data, which can flag an already-pinned action later. Both were clean on the workflows at the time they were added; both block.
+on:
+  push:
+    branches: [main]
+    paths: [".github/workflows/**"]
+  pull_request:
+    paths: [".github/workflows/**"]
+  schedule:
+    - cron: "17 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: workflow-lint-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  actionlint:
+    name: actionlint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Lint the workflows
+        run: |
+          set -eu
+          docker run --rm -v "$PWD:/repo:ro" -w /repo \
+            rhysd/actionlint@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 -color
+
+  zizmor:
+    name: zizmor
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Online mode (the job's read-only token) enables the audits that ask GitHub about action references and known-vulnerable actions.
+      # Only .github/workflows is scanned: dependabot.yml is deliberately left alone (its cooldown suggestions are a policy choice, see the pull request notes).
+      - name: Audit the workflows
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          docker run --rm -e GH_TOKEN -v "$PWD:/repo:ro" -w /repo \
+            ghcr.io/zizmorcore/zizmor@sha256:ecd3ffe6158de1322e05a044ed43749bee12b1dccb7e1a7859bc6ac4b2a1c516 \
+            --no-progress --format plain .github/workflows
