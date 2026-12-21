@@ -1,18 +1,14 @@
 # Architecture
 
-What exists today (payroll baseline: migrations V1 to V14, merged into `main` on 2026-11-16 by pull requests #7 and #8). The payroll components below are
-built; the planned AWS and AI components are **not** built and are not described as present. Everything is local and synthetic-data
-only, for a supported 2026 profile, and is not certified payroll software or legal or statutory assurance.
+What is built today: the HR and payroll application (Flyway migrations V1 to V27), an optional hosted mode with Amazon Cognito, and an optional Amazon Bedrock adapter for "Explain my pay", both off by default. Everything runs locally with synthetic data, for a supported 2026 profile only. There is **no standing AWS deployment**; what has been observed on AWS is in [aws-and-ai-evidence.md](aws-and-ai-evidence.md). This is not certified payroll software or legal or statutory assurance.
 
 ## Overview
-- **Backend:** Java 21, Spring Boot 4.1 (Spring Framework 7, Spring Security 7, Hibernate 7, Jackson 3), stateless bearer tokens, Spring
-  Data JPA plus `JdbcClient` for the leave module, Flyway 12 (migrations only, never on the runtime classpath), springdoc 3.2 OpenAPI
+- **Backend:** Java 21, Spring Boot 4.2 (Spring Framework 7, Spring Security 7, Hibernate 7, Jackson 3; the versions in `backend/pom.xml` are authoritative), stateless bearer tokens in local mode and a server-side session cookie in hosted mode, Spring
+  Data JPA plus `JdbcClient` for the leave module, Flyway (migrations only, never on the runtime classpath), springdoc OpenAPI
   (local profile).
-- **Frontend:** React 19 and TypeScript (pinned to 6.0.x, see [engineering-readiness](engineering-readiness.md)), Vite, React
-  Router. The access token lives only in memory (lost on reload); Vite proxies `/api` to the backend.
-- **Database:** PostgreSQL 16 (Docker Compose, loopback only). Tests use the same image through Testcontainers. The ordinary local
-  database and the separate demo database `hrpayroll_demo` are distinct; the demo database had V1 to V14 applied when last observed (the script applies any pending migrations), and the
-  ordinary owner database was last observed (2026-11-16) at V1 to V4 only, migrated by the owner with the owner-only, unpublished `scripts\migrate.ps1`.
+- **Frontend:** React 19 and TypeScript (pinned to 6.0.x, see [engineering-readiness](engineering-readiness.md)), Vite, Tailwind CSS 4 and React
+  Router, with one design system for all three roles in light and dark themes. In local mode the access token lives only in memory (lost on reload); Vite proxies `/api` to the backend.
+- **Database:** PostgreSQL 16 (Docker Compose, loopback only). Tests use the same image through Testcontainers. The demo plan runs only against a database named exactly `hrpayroll_demo`; the ordinary database is never seeded by it.
 - **PDF and fonts:** Apache PDFBox 3 with the bundled Noto Sans Regular and Bold (SIL OFL 1.1), embedded as subsets
   ([third-party notices](third-party-notices.md)).
 
@@ -27,20 +23,98 @@ declarations into per-employee month inputs), `run` (runs, revisions, readiness,
 missed-window rule), `web` (payroll views and the employee payslip endpoints) and `document` (glossary registry, document service
 and worker, local document store, PDF renderer, fonts).
 
+## Diagrams
+
+### Components
+```mermaid
+flowchart LR
+    subgraph Browser
+        SPA["React SPA<br/>(Admin, Payroll Officer, Employee)"]
+    end
+    subgraph Backend["Spring Boot backend"]
+        SEC["Security: roles checked in URL rules<br/>and method security on every request"]
+        MOD["Modules: employee, leave, overtime,<br/>payroll (calc, run, source), audit, notification"]
+        DOC["Document worker<br/>(payslip PDFs, off by default)"]
+        EXP["Explanation service and worker<br/>(deterministic insights; optional model)"]
+        STAT["Statutory rule catalogue<br/>(CSV tables, checksum-verified at startup)"]
+    end
+    DB[("PostgreSQL 16<br/>restricted runtime role")]
+    FS[("Private local<br/>document store")]
+    COG["Amazon Cognito<br/>(hosted mode only)"]
+    BR["Amazon Bedrock and SQS<br/>(optional, off by default)"]
+    SPA -->|"/api, bearer token (local)<br/>or session cookie + CSRF (hosted)"| SEC
+    SEC --> MOD
+    MOD --> STAT
+    MOD --> DB
+    DOC --> DB
+    DOC --> FS
+    EXP --> DB
+    EXP -.->|"chooses the order of points; receives no amounts"| BR
+    SEC -.->|"OIDC sign-in"| COG
+```
+The runtime role cannot migrate, alter the schema or change audit rows; migrations run separately as the database owner. Solid arrows are always present; dotted arrows exist only when the optional integration is switched on.
+
+### Payroll run lifecycle
+```mermaid
+stateDiagram-v2
+    state "Blocked (BLOCKED_UNSUPPORTED)" as Blocked
+    [*] --> Draft: Officer prepares the month, earlier months Paid
+    Draft --> Draft: Officer calculates, new immutable revision
+    Draft --> Submitted: Officer submits after both declarations
+    Submitted --> Draft: Admin sends back with a reason
+    Submitted --> Approved: Admin approves the exact reviewed revision
+    Approved --> Draft: Admin reopens with a reason
+    Approved --> Paid: Admin records the external payment
+    Draft --> Blocked: payment window missed
+    Submitted --> Blocked: payment window missed
+    Approved --> Blocked: payment window missed
+    Paid --> [*]
+```
+Submission opens at 18:00 Asia/Kuala_Lumpur on the final scheduled working day of the wage month. Only the Officer submits, and only the Admin approves, reopens or records payment, so no one approves their own submission. A Paid month is never rewritten, and a Submitted, Approved or Paid month locks the leave, overtime, calendar and employee changes that feed it. Nothing executes a payment or writes a bank file.
+
+### Explain my pay
+```mermaid
+sequenceDiagram
+    participant E as Employee
+    participant API as Backend
+    participant DB as PostgreSQL
+    participant W as Explanation worker (optional)
+    participant M as Bedrock model (optional)
+    E->>API: GET explanation for own Paid payslip
+    API->>DB: read the saved payslip result
+    API-->>E: server-written points from saved figures, with evidence links
+    opt AI-assisted explanation enabled
+        E->>API: POST request (queued once per run and employee)
+        W->>DB: claim the job under a lease
+        W->>M: point types and evidence ids only (no amounts)
+        M-->>W: which existing points to show first
+        W->>DB: store the validated choice (or a fallback)
+    end
+```
+The server writes every word and number; a model, when enabled, only orders existing points. Details: [bedrock-explanations.md](bedrock-explanations.md).
+
 ## Authentication and authorization
 - Local profile only: HS256 tokens (15 minutes; hosted sessions are separate: 30 minutes idle, 8 hours absolute, see [hosted-runbook.md](hosted-runbook.md#session-lifetime)) signed with a locally generated secret. Any other Spring profile refuses to start.
 - The role is re-read from the database on every request; the token carries no authority.
 - Roles are enforced on the server twice: URL rules in `SecurityConfig` and `@PreAuthorize` on controllers. Responses are
   role-specific projections: the Payroll Officer receives a masked identity number and no contact details or date of birth.
-- **Hosted authentication is implemented and verified in isolated tests; a standing deployment is pending** (one temporary smoke test reached Admin sign-in over HTTPS: see `docs/hosted-demo-runbook.md`, section 17). A second mode (profile `hosted`) uses a
+- **Hosted authentication** is built and was exercised in a temporary AWS rehearsal on 2026-12-20, where all three roles signed in and the account lifecycle was used ([record](deployment-verification-2026-12-20.md)); it is **not a standing deployment**, and later changes to it (session limits, for example) were verified locally only. A second mode (profile `hosted`) uses a
   confidential OIDC client (Amazon Cognito), an opaque server-side session cookie (ends after 30 minutes without activity or 8 hours after sign-in, whichever comes first; activity never moves the 8-hour end), a CSRF token, and
   explicit `(issuer, subject)` identity links. Exactly one mode starts; hosted has no local password, bearer, seeding or demo path.
   The first Admin and Officer link come from a one-shot operator command, and a one-shot cleanup command (dedicated `hrpayroll_maint`
   role, 24-hour retention) removes finished sessions and transactions while keeping links and audit rows. It has run against
-  PostgreSQL with a local provider stub and, in two disposable spikes, a real Cognito pool; nothing is deployed. See
-  `docs/hosted-runbook.md` and `planning/HOSTED_AUTH_DESIGN.md`.
-- Not implemented: login throttling, MFA, a deployed identity provider, replacement or recovery of the Admin or Officer link
+  PostgreSQL with a local provider stub, in disposable real-Cognito runs and in that rehearsal; nothing is deployed. See
+  [hosted-runbook.md](hosted-runbook.md) and [hosted-account-lifecycle-contract.md](hosted-account-lifecycle-contract.md).
+- Not implemented: login throttling, MFA, a standing identity-provider deployment, and replacement or recovery of the Admin or Officer link
   (pending the owner's recovery decision).
+
+## Roles and permissions
+| Role | Can do |
+|---|---|
+| Admin (exactly one, management-only) | Create/edit employees, salary history, holidays and their classification, mark a calendar year Complete or reopen it, company payroll settings and the one-time forfeiture-policy declaration, declare occupational classifications, yearly leave entitlements (reason required), decide the Payroll Officer's leave and overtime; in payroll: declare that no unsupported wage items apply, send back, approve, reopen, and record the external payment. Cannot submit overtime or payroll |
+| Payroll Officer (exactly one, also an employee) | Masked read-only employee directory, decide Employees' leave and overtime, own leave and overtime; in payroll: prepare and calculate runs, declare the month-end inputs, submit a run for approval, see readiness, revisions and breakdowns; own payslips. Cannot approve or record payment |
+| Employee | Own profile (including own classification), own leave balance and requests, own overtime entries, own Paid-month payslips and PDF, own notifications |
+
 
 ## Database roles and migrations
 - The **owner** creates the restricted role (`db/provisioning/runtime_role.sql`) and runs Flyway (`db/migration`). The running
@@ -120,7 +194,7 @@ documents, document jobs), V14 (release of glossary `PSG-2026-01`).
   modelled; an employee outside the profile blocks readiness rather than being estimated. Employer contributions are shown for
   information only and are not deducted.
 - **Statutory rules:** EPF, SOCSO (before and after the SKBBK phase), EIS and the PCB table are classpath CSV resources with recorded
-  source checks and a `statutory_rule_versions` row each; startup validates them. They have not been reviewed by an authority.
+  source checks and a `statutory_rule_versions` row each; startup validates them against their SHA-256. They have not been reviewed by an authority. Sources, checksums and limits: [statutory-data.md](statutory-data.md).
 - **Runs and revisions:** the Payroll Officer prepares a Draft run for a month (earlier months must be Paid first) and calculates it
   into a new immutable revision with a canonical checksum; earlier revisions are kept and can be compared. Recalculation clears
   the declarations. Lifecycle calls carry an `Idempotency-Key` and replay the stored response.
@@ -129,7 +203,7 @@ documents, document jobs), V14 (release of glossary `PSG-2026-01`).
   The Officer declares the month-end inputs and the Admin declares no unsupported wage items; the Officer submits (from 18:00 on
   the final scheduled working day, inside the wage month); the Admin approves the exact reviewed revision (creating the
   wage-register record), may send back or reopen with a reason, and records the actual payment date of the **external** payment.
-  A month whose payment window is missed is blocked (D-81). Nothing executes a payment or writes a bank file.
+  A month whose payment window (the wage month itself) is missed becomes `BLOCKED_UNSUPPORTED`, with no actions available. Nothing executes a payment or writes a bank file.
 - **Notifications:** transactional in-app notifications (the Admin on submission; the Officer on send-back, approval, reopening and
   payment; Employees when a payslip is available), written in the same transaction as the event.
 - **Payslips:** a payslip document row is created PENDING in the payment transaction. The durable document worker (off by default;
@@ -145,12 +219,15 @@ documents, document jobs), V14 (release of glossary `PSG-2026-01`).
 - **Clocks:** a business clock (offsettable in the local profile only, for demonstrations) decides payroll dates and cut-offs; an
   operational clock (always real) is used for leases, backoff and file ages.
 - **Synthetic demonstration:** `seed` holds the payroll fixture seeder, the demo plan and a calendar reconciler; the plan and
-  reconciler refuse any database whose live `current_database()` is not exactly `hrpayroll_demo`. The owner-only, unpublished `scripts/demo-db.ps1` creates and
-  runs that database; it never touches the ordinary one.
+  reconciler refuse any database whose live `current_database()` is not exactly `hrpayroll_demo`. A reproducible two-month demonstration on that database is in [demo-walkthrough.md](demo-walkthrough.md).
+
+## Explanations and audit history
+- **Explain my pay** (read-only): the server writes the explanation from the saved payslip result, with or without a model, including day counts, how basic pay was worked out, overtime, contribution wages, PCB inputs and the change from the previous Paid month. Points are included only when their arithmetic reconciles, and none states a cause. The optional Bedrock adapter only chooses the order of existing points. See [bedrock-explanations.md](bedrock-explanations.md).
+- **Audit history:** `audit_event` is append-only. The Admin's employee page lists recent audit entries for that employee and refreshes after every change made on the page (declarations, salary, classification and the other employee mutations).
 
 ## Not built
-AWS infrastructure and deployment, infrastructure as code, an application container image, AI features, payment execution and bank
-files, outbound email, a deployed hosted identity provider (the hosted mode itself is built; see above), MFA, login throttling, an in-app audit viewer,
+AWS infrastructure as code and a standing deployment (container images and owner-run AWS scripts exist but are not a deployment), payment execution and bank
+files, outbound email from the application, MFA, login throttling, a company-wide audit viewer,
 payroll beyond the supported 2026 profile (other years, rest-day and public-holiday work, allowances and other wage items,
 statutory returns and forms), independent translation or legal review of the glossary, fonts for scripts other than Latin, Greek and
-Cyrillic, and any accessibility, load or backup/restore verification.
+Cyrillic, and screen-reader, load or backup/restore verification.

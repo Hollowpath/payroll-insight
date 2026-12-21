@@ -4,6 +4,8 @@ Assessed 2026-11-09, updated after the Spring Boot 4.1.2 migration (see "Current
 Method and limits are at the end. "Vendor" severity is the maintainer's own rating; "DB" is the severity the advisory database
 (OSV/GitHub) shows. Aliases (CVE, GHSA, `BIT-` ids) are merged under one row.
 
+> **Update (2026-12-21).** The backend now builds on Spring Boot 4.2.0 (Spring Framework 7.1). The tables and version numbers below record the 2026-11-09 assessment at Spring Boot 4.1.2 and were not re-derived by hand. Current dependency scanning is automated: the Dependency checks workflow runs OSV-Scanner over the backend dependency tree and the frontend lockfile and succeeded on `main` on 2026-12-21 ([repository-security.md](repository-security.md)); the frontend lockfile also audits clean (see the next section).
+
 ## Current status (after migrating to Spring Boot 4.1.2)
 Re-resolved backend: 164 Maven artifacts, all scopes. Re-queried against OSV.dev together with the 228-package npm lockfile: **0 backend advisories**, 1 npm advisory (`minimatch`, below). Boot-managed versions now resolve to Spring Framework 7.0.10, Spring Security 7.1.2, Tomcat 11.0.27 (latest 11.0.x), Jackson 3.1.7 and 2.21.7, PostgreSQL JDBC 42.7.14, commons-lang3 3.20.0, log4j 2.25.5, commons-compress 1.28.0 (test), Hibernate 7.4.13, Flyway 12.4.0. Every fixed version named in the table below is met or exceeded (including Spring Framework 7.0.9, so no paid 6.2 support is needed). No version override is retained. The Tomcat 11 security page was checked for the 11.0.x line: 11.0.27 is the newest release listed.
 
