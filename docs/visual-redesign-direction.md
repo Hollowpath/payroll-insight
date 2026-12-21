@@ -1,4 +1,8 @@
-# Payroll Insight: visual redesign direction (for review before implementation)
+# Payroll Insight: visual redesign direction (historical: approved and implemented)
+
+> **Historical record.** This direction was approved and implemented locally, then polished (scrollable table regions, holiday locks, session banner placement, explanation cards). It was written before implementation, so details differ from the finished interface; the current interface is shown in the [README screenshots](../README.md#screenshots). Not deployed to AWS. Codex's findings were merged during implementation.
+
+Original text follows.
 
 Evidence: `payroll-insight-visual-qa-2026-12-20/REPORT.md` (13 findings, 162 page captures). Codex's findings were not supplied with the request; they are to be merged into section 6.
 

@@ -1,6 +1,8 @@
 # Proposal: functional fixes from the 2026-12-20 AWS rehearsal
 
-Status: **proposal for Codex's review. Nothing is implemented, deployed or pushed.** Source of the findings: rows 2, 3, 4, 6 and the owner's
+> **Historical record.** This proposal was approved and implemented locally in the commits following `a537288` on `fix/rehearsal-application` (verified locally, not deployed to AWS). Read it for the reasoning; the current behaviour is described in the [README](../README.md), [hosted-runbook.md](hosted-runbook.md#session-lifetime) and [bedrock-explanations.md](bedrock-explanations.md). Where it differs (for example the 5-minute warning window and the richer statement set), the code and those documents win.
+
+Status when written: **proposal for Codex's review. Nothing was implemented, deployed or pushed.** Source of the findings: rows 2, 3, 4, 6 and the owner's
 explanation finding in [deployment-verification-2026-12-20.md](deployment-verification-2026-12-20.md). The visual redesign is out of scope.
 Everything below was read from the code at `14a4c11`; no AWS or Cognito call was made, so Cognito behaviour in section 4 is **unverified** and says so.
 

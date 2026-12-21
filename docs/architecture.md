@@ -28,7 +28,7 @@ missed-window rule), `web` (payroll views and the employee payslip endpoints) an
 and worker, local document store, PDF renderer, fonts).
 
 ## Authentication and authorization
-- Local profile only: HS256 tokens (15 minutes) signed with a locally generated secret. Any other Spring profile refuses to start.
+- Local profile only: HS256 tokens (15 minutes; hosted sessions are separate: 30 minutes idle, 8 hours absolute, see [hosted-runbook.md](hosted-runbook.md#session-lifetime)) signed with a locally generated secret. Any other Spring profile refuses to start.
 - The role is re-read from the database on every request; the token carries no authority.
 - Roles are enforced on the server twice: URL rules in `SecurityConfig` and `@PreAuthorize` on controllers. Responses are
   role-specific projections: the Payroll Officer receives a masked identity number and no contact details or date of birth.
