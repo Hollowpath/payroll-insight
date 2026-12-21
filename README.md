@@ -1,11 +1,51 @@
 # Payroll Insight
 
+> A synthetic-data HR and payroll demonstration for a supported 2026 Malaysian profile: monthly payroll with immutable, checksummed revisions, role-based access, bilingual payslips and a read-only "Explain my pay" that never invents a cause.
+
 [![CI](https://github.com/Hollowpath/payroll-insight/actions/workflows/ci.yml/badge.svg)](https://github.com/Hollowpath/payroll-insight/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Java 21](https://img.shields.io/badge/Java-21-orange.svg)](backend/pom.xml)
+[![Spring Boot 4](https://img.shields.io/badge/Spring%20Boot-4-6db33f.svg)](backend/pom.xml)
+[![React 19 + TypeScript](https://img.shields.io/badge/React%2019-TypeScript-3178c6.svg)](frontend/package.json)
+[![PostgreSQL 16](https://img.shields.io/badge/PostgreSQL-16-336791.svg)](docker-compose.yml)
+[![Synthetic data only](https://img.shields.io/badge/data-synthetic%20only-lightgrey.svg)](#scope-and-limits)
 [![XERJ Corpus Hub contributor](https://hub.xerj.org/contributors/Hollowpath/badge.svg)](https://hub.xerj.org/contributors/Hollowpath)
+
+[Screenshots](#screenshots) · [Quick start](#try-the-central-flow) · [What is verified, and how](#what-is-verified-and-how) · [Engineering decisions](#engineering-decisions-a-reviewer-can-inspect) · [Scope and limits](#scope-and-limits) · [Documentation](#documentation) · [Contributing](CONTRIBUTING.md)
 
 Payroll Insight is a local, synthetic-data HR and payroll demonstration for a supported 2026 Malaysian profile. A Payroll Officer prepares and calculates a monthly run, the Admin approves it and records the external payment, and each employee then sees their own payslip and can ask **Explain my pay**: a read-only explanation whose wording, amounts and links come from the saved payslip, never from a model. Besides the totals it explains day counts, how basic pay was worked out, overtime, what contributions were based on, PCB inputs and the change from the previous Paid month, without ever stating a cause. The Officer and Admin can also compare two paid months and see what changed, company-wide and per employee. Calculations come from versioned statutory rules and are kept as immutable, checksummed revisions.
 
 **This is a demonstration, not certified payroll software, and it must not hold real data** (see [Scope and limits](#scope-and-limits)).
+
+## What is verified, and how
+
+| Area | Status |
+|---|---|
+| Automated tests | Backend 1,003 tests and frontend 320 tests passed locally (revision `704e870`, 2026-12-21); GitHub CI runs the same checks on pull requests and `main`: see the badge above and the [Actions page](https://github.com/Hollowpath/payroll-insight/actions). Details and limits: [Tests and checks](#tests-and-checks), [docs/testing.md](docs/testing.md). |
+| Temporary AWS rehearsal | One owner-run rehearsal on 2026-12-20 of revision `963c5d0` with synthetic data, then torn down. Later application changes (session limits, redesign, richer explanations and others) were **verified locally only** and have not run on AWS. See [AWS and AI status](#aws-and-ai-status) and the [rehearsal record](docs/deployment-verification-2026-12-20.md). |
+| Not deployed | There is no standing deployment, and nothing here is production software. |
+| Not verified | Backup restore, load and production-scale behaviour, screen-reader accessibility, billing for the AWS runs, and real Cognito behaviour for the later changes. |
+
+Release notes: [v0.1.0](docs/release-notes/v0.1.0.md).
+
+## Tech stack
+Java 21 and Spring Boot 4 (REST, Spring Security, Flyway migrations), PostgreSQL 16 with a restricted runtime role, React 19 with TypeScript, Vite and Tailwind CSS 4, Vitest, Testcontainers, Docker Compose for local services, and optional, off-by-default AWS integrations (Cognito sign-in, Amazon Bedrock and SQS). Structure: [docs/architecture.md](docs/architecture.md).
+
+## Screenshots
+
+Local synthetic demo screenshots from the completed redesign (captured 20 and 21 December 2026 from the running local application on the separate `hrpayroll_demo` database, Payroll Insight design system, light and dark themes). They are not from AWS and contain only synthetic names and figures. Earlier screenshots of the pre-redesign interface were removed.
+
+![Explain my pay for February 2026 at desktop width in light mode: a Net pay RM 3430.35 summary with a +RM 85.30 change from 2026-01 and a Compare the two months link, then cards titled How your gross pay is made up, What was deducted, Your net pay, Working days and leave, What your contributions were based on, Your monthly tax deduction (PCB), Compared with the previous month and What each deduction is, each with one View in payslip link and an expandable list of saved figures, then saved earnings and deductions.](docs/screenshots/explain-my-pay-desktop-light.png)
+
+**Explain my pay** at desktop width for the employee's February payslip. Net pay and the month-over-month change lead; each card has a descriptive heading, one link to the payslip and a collapsed list of the saved figures behind it. This capture shows a **legacy saved AI-assisted result** (the banner labels it AI-assisted; its three composition cards for gross pay, deductions and net pay are the stored model-chosen statements) displayed **alongside the newer deterministic insights** the server now writes from the saved payslip (working days, contributions, PCB, month comparison and the deduction glossary). The screenshot made and verified no AWS request. A model may only choose which points to show first, and the server renders every amount and link.
+
+![The same Explain my pay page on a 390px-wide screen in dark mode: net pay and the change from 2026-01 in a summary panel, then the same cards stacked in one column.](docs/screenshots/explain-my-pay-mobile-dark.png)
+
+The same page (the same legacy saved AI result with the newer insights) on a phone-width screen in dark mode: one column, the same order and the same wording.
+
+![The company payroll comparison for February against January at desktop width in light mode: a large +RM 48.50 company net-pay change, the two runs, company totals, and a per-employee table with record links.](docs/screenshots/company-comparison-desktop-light.png)
+
+The Payroll Officer's and Admin's February-versus-January comparison: the company net-pay change leads, then the two runs, the totals and the employees matched by employee ID. This capture is from 20 December 2026, before the table-scroll polish of 21 December.
 
 ## Try the central flow
 
@@ -32,22 +72,6 @@ The document worker is off by default, so a payslip PDF shows "being prepared".
 - *Not asserted by any test:* the exact figures in steps 2 to 5 are what the local demo database showed on the dates recorded in [docs/browser-flows.md](docs/browser-flows.md#recorded-manual-browser-runs); they are observations, not test results.
 - *Asserted by tests:* the comparison arithmetic and wording (`RunChangeComparisonTest`, `PayslipChangeComparisonTest`), the comparison screen's controls and totals (`frontend/src/PayrollChange.test.tsx`), and the payslip screen (`frontend/src/Payslips.test.tsx`).
 - *Recorded browser run:* on 2026-12-05 the owner opened the Paid January payslip as Synthetic Employee A, chose **Explain my pay**, and found gross RM 3,800.00, deductions RM 454.95 and net RM 3,345.05 matching the payslip and the downloaded bilingual PDF. This is one recorded run, not a full browser test of every flow ([details](docs/browser-flows.md#recorded-manual-browser-runs)).
-
-## Screenshots
-
-Local synthetic demo screenshots from the completed redesign (captured 20 and 21 December 2026 from the running local application on the separate `hrpayroll_demo` database, Payroll Insight design system, light and dark themes). They are not from AWS and contain only synthetic names and figures. Earlier screenshots of the pre-redesign interface were removed.
-
-![Explain my pay for February 2026 at desktop width in light mode: a Net pay RM 3430.35 summary with a +RM 85.30 change from 2026-01 and a Compare the two months link, then cards titled How your gross pay is made up, What was deducted, Your net pay, Working days and leave, What your contributions were based on, Your monthly tax deduction (PCB), Compared with the previous month and What each deduction is, each with one View in payslip link and an expandable list of saved figures, then saved earnings and deductions.](docs/screenshots/explain-my-pay-desktop-light.png)
-
-**Explain my pay** at desktop width for the employee's February payslip. Net pay and the month-over-month change lead; each card has a descriptive heading, one link to the payslip and a collapsed list of the saved figures behind it. This capture shows a **legacy saved AI-assisted result** (the banner labels it AI-assisted; its three composition cards for gross pay, deductions and net pay are the stored model-chosen statements) displayed **alongside the newer deterministic insights** the server now writes from the saved payslip (working days, contributions, PCB, month comparison and the deduction glossary). The screenshot made and verified no AWS request. A model may only choose which points to show first, and the server renders every amount and link.
-
-![The same Explain my pay page on a 390px-wide screen in dark mode: net pay and the change from 2026-01 in a summary panel, then the same cards stacked in one column.](docs/screenshots/explain-my-pay-mobile-dark.png)
-
-The same page (the same legacy saved AI result with the newer insights) on a phone-width screen in dark mode: one column, the same order and the same wording.
-
-![The company payroll comparison for February against January at desktop width in light mode: a large +RM 48.50 company net-pay change, the two runs, company totals, and a per-employee table with record links.](docs/screenshots/company-comparison-desktop-light.png)
-
-The Payroll Officer's and Admin's February-versus-January comparison: the company net-pay change leads, then the two runs, the totals and the employees matched by employee ID. This capture is from 20 December 2026, before the table-scroll polish of 21 December.
 
 ## Engineering decisions a reviewer can inspect
 
@@ -111,12 +135,7 @@ See [docs/engineering-readiness.md](docs/engineering-readiness.md) for scope, ev
   an outside-the-allowed-address connection, production-scale load, and the Bedrock backend diagnostics and budget records.** This is one manual run, not an automated test result.
 - **Tested on AWS versus verified locally since.** Revision `963c5d0` was the one used for the full AWS rehearsal of 2026-12-20; earlier, narrower AWS checks are described above and in the linked records. The later application changes, now integrated locally but not deployed, were verified **locally only**, by automated tests and local browser checks, and none has run on AWS or against real Cognito: the 30-minute idle and 8-hour session limits with their warnings, the substitute-day form keeping its dates and messages, the employee audit history refreshing after every change, the Administrator-reset wording that mentions a second code (Cognito's behaviour is unchanged and still unverified), the richer deterministic payslip explanations and the visual redesign. Hosted-mode screens were checked against a local fixture of sign-in mode and session timing, not a real Cognito session. Dependencies were also updated locally (`npm audit`: 0 vulnerabilities, 2026-12-21).
 
-**Repository status (historical, checked 2026-11-17; superseded for CI results: see [Current checks](#tests-and-checks)).** Pull request #7 (the payroll workflow, merge commit `4421c78`) and pull request #8
-(Maven wrapper line-ending normalisation, merge commit `d4257d8`) were both merged into `main` on 2026-11-16, and GitHub CI passed on
-the final commit of each pull request (an earlier run on #7 failed on a platform-dependent test and was fixed) and on the resulting `main` pushes. The latest `main` CI run (commit `d4257d8`) reported 645 backend tests
-(0 failures, 0 errors, 3 skipped: opt-in demo tools) and 167 frontend tests in 12 files. The owner's ordinary local database is a
-separate matter: as last observed (2026-11-16) it had only migrations V1 to V4 applied; nothing in this documentation or in the
-merge migrated it, and the owner runs an owner-only helper script (`scripts\migrate.ps1`, in the private, unpublished `scripts/` folder) when ready. A fresh clone migrates with [Run locally](#run-locally) step 4.
+**Earlier milestones (historical).** The payroll workflow (pull request #7) and the Maven wrapper line-ending fix (pull request #8) were merged on 2026-11-16, with GitHub CI passing at the time on 645 backend and 167 frontend tests; current figures are in [Tests and checks](#tests-and-checks). Those numbers are history, not the current state.
 
 ## Roles and permissions
 
@@ -268,7 +287,7 @@ worker (enabled for that run only), and one downloaded by its employee and inspe
 evidence of compliance. Which flows can and cannot be demonstrated, and why, is in [docs/browser-flows.md](docs/browser-flows.md).
 
 ## Tests and checks
-**Latest local results (2026-12-21, one Windows machine, not CI, on integrated revision `704e870`, which is ahead of the AWS-rehearsed `963c5d0`):** **at `704e870`:** backend `./mvnw verify` 1,003 tests (0 failures, 0 errors, 3 skipped) and frontend 28 files with 320 tests; **at `3abf439`:** `npm audit` reporting 0 vulnerabilities, followed by a frontend regression run (lint, typecheck, 28 files with 320 tests, production build), all passing. These are point-in-time local figures; the repository's GitHub Actions page holds CI results.
+**Latest local results (2026-12-21, one Windows machine, not CI).** At revision `704e870`: backend `./mvnw verify` 1,003 tests (0 failures, 0 errors, 3 skipped) and frontend 28 files with 320 tests. At `3abf439`: `npm audit` reported 0 vulnerabilities, followed by a frontend regression run (lint, typecheck, 28 files with 320 tests, production build), all passing. These are point-in-time local figures; the repository's GitHub Actions page holds CI results.
 
 ```bash
 (cd backend && sh ./mvnw -B verify)    # Testcontainers starts real PostgreSQL; Docker must be running
@@ -285,10 +304,13 @@ November figures above are history and are not repeated here.** CI also runs, an
 **Two different secret scans.** A *local* Gitleaks scan of the whole Git history (all refs, redacted, 2026-12-11) reported 1 finding, a likely false positive:
 a test-fixture string, not a real credential. The *CI* scan does not repeat that: it covers new commits only. Neither proves the absence of secrets.
 
+## Contributing and licence
+Contributions are welcome within the demonstration's scope; read [CONTRIBUTING.md](CONTRIBUTING.md) first (synthetic data only, no secrets, tests with changes). Report vulnerabilities privately as described in [SECURITY.md](SECURITY.md). Licensed under the [MIT License](LICENSE).
+
 ## Documentation
 [Architecture](docs/architecture.md) · [Configuration](docs/configuration.md) · [Containers](docs/containers.md) · [Testing](docs/testing.md) · [Browser flows](docs/browser-flows.md) ·
 [Third-party notices](docs/third-party-notices.md) ·
 [Engineering readiness](docs/engineering-readiness.md) · [Deployment verification, 2026-12-20](docs/deployment-verification-2026-12-20.md) · [Dependency advisories](docs/dependency-advisories.md) ·
-[Security policy](SECURITY.md)
+[Security policy](SECURITY.md) · [Contributing](CONTRIBUTING.md) · [Release notes v0.1.0](docs/release-notes/v0.1.0.md)
 
 Historical design records, both implemented and kept for their reasoning: [rehearsal fixes proposal](docs/rehearsal-fixes-proposal.md) and [visual redesign direction](docs/visual-redesign-direction.md).

@@ -145,7 +145,7 @@ documents, document jobs), V14 (release of glossary `PSG-2026-01`).
 - **Clocks:** a business clock (offsettable in the local profile only, for demonstrations) decides payroll dates and cut-offs; an
   operational clock (always real) is used for leases, backoff and file ages.
 - **Synthetic demonstration:** `seed` holds the payroll fixture seeder, the demo plan and a calendar reconciler; the plan and
-  reconciler refuse any database whose live `current_database()` is not exactly `hrpayroll_demo`. the owner-only, unpublished `scripts/demo-db.ps1` creates and
+  reconciler refuse any database whose live `current_database()` is not exactly `hrpayroll_demo`. The owner-only, unpublished `scripts/demo-db.ps1` creates and
   runs that database; it never touches the ordinary one.
 
 ## Not built

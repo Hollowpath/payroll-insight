@@ -20,7 +20,7 @@ that is not yours, and do not run denial-of-service or automated high-volume tes
 - The synthetic seed accounts (`@example.invalid`) and the localhost-only development setup described in the README. Passwords
   are generated per machine and are not in the repository.
 - Known limitations listed in [docs/engineering-readiness.md](docs/engineering-readiness.md), including the absence of login
-  throttling, token refresh and a hosted identity provider, and the dependency advisory assessed there.
+  throttling and MFA, the hosted (Cognito) mode never having run as a standing deployment, and the dependency advisories assessed there.
 
 ## What to expect
 Best-effort responses with no guaranteed timeline. Valid reports are fixed on `main` where practical.
