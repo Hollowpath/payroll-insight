@@ -1,0 +1,50 @@
+name: Bug report
+description: Something in the local demonstration does not behave as documented
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use synthetic data only. **Do not include real personal data, passwords, tokens or `.env` contents.**
+        For a security vulnerability, do not open an issue: follow the security policy.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Which role (Admin, Payroll Officer or Employee) and which screens.
+    validations:
+      required: true
+  - type: input
+    id: revision
+    attributes:
+      label: Revision
+      description: Commit hash or release tag you ran.
+    validations:
+      required: true
+  - type: dropdown
+    id: mode
+    attributes:
+      label: How you ran it
+      options:
+        - Local setup from the README
+        - Local container stack
+        - Hosted mode (Cognito)
+        - Automated tests only
+    validations:
+      required: true
+  - type: textarea
+    id: env
+    attributes:
+      label: Environment
+      description: Operating system, Java, Node and browser versions.
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant output
+      description: Logs or screenshots, after removing anything private.
