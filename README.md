@@ -267,7 +267,7 @@ worker (enabled for that run only), and one downloaded by its employee and inspe
 evidence of compliance. Which flows can and cannot be demonstrated, and why, is in [docs/browser-flows.md](docs/browser-flows.md).
 
 ## Tests and checks
-**Latest local results (2026-12-21, one Windows machine, not CI, on integrated revision `704e870`, which is ahead of the AWS-rehearsed `963c5d0`):** backend `./mvnw verify` 1,003 tests (0 failures, 0 errors, 3 skipped), and frontend 28 files with 320 tests, plus lint, typecheck and production build, all passing, and `npm audit` reporting 0 vulnerabilities. These are point-in-time local figures; the repository's GitHub Actions page holds CI results.
+**Latest local results (2026-12-21, one Windows machine, not CI, on integrated revision `704e870`, which is ahead of the AWS-rehearsed `963c5d0`):** **at `704e870`:** backend `./mvnw verify` 1,003 tests (0 failures, 0 errors, 3 skipped) and frontend 28 files with 320 tests; **at `3abf439`:** `npm audit` reporting 0 vulnerabilities, followed by a frontend regression run (lint, typecheck, 28 files with 320 tests, production build), all passing. These are point-in-time local figures; the repository's GitHub Actions page holds CI results.
 
 ```bash
 (cd backend && sh ./mvnw -B verify)    # Testcontainers starts real PostgreSQL; Docker must be running
