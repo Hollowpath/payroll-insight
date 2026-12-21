@@ -129,13 +129,13 @@ The owner repeated the read-only sweep (`95-verify-gone.sh`) on **2026-12-21 at 
 | `95-verify-gone.sh` | **30 PASS, 0 FAIL** |
 | Tagging-index warning | **Still shown**, and it still **listed the deleted Cognito user pool**. This is the same kind of warning as at teardown, now with the pool named (the identifier is not published here). |
 | Direct lookup of that user pool | **Not found**: the pool no longer exists |
-| An additional listing of user pools in the region | **Empty array**: no user pool remains |
+| An additional `list-user-pools` query, filtered by the deleted pool's ID | **Empty array**: that specific pool is absent. The query was not an unfiltered listing, so it says nothing about other pools in the region. |
 
-**What this shows.** The pool named by the warning is gone. Two independent reads agree: the direct lookup returned not found and the region's pool listing was empty. The tagging index is an eventually consistent, derived view, and it was still showing a resource that had been deleted the day before. The warning is therefore treated as a stale index entry and not as a leftover resource.
+**What this shows.** The pool named by the warning is gone. Two independent reads agree: the direct lookup returned not found and the ID-filtered `list-user-pools` query returned an empty array. The tagging index is an eventually consistent, derived view, and it was still showing a resource that had been deleted the day before. The warning is therefore treated as a stale index entry and not as a leftover resource.
 
 **What this does not show.**
 - It does not show that the index has cleared; the stale entry was still listed at the time of the recheck. Whether it later disappears has not been observed.
-- The two corroborating checks cover the Cognito pool the warning named. Other resource types rely on the 30 individual checks, which passed.
+- The two corroborating checks cover only the Cognito pool the warning named. They do not show that the region contains no user pools at all. Other resource types rely on the 30 individual checks, which passed.
 - It is not a billing check.
 
 ## Pending
