@@ -5,6 +5,7 @@ import { chromium } from 'playwright-core';
 import { readFileSync } from 'node:fs';
 import crypto from 'node:crypto';
 import https from 'node:https';
+import { chromeTrustArg, trustOnly } from './tls-trust.mjs';
 
 const APP = 'https://app.localhost:8443';
 const CALLBACK_PATH = '/api/auth/hosted/callback';
@@ -13,7 +14,8 @@ const BINDER = '__Host-hrp_tx';
 const XSRF = 'XSRF-TOKEN';
 const CSRF_TYPE = 'urn:hrpayroll:problem:csrf-refused';
 
-export async function runSpike({ browserPath, control, creds, cfg }) {
+export async function runSpike({ browserPath, control, creds, cfg, trustedCert }) {
+  if (!trustedCert) throw new Error('runSpike needs trustedCert: the path of the generated test certificate (certificate validation is never switched off; this run also talks to real Cognito)');
   const DOMAIN = `https://${cfg.domainHost}`;
   const secretsInMemory = [creds.password, cfg.clientSecret];
   const scrub = (t) => { let s = String(t ?? ''); for (const v of secretsInMemory) if (v) s = s.split(v).join('<redacted>'); return s.replace(/eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_.-]+/g, '<jwt>').replace(/([?&](code|state)=)[^&\s]+/g, '$1<redacted>'); };
@@ -46,7 +48,7 @@ export async function runSpike({ browserPath, control, creds, cfg }) {
 
   /** A request to the backend through nginx's TLS port, without a browser: used for the copied cookie and the concurrent callbacks. */
   const backend = (reqPath, { method = 'GET', headers = {}, cookie = '' } = {}) => new Promise((resolve, reject) => {
-    const req = https.request({ host: '127.0.0.1', port: 8443, path: reqPath, method, rejectUnauthorized: false,
+    const req = https.request({ host: '127.0.0.1', port: 8443, path: reqPath, method, ...trustOnly(trustedCert, 'app.localhost'),
       headers: { Host: 'app.localhost:8443', ...(cookie ? { Cookie: cookie } : {}), ...headers } }, (res) => {
       let body = '';
       res.on('data', (d) => (body += d));
@@ -60,14 +62,14 @@ export async function runSpike({ browserPath, control, creds, cfg }) {
   const sessionSet = (r) => setCookies(r).some((c) => c.startsWith(`${SESSION}=`) && !/^__Host-hrp_session=;/.test(c) && !/max-age=0/i.test(c));
   const jsonOf = (r) => { try { return JSON.parse(r.body); } catch { return {}; } };
 
-  const browser = await chromium.launch({ executablePath: browserPath, headless: true });
+  const browser = await chromium.launch({ executablePath: browserPath, headless: true, args: [chromeTrustArg(trustedCert)] });
   const version = browser.version();
   const meta = { browser: `Chrome ${version} (headless, playwright-core ${JSON.parse(readFileSync(new URL('./node_modules/playwright-core/package.json', import.meta.url), 'utf8')).version})`,
     provider: `Amazon Cognito user pool (${cfg.region}), Essentials plan, managed login v2, confidential app client`,
-    tlsNote: 'self-signed certificate for the app origin; certificate errors ignored by the harness' };
+    tlsNote: 'self-signed certificate for the app origin, trusted by its public-key pin only; Cognito and every other certificate are validated normally' };
 
   const newContext = async () => {
-    const context = await browser.newContext({ ignoreHTTPSErrors: true });
+    const context = await browser.newContext();
     const page = await context.newPage();
     const seen = { api: [], callbacks: [], authorizes: [], tokenHost: [] };
     page.on('request', (req) => {

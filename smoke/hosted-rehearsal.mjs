@@ -13,6 +13,7 @@ import https from 'node:https';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runChecks } from './checks.mjs';
+import { chromeTrustArg, trustOnly } from './tls-trust.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const OUT = path.join(ROOT, '.local', 'hosted-rehearsal');
@@ -21,6 +22,7 @@ const KEEP = process.argv.includes('--keep');
 const PROJECT = 'hrpayroll-hosted-rehearsal';
 const APP = 'https://app.localhost:8443';
 const IDP_HOST = 'idp.rehearsal.test';
+const TRUSTED_CERT = path.join(OUT, 'trust', 'cert.pem');                 // the generated throwaway certificate (app and provider stub names): the only one trusted
 const IDP = `https://${IDP_HOST}:8443`;
 const browserPath = process.env.SMOKE_BROWSER ?? (WIN ? 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe' : '/usr/bin/google-chrome');
 const posix = (p) => p.replaceAll('\\', '/');
@@ -65,8 +67,8 @@ const stubCall = (stubPort) => (p) => new Promise((resolve, reject) => {
   }).on('error', reject);
 });
 
-const appGet = (pathname) => new Promise((resolve, reject) => {          // loopback with the app's Host header, certificate not verified (throwaway)
-  const req = https.request({ host: '127.0.0.1', port: 8443, path: pathname, headers: { Host: 'app.localhost:8443' }, rejectUnauthorized: false }, (res) => {
+const appGet = (pathname) => new Promise((resolve, reject) => {          // loopback with the app's Host header; trusts only the generated certificate and checks it against app.localhost
+  const req = https.request({ host: '127.0.0.1', port: 8443, path: pathname, headers: { Host: 'app.localhost:8443' }, ...trustOnly(TRUSTED_CERT, 'app.localhost') }, (res) => {
     let body = '';
     res.on('data', (d) => (body += d));
     res.on('end', () => resolve({ status: res.statusCode, body, type: res.headers['content-type'] ?? '' }));
@@ -300,7 +302,7 @@ try {
     if (p === '/control/link-officer') return (await operator('link-officer', 'officer')).line.split('result=')[1] ?? '';
     return stubControl(p);
   };
-  const browser = await runChecks({ browserPath, control, app: APP, idp: IDP, launchArgs: [`--host-resolver-rules=MAP ${IDP_HOST} 127.0.0.1`] });
+  const browser = await runChecks({ browserPath, control, app: APP, idp: IDP, launchArgs: [`--host-resolver-rules=MAP ${IDP_HOST} 127.0.0.1`], trustedCert: TRUSTED_CERT });
   for (const r of browser.results) results.push({ ...r, name: `browser: ${r.name}` });
   await check('repeating the Admin provisioning command changed nothing (NO_CHANGE)', async () => {
     expect(adminRepeat === 'NO_CHANGE', `repeat result=${adminRepeat}`);
@@ -369,8 +371,8 @@ try {
   const q = (sql) => compose(['exec', '-T', 'postgres', 'psql', '-U', 'rehearsal_admin', '-d', 'hrpayroll_hosted', '-At', '-c', sql]).out.trim();
   const signInAs = async (role) => {
     await stubControl(`/control/as?role=${role}`);
-    payBrowser ??= await chromium.launch({ executablePath: browserPath, headless: true, args: [`--host-resolver-rules=MAP ${IDP_HOST} 127.0.0.1`] });
-    const context = await payBrowser.newContext({ ignoreHTTPSErrors: true });
+    payBrowser ??= await chromium.launch({ executablePath: browserPath, headless: true, args: [`--host-resolver-rules=MAP ${IDP_HOST} 127.0.0.1`, chromeTrustArg(TRUSTED_CERT)] });
+    const context = await payBrowser.newContext();
     const page = await context.newPage();
     await page.goto(`${APP}/employees`);
     await page.getByRole('button', { name: /continue to sign in/i }).click();

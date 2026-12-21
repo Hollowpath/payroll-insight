@@ -90,6 +90,15 @@ jobs:
       # and the rehearsal create-order, readiness and pg_stat_statements suites.
       # Each suite prints a trailing "SKIP: Docker..." line when it could not run its database or Compose checks. With the image pulled that must not happen, so any
       # such line fails the step (an intentional skip, e.g. PowerShell on Linux, prints elsewhere and is not matched).
+      # The browser smoke harnesses must trust only the certificate they generate and never switch validation off (CodeQL js/disabling-certificate-validation).
+      # `npm ci --ignore-scripts` installs playwright-core only, so the Chrome check runs where Chrome is installed and is skipped otherwise; the static and Node checks always run.
+      - name: Smoke harness TLS trust
+        working-directory: smoke
+        run: |
+          set -eu -o pipefail
+          npm ci --ignore-scripts --no-audit --no-fund
+          node --test tls-trust.test.mjs
+
       - name: Hosted-demo suites
         run: |
           set -eu -o pipefail

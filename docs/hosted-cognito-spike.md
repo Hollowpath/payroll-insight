@@ -89,5 +89,7 @@ secret words and held none.
 
 ## Limits
 
-Certificate errors are ignored for the self-signed local app origin; headless Chrome only; `return_path` is not passed, so a protected
+Certificate errors were ignored for the self-signed local app origin when the spike ran (original wording; see the update below); headless Chrome only; `return_path` is not passed, so a protected
 route is not restored after sign-in; one synthetic user and the Singapore region only.
+
+> **Update 2026-12-21:** the harness no longer ignores certificate errors. It trusts only its own generated certificate (by public-key pin in Chrome, as the only CA for Node requests), and every other certificate, including Cognito's, is validated normally. The recorded live spike ran with the earlier behaviour. The changed harness has not been run against real Cognito.

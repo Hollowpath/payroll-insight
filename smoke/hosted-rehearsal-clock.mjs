@@ -10,6 +10,7 @@ import { chromium } from 'playwright-core';
 import { chmodSync, copyFileSync, createWriteStream, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
+import { chromeTrustArg, trustOnly } from './tls-trust.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -22,6 +23,7 @@ const KEEP = process.argv.includes('--keep');
 const PROJECT = 'hrpayroll-rehearsal-clock';
 const APP_HOST = 'app.rehearsal.test';                    // a reserved name: the rehearsal clock's origin gate
 const IDP_HOST = 'idp.rehearsal.test';
+const TRUSTED_CERT = path.join(OUT, 'trust', 'cert.pem');                 // the generated throwaway certificate (app and provider stub names): the only one trusted
 const APP = `https://${APP_HOST}:8443`;
 const IDP = `https://${IDP_HOST}:8443`;
 const RUN_ID = `rehearsal-pkg-${randomBytes(3).toString('hex')}`;
@@ -64,7 +66,7 @@ const stubCall = (stubPort) => (p) => new Promise((resolve, reject) => {
   }).on('error', reject);
 });
 const appGet = (pathname) => new Promise((resolve, reject) => {
-  const req = https.request({ host: '127.0.0.1', port: 8443, path: pathname, headers: { Host: `${APP_HOST}:8443` }, rejectUnauthorized: false }, (res) => {
+  const req = https.request({ host: '127.0.0.1', port: 8443, path: pathname, headers: { Host: `${APP_HOST}:8443` }, ...trustOnly(TRUSTED_CERT, APP_HOST) }, (res) => {
     let body = '';
     res.on('data', (d) => (body += d));
     res.on('end', () => resolve({ status: res.statusCode, body }));
@@ -250,10 +252,10 @@ try {
   });
 
   step('sign in through the proxy (Chrome and the provider stub)');
-  browser = await chromium.launch({ executablePath: browserPath, headless: true, args: [`--host-resolver-rules=MAP ${IDP_HOST} 127.0.0.1, MAP ${APP_HOST} 127.0.0.1`] });
+  browser = await chromium.launch({ executablePath: browserPath, headless: true, args: [`--host-resolver-rules=MAP ${IDP_HOST} 127.0.0.1, MAP ${APP_HOST} 127.0.0.1`, chromeTrustArg(TRUSTED_CERT)] });
   const signIn = async (role) => {
     await stubControl(`/control/as?role=${role}`);
-    const context = await browser.newContext({ ignoreHTTPSErrors: true });
+    const context = await browser.newContext();
     const page = await context.newPage();
     await page.goto(`${APP}/employees`);
     await page.getByRole('button', { name: /continue to sign in/i }).click();

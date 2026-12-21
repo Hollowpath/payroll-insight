@@ -62,9 +62,19 @@ paths only; it contains no cookie values, codes, states, tokens or subjects.
 2026-12-03, Chrome 158.0.8127.89 (headless, `playwright-core` 1.65.2), Windows 11, nginx 1.31 unprivileged container: 12 of 12 checks ran and
 passed.
 
+## Re-run after the TLS change (2026-12-21)
+
+The changed `run.mjs` and `checks.mjs` were run locally (Docker, the disposable PostgreSQL, the provider stub and Chrome; no AWS and no credentials), and the same run was repeated on the unmodified code for comparison. **Both runs behave identically and neither completes:**
+
+- The first ten checks ran with the same results in both: nine passed, including the sign-in round trip, the cookie attributes at login start, `SameSite=Strict`, CSRF and the Officer link. The harness's health check through nginx also passed, so the generated certificate is accepted by Node with its host name checked, and by Chrome through the pin.
+- **Check 4 fails in both** (session cookie attributes): the cookie lifetime is 28800 s where the check expects about 15 minutes. This predates the TLS change and is not fixed here.
+- **The run then stops in both** at the logout check, which waits for a request after clicking "Sign out" and times out (`checks.mjs`). The check no longer matches the redesigned page or the button's behaviour; the cause was not investigated.
+
+So the recorded 12 of 12 above no longer reproduces on this code, with or without the TLS change. Checks after the logout step (the copied-cookie probes and later ones) did not run in either case, and `hosted-rehearsal.mjs`, `hosted-rehearsal-clock.mjs` and the Cognito spike were not run after the change (the spike needs real Cognito). Their TLS handling is covered by `tls-trust.test.mjs` and a syntax check only.
+
 ## Limits
 
-- Certificate errors are ignored by the harness (self-signed certificate).
+- **TLS trust (changed 2026-12-21).** Earlier versions of every harness switched certificate validation off (`rejectUnauthorized: false`, `ignoreHTTPSErrors: true`), including the recorded run above. Each harness now trusts only the throwaway certificate it generates (`smoke/tls-trust.mjs`): Node requests use it as their only CA and verify the host name; Chrome gets `--ignore-certificate-errors-spki-list` for that certificate's public key, so any other certificate is refused. Chrome's pin does not check the host name for that one key; the host name is checked on the Node side. `smoke/tls-trust.test.mjs` guards this (`node --test smoke/tls-trust.test.mjs`, also run in CI). The recorded run predates the change; whether the whole smoke run still passes is stated under "Re-run after the TLS change" below.
 - `return_path` is not passed, so a protected route is not restored after sign-in; the app lands on the default page.
 - In the stub, the `/authorize` redirect chain is started by the app page, so Chrome counts the callback as same-site-initiated and also sends the Strict session cookie there. Check 6 therefore probes a navigation started from the provider site, which is how a real provider page behaves.
 - Headless Chrome only; no Firefox or Safari.

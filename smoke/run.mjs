@@ -8,10 +8,12 @@ import https from 'node:https';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runChecks } from './checks.mjs';
+import { trustOnly } from './tls-trust.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const OUT = path.join(ROOT, '.local', 'smoke');                       // git-ignored: certificates, logs, report
 const WIN = process.platform === 'win32';
+const TRUSTED_CERT = path.join(OUT, 'certs', 'cert.pem');          // the throwaway certificate this run generates; the only one trusted
 const NGINX = 'hrp-smoke-nginx';
 const IMAGE = 'nginxinc/nginx-unprivileged:1.31.7-alpine3.24';
 const browserPath = process.env.SMOKE_BROWSER ?? (WIN ? 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe' : '/usr/bin/google-chrome');
@@ -30,7 +32,7 @@ async function waitFor(fn, what, ms) {
 
 function appGet(pathname) {                                              // health check without DNS: loopback with the right Host
   return new Promise((resolve, reject) => {
-    const req = https.request({ host: '127.0.0.1', port: 8443, path: pathname, headers: { Host: 'app.localhost:8443' }, rejectUnauthorized: false }, (res) => { res.resume(); resolve(res.statusCode); });
+    const req = https.request({ host: '127.0.0.1', port: 8443, path: pathname, headers: { Host: 'app.localhost:8443' }, ...trustOnly(TRUSTED_CERT, 'app.localhost') }, (res) => { res.resume(); resolve(res.statusCode); });
     req.on('error', reject);
     req.end();
   });
@@ -98,7 +100,7 @@ try {
   await waitFor(async () => (await appGet('/api/auth/mode')) === 200, 'nginx -> backend /api/auth/mode', 60000);
 
   step('browser checks');
-  const { meta, results } = await runChecks({ browserPath, control: controlCall(ready.stubPort) });
+  const { meta, results } = await runChecks({ browserPath, control: controlCall(ready.stubPort), trustedCert: TRUSTED_CERT });
   const failed = results.filter((r) => !r.ok);
   writeFileSync(path.join(OUT, 'report.json'), JSON.stringify({ date: new Date().toISOString(), ...meta, results }, null, 2));
   console.log(`\n${results.length - failed.length}/${results.length} checks passed. Browser: ${meta.browser}. Report: .local/smoke/report.json`);

@@ -2,6 +2,7 @@
 // value, an authorization code, a state, a token or a subject.
 import { chromium } from 'playwright-core';
 import { readFileSync } from 'node:fs';
+import { chromeTrustArg } from './tls-trust.mjs';
 
 // Defaults are the two-port local smoke test (docs/hosted-smoke-test.md); the container rehearsal passes its own origins.
 let APP = 'https://app.localhost:8443';
@@ -11,7 +12,8 @@ const BINDER = '__Host-hrp_tx';
 const XSRF = 'XSRF-TOKEN';
 const CSRF_TYPE = 'urn:hrpayroll:problem:csrf-refused';
 
-export async function runChecks({ browserPath, control, app, idp, launchArgs = [] }) {
+export async function runChecks({ browserPath, control, app, idp, launchArgs = [], trustedCert }) {
+  if (!trustedCert) throw new Error('runChecks needs trustedCert: the path of the generated test certificate (certificate validation is never switched off)');
   if (app) APP = app;
   if (idp) IDP = idp;
   const results = [];
@@ -31,13 +33,13 @@ export async function runChecks({ browserPath, control, app, idp, launchArgs = [
   };
   const expect = (cond, message) => { if (!cond) throw new Error(message); };
 
-  const browser = await chromium.launch({ executablePath: browserPath, headless: true, args: launchArgs });
+  const browser = await chromium.launch({ executablePath: browserPath, headless: true, args: [...launchArgs, chromeTrustArg(trustedCert)] });
   const version = browser.version();
-  const meta = { browser: `Chromium-based Chrome ${version} (headless, driven by playwright-core ${JSON.parse(readFileSync(new URL('./node_modules/playwright-core/package.json', import.meta.url), 'utf8')).version})`, tlsNote: 'self-signed certificate; certificate errors ignored by the harness' };
+  const meta = { browser: `Chromium-based Chrome ${version} (headless, driven by playwright-core ${JSON.parse(readFileSync(new URL('./node_modules/playwright-core/package.json', import.meta.url), 'utf8')).version})`, tlsNote: 'self-signed certificate trusted by its public-key pin only (Chrome --ignore-certificate-errors-spki-list); every other certificate is validated normally' };
 
   /** A signed-out browser context that logs the shape of every request (names and paths only). */
   const newContext = async () => {
-    const context = await browser.newContext({ ignoreHTTPSErrors: true });
+    const context = await browser.newContext();
     const page = await context.newPage();
     const seen = { api: [], callbacks: [], authorizes: [], bearer: 0 };
     page.on('request', (req) => {

@@ -144,6 +144,8 @@ Then, by hand, open `https://hr-demo.test/` in Edge or Chrome: it must load with
 5. Browser behaviour on first load: no warning through the Windows store, session cookies set on the `.test` name, Firefox if you use it.
 6. `smoke-system-trust.ps1` was only parsed offline; the `certutil` and hosts commands were never run. Revocation handling of a private-CA leaf with no CRL/OCSP in Schannel is expected to pass and is unverified.
 
+> **Update 2026-12-21 (item 6 above is kept as written):** the revocation expectation was wrong. In the 2026-12-20 rehearsal a Git Bash curl using Schannel could not establish revocation status for the private-CA leaf; `50-smoke.sh` now adds `--ssl-revoke-best-effort` for that case only (section 17 and the ledger). The scripts' Windows-store and hosts steps ran in that rehearsal; items 1 to 5 are covered by the ledger at the top of this page, not by this list.
+
 ## 13. First live run: record and fixes (no identifiers; billing pending)
 **Passed live:** RDS setup, migrations, Admin provisioning, cleanup. **Failed, so the app never started:** the `provision` stage's two fail-closed checks. **AWS teardown: verified by the owner after the run (`95-verify-gone.sh`).** **Billing: pending** (check Cost Explorer a day later; estimate about USD 1.50 for 24 h).
 
