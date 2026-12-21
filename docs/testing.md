@@ -96,7 +96,7 @@ as run in a browser.
 |---|---|---|
 | Locally verified | Commands above run by the owner's tooling on one machine | Full backend verify run locally on 2026-11-16 (643 tests); the frontend total of record is CI's 167 tests (2026-11-16); the last complete local frontend run before the payroll screens was 2026-11-15 (70 tests), and local frontend runs during the payroll steps were focused |
 | Reported browser observations | Chrome observations were reported from a local run with synthetic accounts; no script or recording is in the repository, so it is **not repeatable evidence** | Phase 2 leave flows, the employment-date and entitlement fixes, and the Spring Boot 4 migration smoke test (2026-11-09); the overtime, classification and calendar-status flows (2026-11-15) |
-| GitHub CI | `.github/workflows/ci.yml` | **Verified**: runs on pull requests and `main`; passed for pull requests #7 and #8 and the `main` pushes (see the table above), and all workflows succeeded on `main` at `fa37c51` on 2026-12-21. Repository settings are recorded in [repository-security.md](repository-security.md) |
+| GitHub CI | `.github/workflows/ci.yml` | **Verified**: runs on pull requests and `main`; passed for pull requests #7 and #8 and the `main` pushes (see the table above), and CI, Documentation links, Workflow lint and security, Operational scripts (offline) and CodeQL succeeded on `main` at `b48ed04`, the v0.1.0 tag, on 2026-12-21 (Dependency checks last ran on `fa37c51`, success). Repository settings are recorded in [repository-security.md](repository-security.md) |
 
 ## Explanation evaluation
 `ExplanationEvaluationIT` checks what an employee sees from "Explain my pay" on the synthetic January fixtures: a regular payslip, one with approved
@@ -107,7 +107,7 @@ covered once, in `ExplanationProviderIT`, not repeated. Needs Docker (Testcontai
 `./mvnw test -Dtest=ExplanationEvaluationIT`.
 
 ## Not covered
-No automated browser (end-to-end) suite (the opt-in, owner-run `smoke/` harnesses are not one: not in CI; the local hosted sign-in run is reported as passing 12 of 12 again after the harness was updated on a local branch, but not rerun here, and real Cognito is untested, see [repository-security.md](repository-security.md#what-the-browser-smoke-harnesses-are-and-are-not)), no load tests, no screen-reader or manual accessibility tests, and no mutation checks of the concurrency tests. The
+No automated browser (end-to-end) suite (the opt-in, owner-run `smoke/` harnesses are not one: not in CI; the local hosted sign-in run is reported as passing 12 of 12 again after the harness update now in `main`, but not rerun for this documentation, and real Cognito is untested, see [repository-security.md](repository-security.md#what-the-browser-smoke-harnesses-are-and-are-not)), no load tests, no screen-reader or manual accessibility tests, and no mutation checks of the concurrency tests. The
 browser flows in [browser-flows.md](browser-flows.md) are manual. The AI adapter is tested only with a fake provider, and the AWS features only offline with stand-ins (no AWS call in any automated test); live results are owner-run observations in [aws-and-ai-evidence.md](aws-and-ai-evidence.md). The
 payroll tests demonstrate behavior for the supported 2026 profile with synthetic data; they are implementation evidence, not legal,
 statutory or payroll-compliance assurance, and the glossary release is an owner self-review.
