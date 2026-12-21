@@ -21,7 +21,8 @@ A dated record of one temporary AWS rehearsal of Payroll Insight commit `963c5d0
 | Checked and passed | infrastructure, sign-in, payroll workflow, documents, account lifecycle, backup creation, teardown | sections below |
 | Recovered failures and findings | seven items | "Recovered problems and findings" |
 | Not tested | restore, outside-CIDR access, scale, negative cases, most accessibility | "What this does not show" |
-| Pending | billing verification and the 24-hour AWS recheck | "Pending" |
+| Checked and passed (follow-up) | the AWS recheck on 2026-12-21: 30 PASS, 0 FAIL; the tagging-index warning corroborated as stale | "Follow-up recheck" |
+| Pending | billing verification | "Pending" |
 
 ## Infrastructure observed (run output)
 
@@ -114,15 +115,33 @@ A separate Playwright review of the live site covered the three roles in isolate
 
 - The owner completed AWS teardown **before the deadline**.
 - `95-verify-gone.sh` reported **30 PASS** checks and confirmed that **no run resources remained, by ID and by name**.
-- A **tagging API warning** remained; it is consistent with the tagging index lagging behind deletion, and the individual resource checks all passed.
+- A **tagging API warning** remained at teardown; it was read as the tagging index lagging behind deletion, and the individual resource checks all passed. That reading was corroborated by the follow-up recheck below.
 - **Both backup snapshots were deleted.**
 - **Codex checked** (AI-assisted review of the owner's machine) that the local private directory, the master password file, the certificate-authority directory, the trusted certificate and the hosts-file mapping were removed from the owner's machine.
 - The Cognito-only verification pools of earlier days (see the contract page) are separate runs with their own teardown and are not covered here.
 
+## Follow-up recheck (2026-12-21)
+
+The owner repeated the read-only sweep (`95-verify-gone.sh`) on **2026-12-21 at about 20:26 MYT**, the day after the rehearsal. The result was recorded as reported by the owner; I did not see the run output, and the document does not claim that exactly 24 hours had passed since teardown.
+
+| Item | Result |
+|---|---|
+| `95-verify-gone.sh` | **30 PASS, 0 FAIL** |
+| Tagging-index warning | **Still shown**, and it still **listed the deleted Cognito user pool**. This is the same kind of warning as at teardown, now with the pool named (the identifier is not published here). |
+| Direct lookup of that user pool | **Not found**: the pool no longer exists |
+| An additional listing of user pools in the region | **Empty array**: no user pool remains |
+
+**What this shows.** The pool named by the warning is gone. Two independent reads agree: the direct lookup returned not found and the region's pool listing was empty. The tagging index is an eventually consistent, derived view, and it was still showing a resource that had been deleted the day before. The warning is therefore treated as a stale index entry and not as a leftover resource.
+
+**What this does not show.**
+- It does not show that the index has cleared; the stale entry was still listed at the time of the recheck. Whether it later disappears has not been observed.
+- The two corroborating checks cover the Cognito pool the warning named. Other resource types rely on the 30 individual checks, which passed.
+- It is not a billing check.
+
 ## Pending
 
-- **The 24-hour AWS recheck** (a second read-only sweep for leftover resources, including anything the tagging index showed late) has **not** been done.
 - **Billing verification** (cost for EC2, RDS, EBS, snapshots, Cognito, email and Bedrock for this run) has **not** been done. No cost figure is claimed.
+- The earlier "24-hour recheck" item is replaced by the follow-up recheck above, except that the stale tagging entry had not cleared when it was run.
 
 ## What this does not show
 
