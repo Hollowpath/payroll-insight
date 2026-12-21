@@ -89,6 +89,8 @@ unknown one ("This payslip is not available."). A payslip appears only after ext
 not make payments and is not a guarantee of statutory compliance.
 
 ## Flow 8: compare two Paid months (separate demo database)
+> **Owner-only worked example.** Flow 8 records how the owner reached and compared two Paid months on the private `hrpayroll_demo` database using the owner's helper script `scripts\demo-db.ps1`, which is git-ignored and **not published**; the commands that call it do not work in a fresh clone. Public readers can follow the documented [local setup](../README.md#run-locally) and the payroll workflow in the earlier flows (4 and 5) to reach Paid months by hand, and use the comparison steps below once both are Paid. The business-clock method in Path B uses public backend settings (`APP_DEMO_TIME_ENABLED`, `APP_DEMO_TIME_OFFSET`, see [configuration](configuration.md)) but is written around the private script.
+
 Sample mode only: use the separate synthetic `hrpayroll_demo` database with **Bedrock disabled** (the default; no AWS credentials are used).
 The comparisons are read-only, use fixed wording from saved results and show "Sample explanation — no AI model called."; they need only that both
 months are **Paid**, not that a PDF exists (the document worker may be off). Start the backend with
@@ -98,7 +100,7 @@ other backend on 8080 first. The base accounts are in `.local\demo-credentials.t
 
 **Path A: January and February are already Paid.** Go straight to the comparisons below.
 
-**Path B: only January is Paid.** Take February to Paid first, as follows.
+**Path B: only January is Paid (owner-only worked example; the private helper script is unavailable to public readers).** Take February to Paid first, as follows.
 1. **Place the business time on Friday 27 February 2026 after 18:00 Asia/Kuala_Lumpur** (the final scheduled working day; submission opens at
    that time). This is the method that worked in the owner's run: aim the advancing demo clock at **2026-02-27T19:00:00+08:00** by computing the
    seconds from the current time to that moment and using them as the offset. In PowerShell, in the same window you start the backend from
