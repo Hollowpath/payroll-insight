@@ -26,7 +26,7 @@ prefix domain with managed login v2 and its branding, one synthetic user. No res
 
 ## Recorded run (2026-12-03)
 
-Account `407295216425`, region `ap-southeast-1`, Chrome 158.0.8127.89 (headless, `playwright-core` 1.65.2), Windows 11. The final run
+The owner's AWS account (number removed from this published page), region `ap-southeast-1`, Chrome 158.0.8127.89 (headless, `playwright-core` 1.65.2), Windows 11. The final run
 executed **20 of 20 checks, all passed**. Earlier runs the same day failed only on test-harness problems (below) and were each torn down.
 
 | Check | Result |

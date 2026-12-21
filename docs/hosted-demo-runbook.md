@@ -65,6 +65,8 @@ Pass means `ok = ready_rows` and the other failure counts are 0. One-file spot c
 Any failure before RDS stops with no database and no password; teardown works on the partial run (tested offline). The host terminates itself 15 minutes after the absolute deadline; there is no RDS delete from the host, so **RDS still needs your teardown**.
 
 ## 11. What ran and what did not (domain-free option: section 12)
+> **Update 2026-12-21 (the text below is kept as written at the time):** the statement that every script was unverified against real AWS is historical. Sections 13 to 17 record earlier live runs, and the 2026-12-20 rehearsal of `963c5d0` (`docs/deployment-verification-2026-12-20.md`) ran the launch, host stages, application, Cognito sign-in, payroll and teardown live. What is live, offline or pending now: section 25.
+
 Ran offline: `bash ops/hosted-demo/tests/run-all.sh` (syntax; input, certificate and payslip checks with real openssl certificates; launch, partial-failure, certificate, Cognito, stage-gate, backup and teardown scenarios against `tests/fake-aws.sh`; the rehearsal create-order suite after the shared-library edits).
 **Unverified:** every script against real AWS; the host stages (`host-stages.sh`) were only syntax- and order-checked; Compose on Amazon Linux 2023 and the pin download; certbot and Let's Encrypt; memory on t3.small; Docker Hub pulls; live Cognito behaviour; the payslip checks against a real restore; billing.
 
@@ -190,6 +192,8 @@ Then, by hand, open `https://hr-demo.test/` in Edge or Chrome: it must load with
 **Not verified:** nginx actually starting on a real host with these permissions (the live run proved the two fixes by hand; this adds the repeatable check), and the sign-out path.
 
 ## 18. Synthetic Payroll Officer and Employee accounts (repeatable; scripts tested offline only)
+> **Update 2026-12-21 (the text below is kept as written at the time):** the Payroll Officer and Employee accounts were exercised live in the 2026-12-20 rehearsal (sign-in as all three roles). Section 25 has the ledger.
+
 Needs a run with the stack up (`40-stages.sh <run> all` done) and the Admin able to sign in. One Officer and one Employee per run; every credential stays in `.local/hosted-demo/<run>/private/` and is deleted by teardown. Nothing here is verified against real AWS.
 
 | # | Who | Step |
@@ -227,6 +231,8 @@ Offline check: `bash ops/hosted-demo/tests/test-launch-offline.sh` (section E2).
 3. **Admin prerequisites and the payslip PDF** are an exact checklist in section 23 (two steps have no UI), and the PDF worker can now be enabled at launch (`DOCUMENTS_WORKER=yes`).
 
 ## 20. Isolated synthetic rehearsal clock (implemented; offline-tested only; no live verification)
+> **Update 2026-12-21 (the text below is kept as written at the time):** the rehearsal clock was used live on 2026-12-20 (January and February payroll runs). Its other behaviours are still offline-proven only; see section 25.
+
 **What it is.** A second business clock, `RehearsalClock` (real time plus an advancing offset), that lets the Officer and Admin take January and then February through the normal hosted screens in one disposable run. It is **not** the demonstration clock (`app.demo.time.*`), which hosted mode still refuses. Every payroll rule (window, 18:00 submission, month order, roles, revisions, idempotency) runs unchanged on the same `Clock`; only the instant it returns differs. Authentication, sessions, tokens, leases and the Bedrock daily budget stay on operational (real) time.
 
 **Gates: all must hold or the backend refuses to start.**
@@ -260,6 +266,8 @@ Business time advances in real time after each restart (January's window closes 
 **What the packaged run used.** *Real:* the shipped backend, migrate, operator and frontend images (built from the Dockerfiles); the profiles `hosted,rehearsal`; Flyway V22; PostgreSQL 16 with verified TLS; the packaged proxy and SPA; the first-Admin operator command; the host-stage functions `rehearsal_offset`, `rehearsal_set_target` and `stage_rehearsal_clock` and the provision stage's marker SQL (extracted from `host-stages.sh`); `docker compose up --force-recreate --wait`; Chrome signed in through the proxy. *Stand-ins:* the identity provider (`HostedRehearsalStub`); `aws` (only the stage report upload); the existing local overlay `docker-compose.hosted-rehearsal.yml` and a named volume in place of the host's `/srv/hrp/documents` bind (a local override file); no SQL stands in for January any more: the payroll prerequisites (section 23), both employees, the Officer link (real operator command), the January lifecycle, the PDF worker and the optional Mantle settings all go through the real APIs, the real stages' functions and the real image; the host's Session Manager, S3 and EC2 layers, the Linux host user and mount checks of `stage_up`, and `40-stages.sh` itself, none of which ran. An earlier version of this smoke test used a hand-written Paid January row with a stub canonical payload; that fixture made the run-detail endpoint return 500 (a `NullPointerException`). With a run produced by the real APIs the endpoint, the employee breakdown and both pages return 200 and render, before and after the restart, so the 500 was a fixture artefact and no application change was made. The exact line of the exception in the application was not traced.
 
 ## 21. Optional: Bedrock Mantle explanations over PostgreSQL delivery (off by default; offline-tested only; no live verification)
+> **Update 2026-12-21 (the text below is kept as written at the time):** a browser-requested explanation of February pay was observed on 2026-12-20, with Bedrock configured for London. The provider invocation, the backend job record and the attempt budget were **not** independently checked. See section 25.
+
 **Turn it on** at launch with `EXPLANATIONS=bedrock-mantle` (optional `BEDROCK_REGION`, default `eu-west-2`; optional `BEDROCK_MODEL_ID`, default `openai.gpt-oss-20b`). Without it nothing below happens: no IAM statement, no hop-limit change, no setting in `stack.env`. Delivery is PostgreSQL polling only; `EXPLANATIONS=sqs` is refused (section 22). The shared daily attempt cap keeps its default of 10 per UTC day, and a daily limit saves the breakdown with no provider call.
 
 **What the launch does when it is on**
@@ -320,6 +328,8 @@ await post('/api/employees/<employeeId>/tax-declaration', { effectiveFrom: '<joi
 - **If it stays "being prepared":** the worker flag (`docker compose exec backend printenv HRPAYROLL_DOCUMENTS_WORKER_ENABLED`), V14 applied, a name outside the supported scripts, or a full or unmounted volume.
 
 ## 24. Optional: account lifecycle on a disposable email-sign-in pool: invitations, suspension, reset, verified email change, real-email Administrator (off by default; offline-tested only; no live verification)
+> **Update 2026-12-21 (the text below is kept as written at the time):** the Cognito-only harness ran live twice (`v2612200441-48bee5`, then the targeted `v2612200545-c18d46`, 47 PASS and 0 FAIL), and the 2026-12-20 rehearsal exercised invitations, resend, suspension, reinstatement, email change, reset, cancellation and revocation through the application. The "Still unverified" list below is the state before those runs and is kept for the record; the current state is in section 25 and `docs/hosted-account-lifecycle-contract.md` sections 8 and 9.
+
 
 **What it is.** An explicit opt-in launch mode that makes the Employee path of `docs/hosted-employee-invitations.md` work in the demo: the pool signs in by **email**, only an administrator can create users, recovery is by the verified email, and the app (not a script) creates the rehearsal Employee's Cognito account when the Admin presses **Send invitation**. The default launch (invitations off) is unchanged: the legacy synthetic flow (username pool, `admin_only` recovery, a synthetic Admin with a permanent password, Employees linked by subject as in section 18). **With the opt-in, `ADMIN_EMAIL` is required**: there is no synthetic `.invalid` Administrator in this mode, and the launch refuses to start without a valid real address (and refuses `ADMIN_EMAIL` without the opt-in). Nothing in this section has run against AWS.
 
@@ -433,3 +443,25 @@ Inputs: `EXPECTED_ACCOUNT_ID` (12 digits), `VERIFY_ADMIN_EMAIL` and `VERIFY_MEMB
 Secrets: the client secret, every token, authorization code and emailed code live only in `.local/hosted-demo/verify-<id>/private/` (directory 700, files 600). They are never printed, never on a command line and never in the report; calls that carry them use a JSON input file or a curl config file that is deleted at once. Tokens are removed when a check uses them to prove revocation and by the teardown. The report holds no address, subject, token or code. Close the private windows afterwards.
 
 Not verified by this harness: the app's own callback and invitation links (a real run), the email wording of the application, and Cognito behaviour after the one-day temporary-password expiry (a separate check on a pool kept past one day).
+
+## 25. Verification ledger (as of 2026-12-21; sanitised, no identifiers)
+Sources: the offline suites, the two Cognito-only harness runs, the 2026-12-20 rehearsal record (`docs/deployment-verification-2026-12-20.md`, tested revision `963c5d0a338a29c0780b12f0abfd494a10835002`) and the owner's and Codex's reports. Nothing here comes from a new AWS call.
+
+| Area | Status | Basis |
+|---|---|---|
+| Launch scripts, host stages, RDS, TLS with the local demo CA, 13 smoke checks | **Live** (2026-12-20) | Rehearsal record. The smoke checks passed with Git Bash curl using `--ssl-revoke-best-effort`; `50-smoke.sh` now applies it only for a Schannel curl in `local-ca` mode (offline-tested; the changed script itself has not run live) |
+| Sign-in as Administrator, Payroll Officer and Employee | **Live** | Rehearsal record |
+| Payroll, leave, overtime, substitute days, January and February runs, comparison | **Live** (synthetic data) | Rehearsal record |
+| Payslip files against the database checksums (4 READY, 0 problems) and a CSV/PDF inspection | **Live** | Rehearsal record; Codex inspected the files |
+| Account lifecycle through the application (invite, resend, suspend, reinstate, email change, reset, cancel, revoke) | **Live** | Rehearsal record; one first-password challenge failed once and succeeded on retry |
+| Cognito-only harness, RESEND by address, Q1 to Q10 | **Live twice**: full run `v2612200441-48bee5`, targeted run `v2612200545-c18d46` (47 PASS, 0 FAIL) | Contract sections 8 and 9. The Q4 failure of the first run is kept; its fix came after that run and was proven by the second. Q5 to Q8 were last proven live by the full run |
+| Browser Bedrock explanation | **Live, partly checked** | Displayed figures were correct; judged insufficiently informative. Backend job diagnostics and the usage budget were not checked; the provider invocation reaching London was not independently verified |
+| Backup pair (quiesced, RDS and EBS) | **Created** | Restore **not tested** |
+| Visual QA (13 findings, three roles, three viewports, both themes) | **Done**, findings open | Raw screenshots stay private |
+| Teardown | **Live, verified** | `95-verify-gone.sh`: 30 PASS, no run resources by ID or name; a tagging API warning remained (reporting delay); snapshots deleted; Codex verified the local private files, CA, trusted certificate and hosts mapping were removed |
+| **Billing** | **PENDING** | Not yet checked |
+| **24-hour AWS recheck** | **PENDING** | Not yet run |
+| Offline suites | **Offline only** | `run-all.sh`: every suite passes; the verification suite has 115 checks, the account-lifecycle docs suite 42, the local-CA suite 90 |
+| Not tested | **Untested** | Backup restore, an outside-CIDR connection test, expiry of a Cognito temporary password (needs a run kept past one day), SQS delivery (section 22), load or production scale, full accessibility coverage |
+
+**Offline harness fix (2026-12-21).** `run-all.sh` once stopped at an interactive question for the MEMBER invitation email: the `invite` check in `test-verify-accounts-offline.sh` ran without its simulated observations file, so `observe()` fell back to the terminal. Fixed in two ways: that call now passes the file, and every offline harness call sets `VERIFY_NONINTERACTIVE=1`, so `observe()` and `read_code()` never open `/dev/tty` and a missing answer file is a FAIL ("needs an operator at a terminal"). Real runs do not set the variable and still ask. Two regression tests cover it. This changes only the offline tests and the prompt guard; it adds no live evidence.
