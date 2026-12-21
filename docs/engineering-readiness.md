@@ -32,7 +32,7 @@ stated trigger occurs. Nothing here claims more than the repository shows.
   payslip document worker is off by default.
 - **Owner database state:** the ordinary local database was last observed (2026-11-16) with migrations V1 to V4 only. V5 to V14 had been
   applied to the separate demo database `hrpayroll_demo`; they reach the ordinary database only when the owner runs
-  `scripts\migrate.ps1`. This documentation does not claim otherwise.
+  `scripts\migrate.ps1` (owner-only, unpublished). This documentation does not claim otherwise.
 - Synthetic data only. Do not load real personal, salary or identity data.
 
 ## Evidence policy

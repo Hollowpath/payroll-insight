@@ -11,19 +11,18 @@ Payroll Insight is a local, synthetic-data HR and payroll demonstration for a su
 
 An employee opens February's payslip and asks **Explain my pay**; the Payroll Officer then compares February with January. Allow about five minutes once the demo is running and both months are Paid (see the note below the steps). No AWS account is needed: the default setup calls no AWS service.
 
-**Before you start: a fresh database has no Paid months.** Steps 2 to 5 below assume January and February are Paid, which is the state of the owner's local `hrpayroll_demo`. Reaching it from a fresh clone means taking January through the payroll flow and then February through [Flow 8, Path B](docs/browser-flows.md#flow-8-compare-two-paid-months-separate-demo-database), which takes much longer than five minutes. The screenshots below show the end state; seeding paid months into a fresh database is not yet built.
+**Before you start: a fresh clone has no Paid months.** Steps 2 to 5 of the walkthrough after the setup list assume January and February are Paid, which is the state of the owner's private local demo database (`hrpayroll_demo`). That database was built with owner-only helper scripts in a private `scripts/` folder that is git-ignored and **not part of the public repository**, so it cannot be recreated from a clone by one command. A fresh clone can still run everything else (leave, overtime, substitute days, the payroll workflow). Reaching Paid months yourself means taking January through the payroll flow and then February through [Flow 8, Path B](docs/browser-flows.md#flow-8-compare-two-paid-months-separate-demo-database), which takes much longer than five minutes. The screenshots below show the end state.
 
-**Start the local demo** (Windows PowerShell, from the repository root; needs Java 21, Node 24 and Docker; the [Run locally](#run-locally) section has the same steps for bash):
-```powershell
-scripts\setup-local.ps1                  # creates the git-ignored .env with generated secrets; prints none
-docker compose up -d                     # PostgreSQL 16 on 127.0.0.1
-scripts\demo-db.ps1 -Action Create       # creates the separate hrpayroll_demo database and migrates it
-scripts\demo-db.ps1 -Action Run          # backend on port 8080 against hrpayroll_demo, seeds the demo accounts and plan
-cd frontend; npm ci; npm run dev         # second terminal: http://localhost:5173 (proxies /api to 8080)
-```
-Accounts are written to `.local\demo-credentials.txt` (git-ignored, never printed). The document worker is off by default, so a payslip PDF shows "being prepared".
+**Start the app from a fresh clone** (needs Java 21, Node 24 and Docker; the full commands for bash and Windows PowerShell are in [Run locally](#run-locally)):
+1. Copy `.env.example` to `.env` and fill the three empty values with random secrets.
+2. `docker compose up -d` starts PostgreSQL 16 on 127.0.0.1.
+3. Provision the restricted runtime role and apply the migrations (Run locally, steps 3 and 4).
+4. Start the backend with `SPRING_PROFILES_ACTIVE=local`, `APP_SEED_ENABLED=true` and, for the payroll fixtures, `APP_SEED_PAYROLL_FIXTURES=true` (step 5); it writes the synthetic accounts to `.local/seed-credentials.txt` (git-ignored, never printed).
+5. `cd frontend && npm ci && npm run dev` serves http://localhost:5173, proxying `/api` to port 8080 (step 6).
 
-1. Sign in as **Synthetic Employee A** and open **Payslips**.
+The document worker is off by default, so a payslip PDF shows "being prepared".
+
+1. Sign in as **Synthetic Employee A** (a demo-plan account that exists only in the owner's private demo database; on a fresh clone use the seeded Employee from `.local/seed-credentials.txt` once you have Paid months) and open **Payslips**.
 2. On the **2026-02** row choose **View details**. Net pay is RM 3,430.35 (gross RM 3,900.00, deductions RM 469.65) with the PDF status beside it.
 3. Choose **Explain my pay**. In sample mode (the default, AI adapter off) the page displays "Based on your saved payslip" (the server's internal label for a sample explanation, shown with that wording) and shows the month, that it is Paid, and the saved breakdown: earnings, deductions and net pay matching the payslip. Use **Back to this payslip** to return. The page leads with net pay and the change from the previous Paid month, then shows descriptive cards written by the server from saved figures (the demo's AI adapter being off, none is model-chosen). Each card has one **View in payslip** link and an expandable list of the saved figures behind it; month-to-month points add **Compare the two months**. An AI-assisted result, like the one in the screenshots below, differs only in that a model chose which points to show first.
 4. Sign out and sign in as the **Payroll Officer**. Open **Payroll**, open the **2026-02** run, and under **What changed in this month's company payroll?** choose **2026-01** in **Compare with**, then **Show what changed**.
@@ -117,7 +116,7 @@ See [docs/engineering-readiness.md](docs/engineering-readiness.md) for scope, ev
 the final commit of each pull request (an earlier run on #7 failed on a platform-dependent test and was fixed) and on the resulting `main` pushes. The latest `main` CI run (commit `d4257d8`) reported 645 backend tests
 (0 failures, 0 errors, 3 skipped: opt-in demo tools) and 167 frontend tests in 12 files. The owner's ordinary local database is a
 separate matter: as last observed (2026-11-16) it had only migrations V1 to V4 applied; nothing in this documentation or in the
-merge migrated it, and the owner runs `scripts\migrate.ps1` when ready.
+merge migrated it, and the owner runs an owner-only helper script (`scripts\migrate.ps1`, in the private, unpublished `scripts/` folder) when ready. A fresh clone migrates with [Run locally](#run-locally) step 4.
 
 ## Roles and permissions
 
@@ -240,13 +239,15 @@ generated as PDFs by a durable document worker.
   document worker is off by default, so until it runs a Paid month shows "being prepared". The renderer fails closed on a character
   the fonts lack (for example Chinese, Arabic or Thai names): the document stays pending and nothing is substituted or dropped.
   V14 was applied to the separate demo database; it reaches the ordinary owner database only when the owner runs
-  `scripts\migrate.ps1`.
+  the owner-only `scripts\migrate.ps1` (private, unpublished; a fresh clone migrates with Run locally step 4).
 - A payslip appears only after the **external** payment is recorded; this application does not execute payments or produce bank
   files, and it is **not a guarantee of statutory compliance** (the statutory tables are taken from retained sources with recorded
   checks and have not been reviewed by an authority).
 - Employees B and C stay deliberately incomplete or unsupported and block payroll for the months they join.
 
-## The separate demo database (`hrpayroll_demo`)
+## The separate demo database (`hrpayroll_demo`): owner-only procedure
+> **Owner-only.** The commands below call `scripts\demo-db.ps1`, which lives in the private `scripts/` folder (git-ignored, deliberately not published). They are recorded to explain how the owner's demo database was made; they **do not work in a fresh clone**. The backend settings they rely on (`APP_SEED_PAYROLL_DEMO` and the others in [docs/configuration.md](docs/configuration.md)) are public, but the helper that sets them is not.
+
 A second, local-only database for a fuller synthetic demonstration, created beside (never inside) the ordinary one on the owner's
 approval. It exists on the owner's machine, with the migrations applied (V1 to V14 when last observed), the demo plan seeded and the 2026 calendar completed
 through the Admin flow. The script's target name is a constant and it fails closed on anything else; it never drops, truncates,

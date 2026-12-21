@@ -12,7 +12,7 @@ only, for a supported 2026 profile, and is not certified payroll software or leg
   Router. The access token lives only in memory (lost on reload); Vite proxies `/api` to the backend.
 - **Database:** PostgreSQL 16 (Docker Compose, loopback only). Tests use the same image through Testcontainers. The ordinary local
   database and the separate demo database `hrpayroll_demo` are distinct; the demo database had V1 to V14 applied when last observed (the script applies any pending migrations), and the
-  ordinary owner database was last observed (2026-11-16) at V1 to V4 only, migrated by the owner with `scripts\migrate.ps1`.
+  ordinary owner database was last observed (2026-11-16) at V1 to V4 only, migrated by the owner with the owner-only, unpublished `scripts\migrate.ps1`.
 - **PDF and fonts:** Apache PDFBox 3 with the bundled Noto Sans Regular and Bold (SIL OFL 1.1), embedded as subsets
   ([third-party notices](third-party-notices.md)).
 
@@ -145,7 +145,7 @@ documents, document jobs), V14 (release of glossary `PSG-2026-01`).
 - **Clocks:** a business clock (offsettable in the local profile only, for demonstrations) decides payroll dates and cut-offs; an
   operational clock (always real) is used for leases, backoff and file ages.
 - **Synthetic demonstration:** `seed` holds the payroll fixture seeder, the demo plan and a calendar reconciler; the plan and
-  reconciler refuse any database whose live `current_database()` is not exactly `hrpayroll_demo`. `scripts/demo-db.ps1` creates and
+  reconciler refuse any database whose live `current_database()` is not exactly `hrpayroll_demo`. the owner-only, unpublished `scripts/demo-db.ps1` creates and
   runs that database; it never touches the ordinary one.
 
 ## Not built

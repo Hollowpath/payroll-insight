@@ -92,7 +92,7 @@ not make payments and is not a guarantee of statutory compliance.
 Sample mode only: use the separate synthetic `hrpayroll_demo` database with **Bedrock disabled** (the default; no AWS credentials are used).
 The comparisons are read-only, use fixed wording from saved results and show "Sample explanation — no AI model called."; they need only that both
 months are **Paid**, not that a PDF exists (the document worker may be off). Start the backend with
-`scripts\demo-db.ps1 -Action Run -Port 8080` (see [the demo database](#the-separate-demo-database-hrpayroll_demo-and-what-it-can-and-cannot-show)).
+`scripts\demo-db.ps1 -Action Run -Port 8080` (owner-only and unpublished: the `scripts/` folder is git-ignored; see [the demo database](#the-separate-demo-database-hrpayroll_demo-and-what-it-can-and-cannot-show)).
 **Port 8080 is the default** so the browser's existing `/api` proxy (the frontend dev server on http://localhost:5173) reaches this synthetic backend; stop any
 other backend on 8080 first. The base accounts are in `.local\demo-credentials.txt`.
 
@@ -108,7 +108,7 @@ other backend on 8080 first. The base accounts are in `.local\demo-credentials.t
    $seconds = [long][math]::Floor(([DateTimeOffset]::Now - $target).TotalSeconds)
    $env:APP_DEMO_TIME_ENABLED = 'true'
    $env:APP_DEMO_TIME_OFFSET = "-PT${seconds}S"
-   scripts\demo-db.ps1 -Action Run -Port 8080      # Bedrock stays disabled: set nothing for it
+   scripts\demo-db.ps1 -Action Run -Port 8080      # owner-only, unpublished script; Bedrock stays disabled: set nothing for it
    Remove-Item Env:APP_DEMO_TIME_ENABLED, Env:APP_DEMO_TIME_OFFSET    # afterwards, so later runs use real time
    ```
    The clock advances from 19:00 once the backend starts, so begin soon after it is up. **Before submitting, confirm two things:** the **demo
@@ -132,7 +132,7 @@ other backend on 8080 first. The base accounts are in `.local\demo-credentials.t
   until a month is selected. It shows each month, its status and its revision number, then company and per-employee changes.
 
 ## The separate demo database (`hrpayroll_demo`) and what it can and cannot show
-Created on the owner's explicit approval by `scripts/demo-db.ps1` (see the README). With the demo plan applied:
+Created on the owner's explicit approval by the owner-only, unpublished `scripts/demo-db.ps1` (see the README; not available in a fresh clone). With the demo plan applied:
 
 | Flow | Status with the current owner inputs |
 |---|---|
