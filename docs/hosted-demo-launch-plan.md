@@ -2,7 +2,7 @@
 
 > **Document type: historical plan, partly superseded.** For the current instructions use [hosted-demo-runbook.md](hosted-demo-runbook.md); for what happened, [deployment-verification-2026-12-20.md](deployment-verification-2026-12-20.md). Map: [hosted-and-aws-guide.md](hosted-and-aws-guide.md).
 >
-> **Status as of 2026-12-21.** The plan was executed: the scripts it describes were written, ran in five live runs and a full rehearsal on 2026-12-20, and the environment was torn down (verified). Billing verification is pending; the AWS recheck was done on 2026-12-21 (30 PASS, 0 FAIL). Settings the plan called "proposed" (24 h lifetime, USD 3 ceiling) are the owner's decisions per run. Section 9, item 11 and section 10 carry dated notes.
+> **Status as of 2026-12-21.** The plan was executed: the scripts it describes were written, ran in five live runs and a full rehearsal on 2026-12-20, and the environment was torn down (verified). The AWS recheck (30 PASS, 0 FAIL) and an account-wide Cost Explorer review (net USD 0.00 after credits for 2026-12-20 to 2026-12-21) were done on 2026-12-21; the final invoice remains subject to AWS billing updates. Settings the plan called "proposed" (24 h lifetime, USD 3 ceiling) are the owner's decisions per run. Section 9, item 11 and section 10 carry dated notes.
 >
 > *Original status line, kept:* "proposal for owner approval. No AWS call was made and nothing was created or run to write this."
 Synthetic data only. It builds on the merged hosted Compose stack (`docker-compose.hosted.yml`, `docs/hosted-containers.md`), the database setup order and logging rules

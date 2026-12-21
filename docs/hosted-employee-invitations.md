@@ -119,7 +119,7 @@ Record each with the date and without addresses or subjects. **Status as of 2026
 | 5a | Cancel a pending invitation: the old credentials stop working; a new invitation to a corrected address works. The pool must accept the subject as the admin username for `AdminGetUser`/`AdminDeleteUser` (not for resend, which uses the account's own e-mail) | **Exercised:** cancelled-invitation credentials were rejected and a replacement invitation worked. Removal of the unused Cognito user was not separately recorded |
 | 6 | Revoke while the person is signed in: their next click returns to the sign-in page; signing in again is refused | **Partly.** Permanent revocation was exercised and revoked and suspended accounts were denied sign-in; the next-click behaviour of a live session was not separately recorded |
 | 7 | The IAM permissions of section 4 are sufficient and no wider | **Sufficient: exercised.** **No wider:** by construction and offline checks only |
-| 8 | Billing for the pool and any email service after teardown | **Pending** (the AWS recheck was done on 2026-12-21; billing was not) |
+| 8 | Billing for the pool and any email service after teardown | **Reviewed account-wide on 2026-12-21** (net USD 0.00 after credits for 2026-12-20 to 2026-12-21; not broken down by service, so not Cognito or email alone); final invoice pending |
 
 Also exercised in the rehearsal and not on the list above: suspension and reinstatement, a verified login-email change, and rejection of a duplicate address (the duplicate guard is described in the lifecycle contract, section 8).
 

@@ -8,7 +8,7 @@ A map of the documents about hosted mode, Amazon Cognito, the temporary AWS demo
 |---|---|
 | **Live** | Observed against real AWS by the owner, or in a script's own output from a live run. The source is named. |
 | **Offline** | Proven only by the offline test suites, which use stand-ins for the AWS CLI, Cognito and `curl` and make no AWS call. |
-| **Pending** | Not yet done or not yet seen: at this revision, **billing verification** (the AWS recheck was done on 2026-12-21). |
+| **Pending** | Not yet done or not yet seen: at this revision, **the final invoice** (the AWS recheck and an account-wide Cost Explorer review were done on 2026-12-21; AWS billing updates may still change the figures). |
 | **Untested** | Never exercised, for example a backup restore, an outside-address connection test, expiry of a Cognito temporary password and load. |
 | **Recorded outcome** | A dated record of what happened, kept as written, failures included. It is evidence, not an instruction. |
 
@@ -57,7 +57,7 @@ The host, database and user pool were in Singapore; Bedrock was configured for L
 ```mermaid
 flowchart TD
   O["Offline suites<br/>stand-in AWS CLI, Cognito and curl"] --> L["Live runs by the owner<br/>RDS rehearsal x4, harness x3, full rehearsal 2026-12-20"]
-  L --> X["Pending: billing (recheck done 2026-12-21)"]
+  L --> X["Pending: final invoice (recheck and Cost Explorer review done 2026-12-21)"]
   L --> U["Untested: restore, outside-address test, temporary-password expiry, load"]
 ```
 
