@@ -6,6 +6,11 @@ set -u
 export MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*'
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; OPS="$HERE/.."; ROOT="$(cd "$OPS/../.." && pwd)"
 FAILS=0; PASSES=0; SKIPS=0
+# ISOLATION: the scripts under test read run state from state.env, but also from the CALLER'S environment (20-cognito.sh refuses a run whose COGNITO_POOL_ID is already
+# set, and dies on a stray ADMIN_EMAIL outside invitations mode). A shell that had sourced a real or verification run's cognito.env therefore failed the 20-cognito
+# check alone. scrub_env drops every such variable, so the suite depends only on what it sets itself.
+scrub_env() { local v; for v in $(compgen -v); do case "$v" in COGNITO_*|ADMIN_EMAIL*|ADMIN_SUB|INVITATION*|INVITATIONS_*|EMPLOYEE_*|ROLE_CREATED|LIFECYCLE_*|VERIFY_*|DB_HOST|DATA_VOLUME_ID) unset "$v";; esac; done; }
+scrub_env
 ok()  { PASSES=$((PASSES+1)); echo "PASS $*"; }
 bad() { FAILS=$((FAILS+1)); echo "FAIL $*"; }
 yes_() { if eval "$2"; then ok "$1"; else bad "$1"; fi; }
@@ -102,6 +107,7 @@ refuse "the CA's own key where the CA certificate is expected" LOCAL_CA_CERT="$T
 new_env r2; OUT="$(E DEMO_HOST=$HOSTN ALLOWED_HTTPS_CIDR=$CIDR DEMO_DEADLINE_UTC=$DEADLINE CERT_METHOD=dns01-file CERT_DIR=$LEAF COMPOSE_VERSION=v2.40.3 COMPOSE_SHA256=$SHA FAKE_SCENARIO=ok bash "$OPS/10-launch.sh" 2>&1)"; RC=$?
 yes_ "a .test name with a public method (dns01-file) is refused: no public CA can certify it" '[ "$RC" -ne 0 ] && [ ! -s "$LOG" ] && printf "%s" "$OUT" | grep -q "use CERT_METHOD=local-ca"'
 
+yes_ "ISOLATION: stray COGNITO_POOL_ID, ADMIN_EMAIL and invitation variables from the caller's shell are dropped before any script runs" '( export COGNITO_POOL_ID=ap-southeast-1_Stray ADMIN_EMAIL=stray@example.org INVITATIONS_USED=yes COGNITO_CLIENT_ID=x; scrub_env; [ -z "${COGNITO_POOL_ID:-}${ADMIN_EMAIL:-}${INVITATIONS_USED:-}${COGNITO_CLIENT_ID:-}" ] )'
 echo "=== C. a healthy local-ca launch, certificate stage, Cognito"
 new_env c; OUT="$(E $LENV FAKE_SCENARIO=ok bash "$OPS/10-launch.sh" 2>&1)"; RC=$?; RD="$(ls -d "$RUNS"/d*-* 2>/dev/null | head -1)"; RID="$(basename "${RD:-none}")"
 [ "$RC" -eq 0 ] && ok "10-launch.sh completes with CERT_METHOD=local-ca" || { bad "launch exit $RC"; printf '%s\n' "$OUT" | tail -6; }
