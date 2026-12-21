@@ -7,7 +7,7 @@ categories.global.pageHeader.enabled	false	literal
 categories.global.spacingDensity	REGULAR	literal
 componentClasses.buttons.borderRadius	2.0	literal
 componentClasses.divider.darkMode.borderColor	2c3442ff	token:dark:--rule-soft
-componentClasses.divider.lightMode.borderColor	c7cbd3ff	token:light:--rule-soft
+componentClasses.divider.lightMode.borderColor	d3d8e0ff	token:light:--rule-soft
 componentClasses.focusState.darkMode.borderColor	b3ceffff	token:dark:--focus
 componentClasses.focusState.lightMode.borderColor	0a4fd0ff	token:light:--focus
 componentClasses.input.borderRadius	2.0	literal
@@ -39,7 +39,7 @@ components.form.logo.location	CENTER	literal
 components.form.logo.position	TOP	literal
 components.pageBackground.darkMode.color	0b0e13ff	token:dark:--bg
 components.pageBackground.image.enabled	false	literal
-components.pageBackground.lightMode.color	f1f2f4ff	token:light:--bg
+components.pageBackground.lightMode.color	f4f5f8ff	token:light:--bg
 components.pageText.darkMode.bodyColor	f0f3f8ff	token:dark:--ink
 components.pageText.darkMode.descriptionColor	b4bccbff	token:dark:--ink-2
 components.pageText.darkMode.headingColor	f0f3f8ff	token:dark:--ink
@@ -67,13 +67,13 @@ components.secondaryButton.darkMode.defaults.textColor	7fa9ffff	token:dark:--acc
 components.secondaryButton.darkMode.hover.backgroundColor	1b2b4dff	token:dark:--accent-wash
 components.secondaryButton.darkMode.hover.borderColor	a9c4ffff	token:dark:--accent-hover
 components.secondaryButton.darkMode.hover.textColor	a9c4ffff	token:dark:--accent-hover
-components.secondaryButton.lightMode.active.backgroundColor	e6eeffff	token:light:--accent-wash
+components.secondaryButton.lightMode.active.backgroundColor	e8efffff	token:light:--accent-wash
 components.secondaryButton.lightMode.active.borderColor	083fa8ff	token:light:--accent-hover
 components.secondaryButton.lightMode.active.textColor	083fa8ff	token:light:--accent-hover
 components.secondaryButton.lightMode.defaults.backgroundColor	ffffffff	token:light:--paper
 components.secondaryButton.lightMode.defaults.borderColor	0a4fd0ff	token:light:--accent
 components.secondaryButton.lightMode.defaults.textColor	0a4fd0ff	token:light:--accent
-components.secondaryButton.lightMode.hover.backgroundColor	e6eeffff	token:light:--accent-wash
+components.secondaryButton.lightMode.hover.backgroundColor	e8efffff	token:light:--accent-wash
 components.secondaryButton.lightMode.hover.borderColor	083fa8ff	token:light:--accent-hover
 components.secondaryButton.lightMode.hover.textColor	083fa8ff	token:light:--accent-hover
 componentClasses.statusIndicator.darkMode.pending.indicatorColor	b4bccbff	token:dark:--ink-2
