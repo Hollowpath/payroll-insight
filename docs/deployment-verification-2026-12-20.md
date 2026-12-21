@@ -21,7 +21,9 @@ A dated record of one temporary AWS rehearsal of Payroll Insight commit `963c5d0
 | Checked and passed | infrastructure, sign-in, payroll workflow, documents, account lifecycle, backup creation, teardown | sections below |
 | Recovered failures and findings | seven items | "Recovered problems and findings" |
 | Not tested | restore, outside-CIDR access, scale, negative cases, most accessibility | "What this does not show" |
-| Pending | billing verification and the 24-hour AWS recheck | "Pending" |
+| Checked and passed (follow-up) | the AWS recheck on 2026-12-21: 30 PASS, 0 FAIL; the tagging-index warning corroborated as stale | "Follow-up recheck" |
+| Reviewed (account-wide) | Cost Explorer for 2026-12-20 to 2026-12-21: net USD 0.00 after credits; not an isolated rehearsal cost | "Billing review" |
+| Pending | the final invoice, which AWS billing updates may still change | "Pending" |
 
 ## Infrastructure observed (run output)
 
@@ -73,7 +75,7 @@ Both comparison screens showed the differences correctly. All figures and record
 
 - **Observed in the browser (owner):** Employee A requested an **AI-assisted explanation** of February pay and the displayed result carried the correct figures: gross RM 3,900.00, deductions RM 469.90, net RM 3,430.10. Earlier live Bedrock output in this project was seen through API smoke tests or as a saved result, so this is the first recorded browser request of a live explanation on AWS.
 - **Finding:** the owner judged the explanation **insufficiently informative**. The figures were right; the wording gave little help to a reader.
-- **Not independently checked (neither the owner nor Codex looked):** the backend job record and diagnostics for this attempt (its status, whether it was delivered by polling or SQS, any fallback label, any error code) and the daily attempt-budget record. So the displayed result is **observed**; that the job ran through the provider and was counted against the 10-per-day budget is **not verified**. Whether the browser polling steps of the asynchronous flow were exercised is not separated from the displayed result. Bedrock billing is pending (below).
+- **Not independently checked (neither the owner nor Codex looked):** the backend job record and diagnostics for this attempt (its status, whether it was delivered by polling or SQS, any fallback label, any error code) and the daily attempt-budget record. So the displayed result is **observed**; that the job ran through the provider and was counted against the 10-per-day budget is **not verified**. Whether the browser polling steps of the asynchronous flow were exercised is not separated from the displayed result. Bedrock billing is not separately known: the billing review below is account-wide and was not broken down by service here.
 
 ## Visual QA
 
@@ -114,15 +116,49 @@ A separate Playwright review of the live site covered the three roles in isolate
 
 - The owner completed AWS teardown **before the deadline**.
 - `95-verify-gone.sh` reported **30 PASS** checks and confirmed that **no run resources remained, by ID and by name**.
-- A **tagging API warning** remained; it is consistent with the tagging index lagging behind deletion, and the individual resource checks all passed.
+- A **tagging API warning** remained at teardown; it was read as the tagging index lagging behind deletion, and the individual resource checks all passed. That reading was corroborated by the follow-up recheck below.
 - **Both backup snapshots were deleted.**
 - **Codex checked** (AI-assisted review of the owner's machine) that the local private directory, the master password file, the certificate-authority directory, the trusted certificate and the hosts-file mapping were removed from the owner's machine.
 - The Cognito-only verification pools of earlier days (see the contract page) are separate runs with their own teardown and are not covered here.
 
+## Follow-up recheck (2026-12-21)
+
+The owner repeated the read-only sweep (`95-verify-gone.sh`) on **2026-12-21 at about 20:26 MYT**, the day after the rehearsal. The result was recorded as reported by the owner; I did not see the run output, and the document does not claim that exactly 24 hours had passed since teardown.
+
+| Item | Result |
+|---|---|
+| `95-verify-gone.sh` | **30 PASS, 0 FAIL** |
+| Tagging-index warning | **Still shown**, and it still **listed the deleted Cognito user pool**. This is the same kind of warning as at teardown, now with the pool named (the identifier is not published here). |
+| Direct lookup of that user pool | **Not found**: the pool no longer exists |
+| An additional `list-user-pools` query, filtered by the deleted pool's ID | **Empty array**: that specific pool is absent. The query was not an unfiltered listing, so it says nothing about other pools in the region. |
+
+**What this shows.** The pool named by the warning is gone. Two independent reads agree: the direct lookup returned not found and the ID-filtered `list-user-pools` query returned an empty array. The tagging index is an eventually consistent, derived view, and it was still showing a resource that had been deleted the day before. The warning is therefore treated as a stale index entry and not as a leftover resource.
+
+**What this does not show.**
+- It does not show that the index has cleared; the stale entry was still listed at the time of the recheck. Whether it later disappears has not been observed.
+- The two corroborating checks cover only the Cognito pool the warning named. They do not show that the region contains no user pools at all. Other resource types rely on the 30 individual checks, which passed.
+- It is not a billing check (see the billing review below).
+
+## Billing review (2026-12-21)
+
+The owner reviewed **AWS Cost Explorer** on **2026-12-21** for the dates **2026-12-20 to 2026-12-21**. The figures are as reported by the owner; I did not see the console.
+
+| Item | Amount (USD) |
+|---|---|
+| Usage charges | 0.2117278215 |
+| Credits | -0.211727828 |
+| **Net cost** | **0.00** when rounded to cents (the unrounded sum is a negative fraction of a millionth of a cent) |
+
+**How to read this.**
+- These are **account-wide** figures for the selected dates. They are **not an isolated cost of the rehearsal**: anything else the account used on those dates is included, and the figures were not attributed to the rehearsal's resources, to individual services or to the Bedrock calls.
+- Credits covered the usage charges for those dates, so nothing was charged to a payment method for them, as far as these figures show.
+- **Billing data can still change.** AWS can post usage and adjustments after the date they apply to, so the figures are those visible on 2026-12-21, and the **final invoice remains subject to AWS billing updates**.
+- Nothing here covers other dates, such as the earlier live runs listed in the runbook.
+
 ## Pending
 
-- **The 24-hour AWS recheck** (a second read-only sweep for leftover resources, including anything the tagging index showed late) has **not** been done.
-- **Billing verification** (cost for EC2, RDS, EBS, snapshots, Cognito, email and Bedrock for this run) has **not** been done. No cost figure is claimed.
+- **The final invoice** for the period: the review above was made on 2026-12-21 and may be revised by later AWS billing updates. A later look at the month's bill would settle it; none is recorded here.
+- The earlier "billing verification" item is replaced by the billing review above, with the account-wide limit stated there.
 
 ## What this does not show
 

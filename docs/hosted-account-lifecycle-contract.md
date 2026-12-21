@@ -6,7 +6,7 @@
 > - Scripts and docs are implemented and covered by offline tests with a stand-in `aws`.
 > - The Cognito-only verification harness (section 6) ran live **three** times: `v2612191755-f4d11d` stopped at the RESEND check (section 9, superseded); `v2612200441-48bee5` was the full plan and recorded the Q4 failure; after the fix, the targeted run `v2612200545-c18d46` at commit `b409d12` passed (47 PASS, 0 FAIL; sections 8 and 9).
 > - The launch scripts, host stages and application also ran live in the 2026-12-20 rehearsal ([deployment-verification-2026-12-20.md](deployment-verification-2026-12-20.md)); earlier wording of this page said they had not run against AWS.
-> - Billing and the 24-hour recheck are **pending**; the ledger is at the top of [hosted-demo-runbook.md](hosted-demo-runbook.md).
+> - The AWS recheck was done on 2026-12-21 (30 PASS, 0 FAIL) and Cost Explorer was reviewed that day (account-wide, net USD 0.00 after credits); the final invoice is **pending**; the ledger is at the top of [hosted-demo-runbook.md](hosted-demo-runbook.md).
 
 Hosted mode only. This page is the single place where the application's needs (backend and frontend, `docs/hosted-employee-invitations.md`)
 and the launch scripts (`ops/hosted-demo/`) meet. If either side changes one of these values, change this page and the matching offline test together.
