@@ -107,7 +107,7 @@ covered once, in `ExplanationProviderIT`, not repeated. Needs Docker (Testcontai
 `./mvnw test -Dtest=ExplanationEvaluationIT`.
 
 ## Not covered
-No automated browser (end-to-end) tests, no load tests, no screen-reader or manual accessibility tests, and no mutation checks of the concurrency tests. The
+No automated browser (end-to-end) suite (the opt-in, owner-run `smoke/` harnesses are not one: not in CI, and the recorded 12-of-12 hosted sign-in run no longer completes on current code, see [repository-security.md](repository-security.md#what-the-browser-smoke-harnesses-are-and-are-not)), no load tests, no screen-reader or manual accessibility tests, and no mutation checks of the concurrency tests. The
 browser flows in [browser-flows.md](browser-flows.md) are manual. The AI adapter is tested only with a fake provider, and the AWS features only offline with stand-ins (no AWS call in any automated test); live results are owner-run observations in [aws-and-ai-evidence.md](aws-and-ai-evidence.md). The
 payroll tests demonstrate behavior for the supported 2026 profile with synthetic data; they are implementation evidence, not legal,
 statutory or payroll-compliance assurance, and the glossary release is an owner self-review.
