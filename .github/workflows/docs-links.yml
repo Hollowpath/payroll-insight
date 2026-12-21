@@ -1,0 +1,63 @@
+name: Documentation links
+
+# lychee, from a tool image pinned by digest. Two jobs:
+#  - relative-links: every relative link and #anchor between the repository's Markdown files exists. Offline (no network), fast, and it was clean when added, so it blocks.
+#  - external-links: every http(s) link still answers. The network makes this flaky by nature (sites go down, rate limit), so it only runs weekly and by hand, never on a
+#    pull request. localhost and loopback examples in the docs are excluded; 403 and 429 are accepted as "the site is there but blocks bots".
+on:
+  push:
+    branches: [main]
+    paths: ["**/*.md", ".github/workflows/docs-links.yml"]
+  pull_request:
+    paths: ["**/*.md", ".github/workflows/docs-links.yml"]
+  schedule:
+    - cron: "29 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docs-links-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  relative-links:
+    name: Relative links and anchors
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check
+        run: |
+          set -eu
+          files=$(git ls-files '*.md')
+          # shellcheck disable=SC2086
+          docker run --rm -v "$PWD:/repo:ro" -w /repo \
+            lycheeverse/lychee@sha256:e2d19e57cf6ab037026f20b8e449a1f30d9d7f81eef4194763aab2eab20bd28d \
+            --offline --include-fragments --no-progress $files
+
+  external-links:
+    name: External links (weekly)
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check
+        run: |
+          set -eu
+          files=$(git ls-files '*.md')
+          # shellcheck disable=SC2086
+          docker run --rm -v "$PWD:/repo:ro" -w /repo \
+            lycheeverse/lychee@sha256:e2d19e57cf6ab037026f20b8e449a1f30d9d7f81eef4194763aab2eab20bd28d \
+            --no-progress --max-concurrency 8 --timeout 20 --max-retries 2 --accept '200..=299,403,429' \
+            --exclude '^https?://(localhost|127\.0\.0\.1)(:|/|$)' $files

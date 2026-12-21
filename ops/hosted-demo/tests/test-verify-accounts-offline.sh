@@ -30,7 +30,8 @@ OUTS="$TMP/outs"; mkdir -p "$OUTS"; N=0; FDIR2="$TMP/fake2"; mkdir -p "$FDIR2"; 
 V() { local obs="$1" qk="$2"; shift 2; local ex=(); while [ "$1" != -- ]; do ex+=("$1"); shift; done; shift
   N=$((N+1)); local envs=($BASEENV VERIFY_NONINTERACTIVE=1 VERIFY_ADMIN_EMAIL=$MA VERIFY_MEMBER_EMAIL=$MB); [ "$obs" = - ] || envs+=("VERIFY_OBSERVATIONS_FILE=$obs"); [ "$qk" = - ] || envs+=("FAKE_COG_QUIRK=$qk"); envs+=("FAKE_DIR=$CURFD")
   OUT="$(env "${envs[@]}" ${ex[@]+"${ex[@]}"} PATH="$BIN:$PATH" bash "$@" 2>&1)"; RC=$?; printf '%s\n' "$OUT" > "$OUTS/out-$N.txt"; }
-vid() { ls "$RUNS" | sed -n 's/^verify-//p' | tail -1; }
+# The newest run, NOT the lexically last: ids are v<yymmddHHMM>-<random>, so two runs created in the same minute (fast machines, CI) sort in random order. VID_SKIP names a run to ignore.
+vid() { ls "$RUNS" | sed -n 's/^verify-//p' | grep -vxF "${VID_SKIP:-__none__}" | tail -1; }
 RDIR() { printf '%s/verify-%s' "$RUNS" "$1"; }
 sget() { sed -n "s/^$2=//p" "$(RDIR "$1")/state.env" | tail -1; }
 DLOBS="$TMP/obs-yes"
@@ -174,7 +175,8 @@ yes_ "the listener serves loopback only and never shows the code" 'grep -q "127.
 yes_ "the test switch for a stand-in token endpoint is refused without VERIFY_OFFLINE and for any non-loopback address" 'V - - VERIFY_OFFLINE=0 -- "$VER" status "$ID"; [ "$RC" -ne 0 ] && printf "%s" "$OUT" | grep -q "only honoured for loopback stand-ins"; V - - VERIFY_AUTH_BASE=http://example.org:80 -- "$VER" status "$ID"; [ "$RC" -ne 0 ]'
 
 echo "=== F. the harness REPORTS a provider that deviates from the application's contract"
-CURFD="$FDIR2"; V - - -- "$VER" create; ID2="$(vid)"; RD2="$(RDIR "$ID2")"
+CURFD="$FDIR2"; VID_SKIP="$ID"; V - - -- "$VER" create; ID2="$(vid)"; unset VID_SKIP; RD2="$(RDIR "$ID2")"
+yes_ "the second run is told apart from the first even when both ids share a minute (VID_SKIP)" '[ -n "$ID2" ] && [ "$ID2" != "$ID" ]'
 dologin "$ID2" admin 0
 V "$TMP/obs-yes" resend-refused -- "$VER" check "$ID2" invite; R1="$RC"; O1="$OUT"
 yes_ "a provider that refuses the RESEND FAILS the invitation check (the application's resend would break)" '[ "$R1" -ne 0 ] && printf "%s" "$O1" | grep -q "FAIL I RESEND was refused"'
