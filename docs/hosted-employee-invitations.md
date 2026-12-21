@@ -1,11 +1,16 @@
 # Hosted Employee invitations, first sign-in, recovery and revocation
 
-Hosted mode only. **Status: implemented and covered by local tests with a fake identity provider. Nothing here has run against a real
-Cognito user pool, real e-mail delivery or AWS.** The owner verifies those (section 6). Off by default.
+> **Document type: design contract for the application's invitation feature, with a verification status table (section 6).** Map of the hosted documents: [hosted-and-aws-guide.md](hosted-and-aws-guide.md).
+>
+> **Status as of 2026-12-21.** Implemented and covered by local tests with a fake identity provider, and exercised against real Cognito and real e-mail during the 2026-12-20 AWS rehearsal (owner-reported; see [deployment-verification-2026-12-20.md](deployment-verification-2026-12-20.md)) and by the Cognito-only harness ([hosted-account-lifecycle-contract.md](hosted-account-lifecycle-contract.md) sections 7 to 9). Section 6 states which of the owner's live checks that covers and which remain open. Off by default.
+>
+> *Original status line, kept for the record:* "implemented and covered by local tests with a fake identity provider. Nothing here has run against a real Cognito user pool, real e-mail delivery or AWS."
+
+Hosted mode only.
 
 ## 1. What an Admin can do
 
-From an **Employee** record (Admin only; the Payroll Officer and Admin accounts stay operator-only, `hosted-runbook.md`):
+From an **Employee** record (Admin only). The Payroll Officer's record is managed here the same way (the access service treats the Employee and Payroll Officer roles as invitable); the Administrator never is (operator-provisioned and protected, `hosted-runbook.md`):
 
 | Action | Result |
 |---|---|
@@ -28,7 +33,7 @@ Access shows **Active** for an Employee linked earlier by the old console route 
   an already-bound person, or with a subject already linked to someone else, is refused and recorded (`IDENTITY_MISMATCH`,
   `SUBJECT_IN_USE`) and nothing is linked.
 - **Role checks unchanged.** The URL rules require the Admin (`SecurityConfig.roleRules`); the service checks again and audits a refusal
-  (`EMPLOYEE_ACCESS_REFUSED`). Officer and Admin records are refused (`TARGET_NOT_EMPLOYEE`); unsafe requests need the CSRF token and origin as before.
+  (`EMPLOYEE_ACCESS_REFUSED`). Administrator records are refused (`TARGET_NOT_EMPLOYEE`, a code name that predates Officer invitations); unsafe requests need the CSRF token and origin as before.
 - **No public self-signup.** The pool stays admin-create-only (section 3). The application has no sign-up route.
 - **Final revocation, on every route.** After a revoke, no new link can be made for that Employee account: the invitation service refuses (409), the legacy
   `POST /api/identity-links` refuses (409), and a database trigger (V23) refuses a direct insert. The only exception is an Admin's cancellation of a pending invitation (recorded in
@@ -54,11 +59,11 @@ Access shows **Active** for an Employee linked earlier by the old console route 
 
 ## 3. Cognito user pool requirements (owner)
 
-Create these when the pool is created; two cannot be changed afterwards. Nothing below was run by this change.
+Create these when the pool is created; two cannot be changed afterwards. The change that wrote this section ran nothing; the pool the demo launch creates from these settings was read back identical to them in the live harness runs (lifecycle contract section 9).
 
 | Requirement | Why |
 |---|---|
-| `UsernameAttributes = email` (**fixed at creation**) | The application invites by login email; the person signs in with it. The demo's **default** pool (`ops/hosted-demo/20-cognito.sh`: usernames, `admin_only` recovery) does **not** meet this; the opt-in `EMPLOYEE_INVITATIONS=yes` launch mode creates a pool that does (`hosted-demo-runbook.md` section 24, offline-tested only). |
+| `UsernameAttributes = email` (**fixed at creation**) | The application invites by login email; the person signs in with it. The demo's **default** pool (`ops/hosted-demo/20-cognito.sh`: usernames, `admin_only` recovery) does **not** meet this; the opt-in `EMPLOYEE_INVITATIONS=yes` launch mode creates a pool that does (`hosted-demo-runbook.md` section 24; offline-tested, run live by the harness and in the 2026-12-20 rehearsal). |
 | `AdminCreateUserConfig.AllowAdminCreateUserOnly = true` | No public self-signup. |
 | `AccountRecoverySetting = verified_email` (priority 1) | "Forgot your password?" sends a code to the verified address. The invitation marks the address verified. |
 | Email delivery: Cognito default sender (small daily limit) or SES | A real, deliverable mailbox is needed to test. The demo's `example.invalid` addresses cannot receive. |
@@ -87,7 +92,7 @@ is asked to choose their own; "Forgot your password?" sends the recovery code. T
 
 `docker-compose.hosted.yml` passes the first four to the backend only, with invitations off. AWS credentials come from the SDK's default
 chain (the instance role in a deployment). The backend role needs exactly these eight actions on the pool's ARN and nothing else: `cognito-idp:AdminCreateUser`, `AdminGetUser`, `AdminDeleteUser` (cancelling a pending invitation removes its unused account), `AdminDisableUser` and `AdminEnableUser` (suspend and reinstate), `AdminUserGlobalSignOut` (end tokens), `AdminResetUserPassword` (reset) and `AdminUpdateUserAttributes` (login-email change). `VerifyUserAttribute` needs no IAM right (the holder's own token), and `AdminSetUserPassword` is deliberately absent. The resource is that one pool's ARN (never a wildcard), and in a container the instance-metadata hop limit must allow the role (as for the Bedrock option, `hosted-demo-runbook.md` section 21).
-**The default launch does not grant this and does not create such a pool.** The opt-in demo mode (`EMPLOYEE_INVITATIONS=yes`, `hosted-demo-runbook.md` section 24) creates the pool and grants these eight actions on that exact pool ARN; its live behavior is unverified. Any other deployment is outside this change.
+**The default launch does not grant this and does not create such a pool.** The opt-in demo mode (`EMPLOYEE_INVITATIONS=yes`, `hosted-demo-runbook.md` section 24) creates the pool and grants these eight actions on that exact pool ARN. In the 2026-12-20 rehearsal the lifecycle operations succeeded with exactly this policy; that shows it is sufficient, and "no wider" holds by construction (one statement, the pool's ARN) and by the offline policy checks, not by a live negative test. Any other deployment is outside this change.
 
 ## 5. Limits (deliberate)
 
@@ -98,21 +103,25 @@ chain (the instance role in a deployment). The backend role needs exactly these 
   records `EMPLOYEE_ACCESS_INVITE_CLEANUP` with the outcome; a leftover provider account for that address then makes the next first send fail as `EXISTING_ACCOUNT` until the owner has confirmed it is an orphan from this invitation and removed it (or otherwise resolved the address conflict).
 - Revoking does not disable the provider account; it only ends the application's link and sessions. The provider account cannot sign in to the application without a link.
 - A person who has already set a password at the provider cannot be "re-invited" (`NOT_PENDING`); the Admin sees active access instead.
-- The Payroll Officer's and Admin's links remain operator-only. Profile edits, payroll declarations and deployment scripts are not part of this change.
+- The Administrator's link remains operator-only. The Payroll Officer is invited like an Employee (account management: [hosted-account-management.md](hosted-account-management.md)); the operator `link-officer` command and `POST /api/identity-links` remain as legacy paths. Profile edits, payroll declarations and deployment scripts are not part of this change.
 
 ## 6. What only the owner can verify (live)
 
-Record each with the date and without addresses or subjects.
+Record each with the date and without addresses or subjects. **Status as of 2026-12-21** (sources: the owner's report of the 2026-12-20 rehearsal and the harness runs; nothing here is a new AWS call):
 
-1. A real invitation email arrives and carries the temporary password and the application address.
-2. First sign-in prompts for a new password; the new password works; the Admin panel then shows **Active** and a first-signed-in time.
-3. "Forgot your password?" delivers a code to the verified address; after resetting, the person signs in to the **same** account.
-4. A resend after the temporary password expired works and the old temporary password stops working. **This is a separate check from any short rehearsal**: Cognito's minimum validity is one day, so it needs a pool kept past a full day (the demo launch's runs live at most 24 hours, `hosted-demo-runbook.md` section 24).
-5. A resend to an unreachable address shows the recorded failure message and a later retry succeeds.
-5a. Cancel a pending invitation: the old email link stops working and the unused Cognito user is gone; a new invitation to a corrected address works. The pool must accept the subject as the admin username for `AdminGetUser`/`AdminDeleteUser` (not for resend, which uses the account's own e-mail, see the stable-identity note above).
-6. Revoke while the person is signed in: their next click returns to the sign-in page; signing in again is refused ("not authorized").
-7. The IAM permissions of section 4 are sufficient and no wider.
-8. Billing for the pool and any email service after teardown.
+| # | Check | Status |
+|---|---|---|
+| 1 | A real invitation email arrives with the temporary password and the application address | **Exercised** in the rehearsal and the harness (invitation and resend emails arrived) |
+| 2 | First sign-in prompts for a new password; the new password works; the Admin panel shows **Active** | **Exercised.** One first-password challenge failed once with an invalid challenge transition; a retry with the same invitation succeeded |
+| 3 | "Forgot your password?" delivers a code to the verified address; after resetting, the person signs in to the **same** account | **Partly.** An Administrator-triggered password reset worked; Cognito's managed reset then sent a second code, which caused confusion (see [hosted-account-management.md](hosted-account-management.md)). The person's own self-service "Forgot your password?" path was not separately recorded |
+| 4 | A resend after the temporary password expired works and the old temporary password stops working | **Untested.** Cognito's minimum validity is one day, so it needs a pool kept past a full day (the demo launch's runs live at most 24 hours, `hosted-demo-runbook.md` section 24) |
+| 5 | A resend to an unreachable address shows the recorded failure message and a later retry succeeds | **Not recorded** in the rehearsal evidence |
+| 5a | Cancel a pending invitation: the old credentials stop working; a new invitation to a corrected address works. The pool must accept the subject as the admin username for `AdminGetUser`/`AdminDeleteUser` (not for resend, which uses the account's own e-mail) | **Exercised:** cancelled-invitation credentials were rejected and a replacement invitation worked. Removal of the unused Cognito user was not separately recorded |
+| 6 | Revoke while the person is signed in: their next click returns to the sign-in page; signing in again is refused | **Partly.** Permanent revocation was exercised and revoked and suspended accounts were denied sign-in; the next-click behaviour of a live session was not separately recorded |
+| 7 | The IAM permissions of section 4 are sufficient and no wider | **Sufficient: exercised.** **No wider:** by construction and offline checks only |
+| 8 | Billing for the pool and any email service after teardown | **Pending** (with the 24-hour recheck) |
+
+Also exercised in the rehearsal and not on the list above: suspension and reinstatement, a verified login-email change, and rejection of a duplicate address (the duplicate guard is described in the lifecycle contract, section 8).
 
 ## 7. Local verification (no AWS)
 
@@ -131,6 +140,6 @@ npm test
 
 (`./mvnw` on a POSIX shell.) `EmployeeInvitationIT` covers: onboarding to Active with the subject bound by the provider's answer; retries and
 a concurrent send creating no second link, account or provider call; a failed send, an outage and the retry; an expired invitation resent to
-the same identity; a different or already-linked subject refused; Officer and Employee callers refused on every verb, an Officer record refused and audited,
+the same identity; a different or already-linked subject refused; Officer and Employee callers refused on every verb, the Payroll Officer's record managed like an Employee's,
 disabled invitations (and `HostedInvitationStartupIT`: off by default, on only for the pool behind the issuer); a recovered sign-in landing on the same account and a different provider account with the same address getting no session; and revocation ending two
 live sessions on their next request while the employee, salary and account rows stay unchanged and the last working day neither revokes nor is changed by it.

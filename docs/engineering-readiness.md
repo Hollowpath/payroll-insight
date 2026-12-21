@@ -7,7 +7,7 @@ stated trigger occurs. Nothing here claims more than the repository shows.
 - Built by a single owner. No production
   traffic, real users or service levels. Runs locally; there is no standing AWS deployment. AWS evidence is limited to the
   owner-run checks listed under [AWS and AI evidence](#aws-and-ai-evidence).
-- The interface was redesigned with Tailwind v4 (light and dark themes, a theme toggle, a mobile Menu) and merged by pull request #58. The
+- The interface uses one Payroll Insight design system for all three roles (light and dark themes, a theme toggle, a mobile Menu, responsive tables, accessible dialogs), built on Tailwind v4; the redesign replaced the earlier theme from pull request #58. The
   frontend tests and CI cover it; the browser evidence for it is in [browser-flows.md](browser-flows.md).
 - Implemented (payroll baseline: migrations V1 to V14, merged into `main` on 2026-11-16 by pull requests #7 and #8): sign-in with role-based access,
   employee records with audit and salary history, company holidays with typed holidays, substitute days and a Draft/Complete
@@ -38,9 +38,7 @@ stated trigger occurs. Nothing here claims more than the repository shows.
 ## Evidence policy
 Documentation states what the code or a repeatable command shows. Check results are tied to a command and date, not asserted as
 standing facts. Agent-reported browser observations are labelled as such and are not repeatable evidence. The November 2026 GitHub CI results below are
-historical; current CI results are on the repository's GitHub Actions page (the latest runs); [testing.md](testing.md) holds coverage notes and dated test history. Repository settings such as branch protection,
-secret scanning and private vulnerability reporting remain **unverified** (branch protection through the API needs a plan the
-private repository does not have). Statements about earlier dates below are historical and keep their date.
+historical; current CI results are on the repository's GitHub Actions page (the latest runs); [testing.md](testing.md) holds coverage notes and dated test history. The repository is now public; its CI checks, GitHub security settings (read from the GitHub API on 2026-12-21) and open code-scanning alerts are recorded in [repository-security.md](repository-security.md). Statements about earlier dates below are historical and keep their date.
 
 ## Implemented controls
 | Area | Control | Evidence |
@@ -87,12 +85,11 @@ private repository does not have). Statements about earlier dates below are hist
 - Confirmed leave policies: every rejection requires a nonblank reason (the approval note is optional); holiday changes that
   would affect pending or approved leave are refused; cancellation of approved leave is not supported until its consent
   workflow is defined.
-- No automated browser tests; no load testing. Accessibility has automated checks in one browser only (the 2026-12-20 visual QA). A backup snapshot pair was created in the 2026-12-20 rehearsal; **restoring it was not tested**.
+- No automated browser tests; no load testing. Accessibility has automated checks only, in one browser: the 2026-12-20 visual QA and a 2026-12-21 audit of 204 page captures (three roles, both themes, three widths) for page overflow and text contrast; there has been **no screen-reader or manual assistive-technology testing**. A backup snapshot pair was created in the 2026-12-20 rehearsal; **restoring it was not tested**.
 - The demo credentials files were exposed once in a working session on 2026-11-16 and the 11 synthetic demo passwords were rotated the
   same day (no credential values are recorded anywhere in the repository).
 - No frontend dependency advisory is open (`npm audit`: 0 on 2026-12-21, after updating `cross-spawn` and `minimatch` in the lockfile). The backend had none after the Spring Boot 4.1.2 migration. See [dependency-advisories.md](dependency-advisories.md).
-  Nothing is risk-accepted. The backend has no open advisory after the Spring Boot 4.1.2 migration, but that rests on a
-  point-in-time OSV.dev query.
+  Nothing is risk-accepted. The backend had no open advisory after the Spring Boot 4.1.2 migration, assessed by a point-in-time OSV.dev query; the backend now builds on Spring Boot 4.2.0 and was not re-assessed by hand, but the OSV-Scanner job in CI (Dependency checks) succeeded on `main` on 2026-12-21.
 
 ## Dependency and publication review (2026-11-09; historical)
 - **Superseded 2026-12-21: resolved.** The lockfile now resolves `cross-spawn` 7.1.2 and `minimatch` 11.0.19, and `npm audit` reports 0. The note below is the earlier assessment, kept for history. **npm advisory GHSA-g3hv-75wg-m249 (`minimatch`, moderate denial of service via glob patterns), reassessed 2026-11-09.** `npm audit` still reports 7 moderate findings, all one chain: `typescript-eslint` to `@typescript-eslint/typescript-estree` to `minimatch` 10.2.6 (fixed in 11.0.1). Current evidence: the latest `typescript-eslint`/`typescript-estree` (8.72.1, the version installed) still depend on `minimatch` `^10.2.2`, so no tooling release removes it yet, and `npm audit fix --force` would install an older `typescript-eslint`. The package is development tooling only (`npm audit --omit=dev` reports 0); ESLint patterns here are fixed strings and no untrusted glob is supplied. Not suppressed and not accepted: the risk decision stays with the owner. Revisit when `typescript-eslint` depends on `minimatch` 11 or later.
@@ -114,9 +111,14 @@ private repository does not have). Statements about earlier dates below are hist
 - **Dangling comment.** The applied migration `V2__runtime_role_privileges.sql` still mentions a private setup script in a
   comment. It was left unchanged because editing an applied migration changes its Flyway checksum.
 
-## CSRF protection is disabled by design (2026-11-09)
+## CSRF protection differs by authentication mode (local review 2026-11-09; hosted assessment 2026-12-21)
 
-`SecurityConfig` disables Spring Security's CSRF protection, which a code scanner may flag. This section records why that is justified for the current design and what would invalidate it.
+Spring Security's built-in CSRF filter is switched off in **both** security chains, which a code scanner flags (CodeQL alerts 6 and 7). It is not left unprotected in both: **local mode** has no ambient credential, so CSRF does not apply; **hosted mode** uses a cookie session and enforces its own origin check and session-bound token. The local review follows; the hosted assessment, with its tests, is in [repository-security.md](repository-security.md#alerts-6-and-7-assessment-against-the-actual-chains).
+
+**Hosted mode (summary).** `HostedSessionFilter` requires the configured application origin (or a same-origin Referer) on every unsafe request and, for a signed-in session, an `X-XSRF-TOKEN` equal to an HMAC of that session's id; a missing or foreign value is a 403. Verified on 2026-12-21 by `HostedSessionIT` and `HostedLoginFlowIT` against PostgreSQL with a provider stub (MockMvc, not a browser, a proxy or real Cognito).
+
+### Local mode (reviewed 2026-11-09)
+`SecurityConfig` disables Spring Security's CSRF protection. This section records why that is justified for the local bearer-token design and what would invalidate it.
 
 **Why it is acceptable.** CSRF works only when the browser attaches the victim's credential on its own: a cookie, a server-side session, HTTP Basic or another browser-managed credential. Here the only thing that authenticates a request is an explicit `Authorization: Bearer` header, which the single-page app adds in script and which a page on another origin cannot add to a request the victim's browser makes (cross-origin scripts need a CORS preflight the API does not grant, and forms and no-CORS requests cannot set it). Being "stateless" is **not** the justification: a stateless application that read a token from a cookie would be exposed. The justification is that no ambient credential can authenticate a request, and that is checked by tests rather than assumed.
 
@@ -145,15 +147,15 @@ current (post-redesign) interface on AWS.
 | 2026-12-05 / 2026-12-06 | Bedrock Nova Micro, local backend, live attempts | Failed: HTTP 429 (Sydney), HTTP 403 (London) | Any Nova Micro output |
 | 2026-12-09 | Bedrock Mantle (`openai.gpt-oss-20b`, London), API smoke tests of the synchronous path and the asynchronous flow | Succeeded | Browser submission and polling |
 | 2026-12-10 | London SQS delivery with Mantle, API-level smoke test; a saved SQS/Mantle result viewed in the local browser | Passed; the saved result displayed | Browser submission and polling; billing |
-| 2026-12-20 | Temporary AWS rehearsal of commit `963c5d0`, owner-run, with Codex's independent review ([record](deployment-verification-2026-12-20.md)) | All three roles signed in; the account lifecycle; January and February payroll and the comparison; a payslip PDF and summary CSV matched the saved figures; an AI-assisted explanation was displayed in the browser; a snapshot pair was created; teardown verified (30 PASS) | Billing, the 24-hour recheck, backup restore, an outside-the-allowed-address test, scale, the Bedrock backend diagnostics and attempt budget |
+| 2026-12-20 | Temporary AWS rehearsal of commit `963c5d0`, owner-run, with an independent review ([record](deployment-verification-2026-12-20.md)) | All three roles signed in; the account lifecycle; January and February payroll and the comparison; a payslip PDF and summary CSV matched the saved figures; an AI-assisted explanation was displayed in the browser; a snapshot pair was created; teardown verified (30 PASS) | Billing, the 24-hour recheck, backup restore, an outside-the-allowed-address test, scale, the Bedrock backend diagnostics and attempt budget |
 | Historical hosted smoke test (date unspecified; [runbook section 17](hosted-demo-runbook.md#17-fifth-live-run-admin-sign-in-and-https-reached-two-host-fixes-made-permanent-no-identifiers)) | Temporary AWS deployment with synthetic data, owner-run | Cognito Admin sign-in worked; verified HTTPS; teardown verified by the owner (as reported by the owner) | Sign-out, billing, any other screen or role, module-by-module verification |
 
 **Done in part (2026-12-20): verification of the current app on AWS.** The rehearsal above covered a temporary deployment with synthetic data, the three roles, the payroll flows, a displayed AI explanation and a verified teardown. **Still pending:** billing verification and the 24-hour recheck. **Untested:** backup restore, outside-the-allowed-address access, scale, and the Bedrock backend diagnostics and attempt budget. For any further run, record it in a dated file (for example `docs/deployment-verification-<date>.md`) with: the commit and
 region; the method and conditions; what was observed after deployment, role by role; the browser steps and their outcomes; findings;
 teardown and the sweep that confirmed it; and a "what this does not show" list. Do not edit this table to claim more before that record exists.
 
-Local interface evidence (not AWS): the redesigned interface was captured on 2026-12-12 from the local demo database with scripted headless
-Chrome at 1280px and 390px, in light and dark; these are agent-driven captures of presentation, used for the README gallery, not an
+Local interface evidence (not AWS): the current interface was captured on 2026-12-20 and 2026-12-21 from the local application with scripted headless
+Chrome at 1440px, 820px and 390px, in light and dark, for all three roles. The README gallery uses viewport captures from the reproducible demo database ([demo-walkthrough.md](demo-walkthrough.md)) with full-page versions in `docs/screenshots/full/`. They are scripted captures of presentation, not an
 owner-observed run and not evidence of payroll correctness.
 
 ## Deferred controls
@@ -163,11 +165,11 @@ Reconciled 2026-11-17 against the merged payroll implementation. Controls the pa
 |---|---|---|
 | Image scanning for the application images | When an image is published or deployed | The local container stack builds images ([containers.md](containers.md)); no image scan has been run |
 | Automated browser (end-to-end) tests | When a UI regression escapes the component tests, or before a release candidate | Browser flows are manual ([browser-flows.md](browser-flows.md)); earlier browser observations were agent-reported only |
-| Branch protection / required CI checks | Now that the repository exists and CI has run | Owner action; **unverified**: the API reports branch protection needs a plan this private repository does not have (checked 2026-11-17) |
-| Secret scanning and push protection, Dependabot alerts, private vulnerability reporting | After the repository exists | Owner action; unverified (Dependabot version-update pull requests do run) |
+| Required CI checks on merges | Before accepting contributions from others | **Partly done** (read 2026-12-21): the `main` ruleset blocks deletion and force pushes, requires a pull request (no approvals required) and requires four CI checks (Backend verify, Frontend lint test and build, Gitleaks, Semgrep). The path-filtered workflows are deliberately not required ([`.github/CI-CHECKS.md`](../.github/CI-CHECKS.md)); enforcement has not been exercised: [repository-security.md](repository-security.md) |
+| Secret scanning and push protection, Dependabot alerts, private vulnerability reporting | After the repository exists | **Enabled** (verified 2026-12-21 through the GitHub API; 0 open Dependabot or secret-scanning alerts). CodeQL default setup is configured; of its 7 alerts on 2026-12-21, two CSRF findings were dismissed by the owner as false positives and five TLS findings (test harnesses) remain open, with fixes committed locally and closure pending a fresh scan: [repository-security.md](repository-security.md) |
 | Re-run the secret scan on repository history | Now that Git history exists | **Done locally on 2026-12-11** (Gitleaks 8.30.1, all refs, redacted, 56 commits with diffs): 1 finding, a likely false positive in a test fixture, not allowlisted and not confirmed against any credential. CI scans new commits only (see the CI rows above); the 2026-11-09 scratch-copy scan is historical |
 | Login throttling, MFA | Before any use beyond local synthetic data | Not built |
-| Deploy hosted authentication: real pool, domain and callback, production secrets, TLS and proxy; scheduled cleanup run; confirm Cognito billing for both spikes; Admin/Officer replacement (OQ-H-9) | Before any use beyond local synthetic data | Implemented and verified in isolated tests; one earlier temporary smoke test reached Admin sign-in over HTTPS and the 2026-12-20 rehearsal exercised all three roles ([record](deployment-verification-2026-12-20.md); [runbook section 17](hosted-demo-runbook.md#17-fifth-live-run-admin-sign-in-and-https-reached-two-host-fixes-made-permanent-no-identifiers)); standing deployment pending (`docs/hosted-runbook.md`) |
+| Deploy hosted authentication: real pool, domain and callback, production secrets, TLS and proxy; scheduled cleanup run; confirm Cognito billing for both spikes; replacement or recovery of the Admin and Officer links | Before any use beyond local synthetic data | Implemented and verified in isolated tests; one earlier temporary smoke test reached Admin sign-in over HTTPS and the 2026-12-20 rehearsal exercised all three roles ([record](deployment-verification-2026-12-20.md); [runbook section 17](hosted-demo-runbook.md#17-fifth-live-run-admin-sign-in-and-https-reached-two-host-fixes-made-permanent-no-identifiers)); standing deployment pending (`docs/hosted-runbook.md`) |
 | Independent bilingual review and legal review of the payslip glossary; fonts for other scripts | Before any use beyond the owner's demonstration | The release `PSG-2026-01` is an owner self-review; fonts cover Latin, Greek and Cyrillic only |
 | Run the document worker by default / production document storage | When payslips must be generated without manual enabling, or before any deployment | Worker off by default; the store is a private local directory |
 | Payment execution, bank files, statutory returns | Only if the owner authorises it and a compliance review exists | Out of scope; payment is recorded as external |
@@ -176,7 +178,7 @@ Reconciled 2026-11-17 against the merged payroll implementation. Controls the pa
 | Declarative infrastructure as code, deployment CI, enforced cost controls | Before a standing AWS deployment | Not built. Runbooks and owner-run Bash scripts exist (`docs/hosted-demo-runbook.md`, `ops/`); the AI adapter exists with a shared daily attempt cap that bounds attempts, not spend |
 | Full verification of the current app on AWS | Before any claim that the current app runs on AWS | **Partly done**: the 2026-12-20 rehearsal ([record](deployment-verification-2026-12-20.md)) covered the three roles, the payroll flows, a displayed explanation and a verified teardown; **billing review and the 24-hour recheck are pending**; restore, outside-the-allowed-address access and scale are untested |
 | Accessibility audit, load tests, backup/restore tests | Before any user beyond the owner | Not performed |
-| Backend dependency vulnerability scan in CI | When a scanner is chosen or Dependabot alerts prove insufficient | Not built |
+| Backend dependency vulnerability scan in CI | When a scanner is chosen or Dependabot alerts prove insufficient | **Done:** the Dependency checks workflow runs OSV-Scanner over the backend dependency tree and the frontend lockfile, plus GitHub dependency review on pull requests ([repository-security.md](repository-security.md)). Not run: image scanning |
 
 **Closed by the payroll implementation (no longer deferred):** month-lock enforcement for leave, overtime and payroll sources
 (`PayrollRunMonthGuard`, `PayrollLifecycleIT`); overtime pay, payroll persistence and pay endpoints (V11 to V13, payroll views and
@@ -184,7 +186,7 @@ payslips). Earlier versions of this table listed them as "seam only" and "not bu
 history.
 
 ## Repository metadata (owner to set)
-Proposed GitHub description for the private repository `payroll-insight`: "HR, leave and 2026 payroll workflow (calculations, approval lifecycle, bilingual payslip PDFs) built with Spring Boot, React and PostgreSQL. Local, synthetic-data portfolio demonstration for a supported profile, not certified payroll software; optional Bedrock explanations and owner-run AWS scripts exist, full AWS verification pending." The application and root folder keep their current names.
+The repository is public. Its GitHub description (a setting, not a file) currently reads "Malaysian HR and payroll demonstration with Spring Boot, React, PostgreSQL, explainable payslips and AWS deployment verification." That last phrase can read as an ongoing deployment; a more exact proposal: "HR, leave and 2026 payroll workflow (calculations, approval lifecycle, bilingual payslip PDFs) built with Spring Boot, React and PostgreSQL. Local, synthetic-data portfolio demonstration for a supported profile, not certified payroll software; optional Bedrock explanations and owner-run AWS scripts exist, full AWS verification pending." The application and root folder keep their current names.
 
 ## Review cadence
 Revisit this file whenever a trigger is met or a gap is closed. Update the tables; do not delete the history of what was claimed.

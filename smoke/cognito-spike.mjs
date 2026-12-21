@@ -9,9 +9,11 @@ import http from 'node:http';
 import { fileURLToPath } from 'node:url';
 import { Spike, aws, REGION } from './cognito-aws.mjs';
 import { runSpike } from './cognito-checks.mjs';
+import { trustOnly } from './tls-trust.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const OUT = path.join(ROOT, '.local', 'spike');                         // git-ignored
+const TRUSTED_CERT = path.join(OUT, 'certs', 'cert.pem');                // the generated throwaway certificate: the only one trusted (the browser also talks to real Cognito)
 const WIN = process.platform === 'win32';
 const APP = 'https://app.localhost:8443';
 const NGINX = 'hrp-spike-nginx';
@@ -27,7 +29,7 @@ async function waitFor(fn, what, ms) {
   throw new Error(`timed out waiting for ${what}`);
 }
 const appStatus = (p) => new Promise((resolve, reject) => {
-  const req = https.request({ host: '127.0.0.1', port: 8443, path: p, headers: { Host: 'app.localhost:8443' }, rejectUnauthorized: false }, (res) => { res.resume(); resolve(res.statusCode); });
+  const req = https.request({ host: '127.0.0.1', port: 8443, path: p, headers: { Host: 'app.localhost:8443' }, ...trustOnly(TRUSTED_CERT, 'app.localhost') }, (res) => { res.resume(); resolve(res.statusCode); });
   req.on('error', reject); req.end();
 });
 const controlCall = (port) => (p) => new Promise((resolve, reject) => {
@@ -116,7 +118,7 @@ try {
   await waitFor(async () => (await appStatus('/api/auth/mode')) === 200, 'nginx -> backend /api/auth/mode', 60000);
 
   step('R-12 and BT-1 in Chrome against real Cognito');
-  const out = await runSpike({ browserPath, control: controlCall(ready.controlPort), creds, cfg });
+  const out = await runSpike({ browserPath, control: controlCall(ready.controlPort), creds, cfg, trustedCert: TRUSTED_CERT });
   report.meta = out.meta;
   report.results = out.results;
   const failedChecks = out.results.filter((r) => !r.ok);

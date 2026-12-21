@@ -1,8 +1,8 @@
 # Proposal: functional fixes from the 2026-12-20 AWS rehearsal
 
-> **Historical record.** This proposal was approved and implemented locally in the commits following `a537288` on `fix/rehearsal-application` (verified locally, not deployed to AWS). Read it for the reasoning; the current behaviour is described in the [README](../README.md), [hosted-runbook.md](hosted-runbook.md#session-lifetime) and [bedrock-explanations.md](bedrock-explanations.md). Where it differs (for example the 5-minute warning window and the richer statement set), the code and those documents win.
+> **Historical record.** This proposal was approved and implemented locally and merged into `main` (verified locally, not deployed to AWS; the first implementing commit is `5c609ed`). Read it for the reasoning; the current behaviour is described in the [README](../README.md), [hosted-runbook.md](hosted-runbook.md#session-lifetime) and [bedrock-explanations.md](bedrock-explanations.md). Where it differs (for example the 5-minute warning window and the richer statement set), the code and those documents win.
 
-Status when written: **proposal for Codex's review. Nothing was implemented, deployed or pushed.** Source of the findings: rows 2, 3, 4, 6 and the owner's
+Status when written: **a proposal for review; nothing was yet implemented, deployed or pushed.** Source of the findings: rows 2, 3, 4, 6 and the owner's
 explanation finding in [deployment-verification-2026-12-20.md](deployment-verification-2026-12-20.md). The visual redesign is out of scope.
 Everything below was read from the code at `14a4c11`; no AWS or Cognito call was made, so Cognito behaviour in section 4 is **unverified** and says so.
 
@@ -39,7 +39,7 @@ Code:
 
 Frontend (small): `/api/auth/me` additionally returns `sessionEndsAt` (the absolute limit, a timestamp the server already has). `AuthProvider` shows a non-blocking notice about 5 minutes before it, so a user can finish a form. The existing 401 handler still covers every expiry. Optional; the backend change stands without it.
 
-**Things Codex should check.**
+**Review points raised with the proposal.**
 - Background polling must not keep a session alive. Today the only timers are `PayslipExplanationPage` and `PayslipsPage` (one-minute, capped polls), so there is no leak; if a poll is added later it would count as activity. Noted in the code comment rather than solved with a header, to avoid a spoofable "this is a poll" signal.
 - Cognito's own browser session is separate and longer. After an app-session expiry, "Sign in" may complete without a password prompt. That is expected and unchanged.
 - `RehearsalClock`/`OperationalClock`: use the same `now()` the store already uses so the rehearsal offset clock behaves as today.
@@ -174,11 +174,9 @@ Frontend: `PayslipExplanationPage` renders each statement as its own short secti
 
 ---
 
-## What I need decided before implementing
+## Decisions taken before implementing
 
-1. Section 1 numbers: idle window (proposed 30 min) and absolute limit (proposed 8 h).
-2. Section 4: confirm A (wording) now with the live check later, rather than B.
-3. Section 5: confirm the richer statements are also shown on the no-model sample path.
+All three were approved: (1) a 30-minute idle window and an 8-hour absolute limit; (2) password-reset option A, wording only now, with the live Cognito check deferred; (3) the richer statements are shown on the no-model path as well as the AI-assisted one.
 
-## Verification plan once approved
+## Verification plan
 Backend: unit and `*IT` classes named above (Testcontainers PostgreSQL, as the existing hosted tests). Frontend: `npm run typecheck`, `npm run lint`, `npm test`. No AWS, no Cognito calls, no push, no deploy.

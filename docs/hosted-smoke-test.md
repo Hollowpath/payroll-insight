@@ -1,5 +1,7 @@
 # Hosted sign-in browser smoke test
 
+> **Document type: current local test procedure with one recorded run.** Map: [hosted-and-aws-guide.md](hosted-and-aws-guide.md).
+
 A disposable, local, test-only check that the hosted sign-in works in a real browser across two sites. It is **not** part of the normal
 test suites, it never touches AWS or a real identity provider, and it uses synthetic data only.
 
@@ -60,10 +62,21 @@ paths only; it contains no cookie values, codes, states, tokens or subjects.
 2026-12-03, Chrome 158.0.8127.89 (headless, `playwright-core` 1.65.2), Windows 11, nginx 1.31 unprivileged container: 12 of 12 checks ran and
 passed.
 
+## Re-run after the TLS change (2026-12-21)
+
+The recorded run above predates two changes: the harness's TLS handling (see Limits) and the application's session and menu changes. Run locally on 2026-12-21 (Docker, the disposable PostgreSQL, the provider stub and Chrome 159; no AWS, no credentials), the first attempt with the new TLS handling stopped, and so did the unmodified code, for two reasons that were out of date in the harness and not caused by TLS:
+
+- **Cookie lifetime.** Check 4 expected the session cookie to last about 15 minutes. The application's cookie now carries `Max-Age=28800` (8 hours; the server decides the real end, [hosted-runbook.md](hosted-runbook.md#session-lifetime)). Check 4 and the Cognito spike's equivalent now expect 8 hours (more than 28700 s and at most 28800 s).
+- **Sign out.** Sign out now lives inside the account menu and is not in the page until the menu is open. The harnesses open the menu first (`signOut` in `checks.mjs`).
+
+After both corrections the local run passes **12 of 12** (same checks as the recorded run, Chrome 159.0.8154.112, `playwright-core` 1.65.2). The failure had hidden the checks after logout, so those ran in this run for the first time since the application changed.
+
+Still not re-run after the TLS change: `hosted-rehearsal.mjs`, `hosted-rehearsal-clock.mjs` (both need the full Compose stack) and the Cognito spike (needs real Cognito, which was out of scope). The spike's lifetime and sign-out corrections are therefore untested; its TLS handling is covered by `tls-trust.test.mjs` and a syntax check only.
+
 ## Limits
 
-- Certificate errors are ignored by the harness (self-signed certificate).
+- **TLS trust (changed 2026-12-21).** Earlier versions of every harness switched certificate validation off (`rejectUnauthorized: false`, `ignoreHTTPSErrors: true`), including the recorded run above. Each harness now trusts only the throwaway certificate it generates (`smoke/tls-trust.mjs`): Node requests use it as their only CA and verify the host name; Chrome gets `--ignore-certificate-errors-spki-list` for that certificate's public key, so any other certificate is refused. Chrome's pin does not check the host name for that one key; the host name is checked on the Node side. `smoke/tls-trust.test.mjs` guards this (`node --test smoke/tls-trust.test.mjs`, also run in CI). `trustOnly` also sets `rejectUnauthorized: true` explicitly, so a caller's `NODE_TLS_REJECT_UNAUTHORIZED=0` cannot weaken those requests (tested). The recorded run predates the change; see "Re-run after the TLS change" below.
 - `return_path` is not passed, so a protected route is not restored after sign-in; the app lands on the default page.
 - In the stub, the `/authorize` redirect chain is started by the app page, so Chrome counts the callback as same-site-initiated and also sends the Strict session cookie there. Check 6 therefore probes a navigation started from the provider site, which is how a real provider page behaves.
 - Headless Chrome only; no Firefox or Safari.
-- Live Cognito and AWS are untested and are a separately authorized step.
+- Live Cognito and AWS are not touched by this harness. They were exercised separately (`docs/hosted-cognito-spike.md`, the demo runbook and `docs/deployment-verification-2026-12-20.md`), each with the owner's authorization.

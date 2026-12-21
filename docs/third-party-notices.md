@@ -30,4 +30,4 @@ job stays pending. Supporting those scripts would need additional, separately ap
 
 ## Apache PDFBox
 
-`org.apache.pdfbox:pdfbox` 3.0.4 (Apache License 2.0) renders and embeds the fonts; it is a Maven dependency, not copied into the source tree.
+`org.apache.pdfbox:pdfbox` (Apache License 2.0; the version is `pdfbox.version` in `backend/pom.xml`, 3.0.8 on 2026-12-21) renders and embeds the fonts; it is a Maven dependency, not copied into the source tree.

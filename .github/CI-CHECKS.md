@@ -1,5 +1,9 @@
 # CI checks and which of them may be required
 
+> **Document type: reference for repository maintainers.** Map of the hosted and AWS documents: [docs/hosted-and-aws-guide.md](../docs/hosted-and-aws-guide.md).
+>
+> **Status as of 2026-12-21.** The workflows below were added in one change set and ran on GitHub for commit `7e34c01` (pull request event); all five workflow runs for that commit, including **Operational scripts (offline)**, concluded `success`. The configuration was checked by static analysers (actionlint, zizmor) and reviewed with AI assistance (Claude Code and Codex); it has not had a separate human security review. This repository does not change any branch-protection or ruleset setting.
+
 This describes the workflows in `.github/workflows/` and, above all, **which of their statuses must never be made unconditionally required**. It is guidance for whoever configures branch protection or rulesets; the workflows do not change any repository setting.
 
 ## Why path filtering matters for required statuses
@@ -13,7 +17,7 @@ A workflow with a `paths:` filter does not run at all on a pull request that tou
 | `ci.yml` (backend, frontend, Gitleaks, Semgrep, ShellCheck) | every pull request, push to `main`, manual | none | **Yes**, per job. ShellCheck is report-only and always passes, so requiring it has no effect |
 | `workflow-lint.yml` (actionlint, zizmor) | pull request, push to `main`, weekly, manual | `.github/workflows/**` | **No.** Absent on pull requests that do not touch workflows |
 | `dependency-checks.yml` (`dependency-review`, `osv-scan`) | pull request, push to `main`, weekly, manual | `backend/pom.xml`, `frontend/package.json`, `frontend/package-lock.json`, the workflow file | **No.** Absent on pull requests that do not touch manifests. `dependency-review` also only exists on pull requests |
-| `ops-offline.yml` (hosted-demo and RDS offline suites) | pull request, push to `main`, manual | `ops/**`, `docs/**`, `hosted/**`, `smoke/**`, compose files, `.env*.example`, the two Dockerfiles, the `hostedauth` package, the migrations, `frontend/src/styles.css`, the workflow file | **No.** Absent on most application pull requests |
+| `ops-offline.yml` (hosted-demo and RDS offline suites, plus the smoke harness TLS-trust test) | pull request, push to `main`, manual | `ops/**`, `docs/**`, `hosted/**`, `smoke/**`, compose files, `.env*.example`, the two Dockerfiles, the `hostedauth` package, the migrations, `frontend/src/styles.css`, the workflow file | **No.** Absent on most application pull requests |
 | `docs-links.yml` (relative links and anchors) | pull request, push to `main`, manual | `**/*.md`, the workflow file | **No.** Absent on pull requests that change no Markdown |
 | `docs-external-links.yml` (external links) | weekly, manual | not applicable (never on pull requests) | **No, never.** It needs the network and fails for transient reasons; it has no status on a pull request |
 

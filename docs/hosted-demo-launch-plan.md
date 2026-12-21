@@ -1,6 +1,10 @@
-# Hosted demo: launch plan for one synthetic demo (planning only)
+# Hosted demo: launch plan for one synthetic demo (historical plan; the demo has since been launched)
 
-**Status: proposal for owner approval. No AWS call was made and nothing was created or run to write this.**
+> **Document type: historical plan, partly superseded.** For the current instructions use [hosted-demo-runbook.md](hosted-demo-runbook.md); for what happened, [deployment-verification-2026-12-20.md](deployment-verification-2026-12-20.md). Map: [hosted-and-aws-guide.md](hosted-and-aws-guide.md).
+>
+> **Status as of 2026-12-21.** The plan was executed: the scripts it describes were written, ran in five live runs and a full rehearsal on 2026-12-20, and the environment was torn down (verified). Billing and the 24-hour recheck are pending. Settings the plan called "proposed" (24 h lifetime, USD 3 ceiling) are the owner's decisions per run. Section 9, item 11 and section 10 carry dated notes.
+>
+> *Original status line, kept:* "proposal for owner approval. No AWS call was made and nothing was created or run to write this."
 Synthetic data only. It builds on the merged hosted Compose stack (`docker-compose.hosted.yml`, `docs/hosted-containers.md`), the database setup order and logging rules
 (`docs/hosted-runbook.md`) and the RDS rehearsal (`docs/rds-rehearsal-runbook.md`, whose fourth run passed; its billing is still pending). Where this plan reuses a rehearsal
 script, that script is named; anything new is marked **to write** and is not claimed to exist.
@@ -153,8 +157,9 @@ There is no dead-man delete on the host (resource 8). The owner's calendar entry
 9. **Cleanup is not scheduled:** rows become eligible 24 hours after expiry, so a 24-hour demo has none; run `cleanup` once by hand before teardown (expect zero rows), or decide otherwise.
 10. **Payslip worker:** off by default; enable it only if the demo shows payslips (`HRPAYROLL_DOCUMENTS_WORKER_ENABLED=true`), and then the data volume matters.
 11. **Not proven:** the host's memory, the whole stack against real Cognito and RDS together (the pieces were each rehearsed; the combination was not), a restore, and every item marked **to write**.
+    > **Update 2026-12-21:** the 2026-12-20 rehearsal ran the whole stack against real Cognito and RDS on one small instance with two synthetic employees; that is one run, not a capacity test. A **restore remains untested** (a backup pair was created). The items marked **to write** now exist as `60-backup.sh`, `90-teardown.sh` and `95-verify-gone.sh`; see the runbook.
 
-## 10. First commands (scripts now exist; nothing has been run against AWS)
+## 10. First commands (the scripts exist and have run against AWS; see the runbook ledger)
 Inputs, DNS validation path, smoke checklist, restore checksum check and teardown: [hosted-demo-runbook.md](hosted-demo-runbook.md). Lifetime (24 h) and ceiling (USD 3) remain proposed settings.
 
 ```bash

@@ -2,7 +2,7 @@
 
 A dated record of one temporary AWS rehearsal of Payroll Insight commit `963c5d0a338a29c0780b12f0abfd494a10835002` (short form `963c5d0`) and the checks run against it. The environment was destroyed afterwards; nothing described here is running. This is evidence about that single run, not a claim about production readiness, availability, cost or security. See [engineering-readiness.md](engineering-readiness.md).
 
-**How to read the evidence.** Each statement comes from one of three sources, named where it matters: the **owner's** live observation, **Codex's** independent review of the same day, or the **run's own script output** (host stages, payslip verification, `95-verify-gone.sh`). Nothing here was measured by an automated browser test of the payroll flows. All people, employers, salaries and payments are synthetic rehearsal data. No account identifier, resource identifier, host name, address, email address or credential is recorded in this document.
+**How to read the evidence.** Each statement comes from one of three sources, named where it matters: the **owner's** live observation, **Codex's** independent AI-assisted review of the same day, or the **run's own script output** (host stages, payslip verification, `95-verify-gone.sh`). **Codex is an AI coding assistant, and the visual QA findings were produced by an AI assistant (Claude) driving a browser: neither is an independent human audit, and the owner's observations are a single operator's.** Nothing here was measured by an automated browser test of the payroll flows. All people, employers, salaries and payments are synthetic rehearsal data. No account identifier, resource identifier, host name, address, email address or credential is recorded in this document.
 
 > **Later fixes.** Rows 2, 3, 4, 6 (wording only) and 7 of the table below, and the explanation finding, were addressed afterwards, integrated locally and verified **locally only**; this record is unchanged evidence about `963c5d0`. See the README section on AWS and AI status.
 
@@ -66,7 +66,7 @@ Both comparison screens showed the differences correctly. All figures and record
 
 ## Documents (Codex, and run output)
 
-- Codex independently opened the **January summary CSV** and Employee A's **January payslip PDF**. Their figures matched the saved payroll results (including Employee A's January net pay of RM 3,128.02).
+- Codex (an AI coding assistant) opened the **January summary CSV** and Employee A's **January payslip PDF**. Their figures matched the saved payroll results (including Employee A's January net pay of RM 3,128.02).
 - The hosted payslip verification script reported **4 READY rows, 4 verified files, 0 missing files, 0 size mismatches, 0 checksum mismatches, 0 malformed rows and 0 orphan files**, so every READY payslip row had a file with the stored size and SHA-256.
 
 ## Bedrock (owner)
@@ -84,7 +84,7 @@ A separate Playwright review of the live site covered the three roles in isolate
   - Medium: disabled buttons look like wireframe placeholders and give no reason; unbalanced content width; a bulky mobile and tablet header where the notification panel and menu can stack; table headers falling to about 10 px on mobile; the Holidays page placing four admin forms far above the list.
   - Low-Medium and Low: flat visual hierarchy from uniformly heavy borders, small touch targets, no selected state on the Approvals filter, inconsistent field widths, sparse sign-in screens, a bare "not available for your role" banner, and one item to verify (a narrow strip beside the header, possibly a capture artefact).
 - **Worked well:** dark mode complete and consistent, keyboard focus clearly visible, and automated checks found no text-contrast failures, unlabelled controls, console errors or failed requests.
-- **Codex's additional visual findings** (from an independent review of representative screenshots, beyond the 13 above; the raw screenshots stay private):
+- **Codex's additional visual findings** (from a Codex review of representative screenshots, beyond the 13 above; the raw screenshots stay private):
   - **Inconsistent payroll page styling.**
   - **Weak information hierarchy.**
   - **Inconsistent branding.**
@@ -116,7 +116,7 @@ A separate Playwright review of the live site covered the three roles in isolate
 - `95-verify-gone.sh` reported **30 PASS** checks and confirmed that **no run resources remained, by ID and by name**.
 - A **tagging API warning** remained; it is consistent with the tagging index lagging behind deletion, and the individual resource checks all passed.
 - **Both backup snapshots were deleted.**
-- **Codex independently verified** that the local private directory, the master password file, the certificate-authority directory, the trusted certificate and the hosts-file mapping were removed from the owner's machine.
+- **Codex checked** (AI-assisted review of the owner's machine) that the local private directory, the master password file, the certificate-authority directory, the trusted certificate and the hosts-file mapping were removed from the owner's machine.
 - The Cognito-only verification pools of earlier days (see the contract page) are separate runs with their own teardown and are not covered here.
 
 ## Pending
@@ -132,4 +132,4 @@ A separate Playwright review of the live site covered the three roles in isolate
 - **No production-scale or concurrent workload,** no load or throttling test, and one small instance with two employees. Nothing here says anything about performance or availability.
 - **Not exercised in the browser:** form validation and success states in the visual QA, and failed or denied actions beyond the account-lifecycle denials listed above. A negative-case sweep of the payroll flows (wrong inputs, blocked results, role boundaries) was not run.
 - **Bedrock:** backend job diagnostics, the daily attempt budget and billing were not checked; only one explanation was requested.
-- **One run, one operator, one address, two regions (infrastructure in Singapore, Bedrock configured for London), synthetic data.** Single manual observations by the owner, with Codex's independent look at the documents, the visual QA screenshots and the local teardown. It is not an automated test result and does not make a security, privacy or compliance claim.
+- **One run, one operator, one address, two regions (infrastructure in Singapore, Bedrock configured for London), synthetic data.** Single manual observations by the owner, with Codex's AI-assisted look at the documents, the visual QA screenshots and the local teardown. It is not an automated test result and does not make a security, privacy or compliance claim.

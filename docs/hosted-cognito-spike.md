@@ -1,5 +1,9 @@
 # Hosted sign-in Cognito spike (R-12 and BT-1)
 
+> **Document type: recorded outcome and procedure for one test-only spike** (2026-12-03: 20 of 20 checks passed after earlier harness-only failures, below). It is historical evidence for the confidential-client flow; it is not the demo's launch procedure. Map: [hosted-and-aws-guide.md](hosted-and-aws-guide.md).
+>
+> **Status as of 2026-12-21.** Later live work (the demo launches, the Cognito-only account harness and the 2026-12-20 rehearsal) used Cognito through the hosted demo scripts, not this harness. The account-management behaviours it did not cover are in `docs/hosted-account-lifecycle-contract.md`.
+
 A disposable, test-only run of the confidential-client flow against a **real** Amazon Cognito pool, in real Chrome, through the local
 HTTPS harness of [hosted-smoke-test.md](hosted-smoke-test.md). It creates AWS resources, so it needs the owner's explicit approval
 each time (a `$0` spend ceiling and same-session teardown were approved for the run recorded below). It is not part of any normal
@@ -85,5 +89,7 @@ secret words and held none.
 
 ## Limits
 
-Certificate errors are ignored for the self-signed local app origin; headless Chrome only; `return_path` is not passed, so a protected
+Certificate errors were ignored for the self-signed local app origin when the spike ran (original wording; see the update below); headless Chrome only; `return_path` is not passed, so a protected
 route is not restored after sign-in; one synthetic user and the Singapore region only.
+
+> **Update 2026-12-21:** the harness no longer ignores certificate errors. It trusts only its own generated certificate (by public-key pin in Chrome, as the only CA for Node requests), and every other certificate, including Cognito's, is validated normally. The recorded live spike ran with the earlier behaviour. The same day the spike's session-cookie lifetime expectation (15 minutes) was changed to the application's current 8 hours, and its sign-out step now opens the account menu first. The changed harness has not been run against real Cognito, so neither correction is tested there.

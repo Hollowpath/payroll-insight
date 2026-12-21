@@ -4,7 +4,7 @@
 
 Original text follows.
 
-Evidence: `payroll-insight-visual-qa-2026-12-20/REPORT.md` (13 findings, 162 page captures). Codex's findings were not supplied with the request; they are to be merged into section 6.
+Evidence: `payroll-insight-visual-qa-2026-12-20/REPORT.md` (13 findings, 162 page captures). Further review findings (below) were merged into section 6 during implementation.
 
 ## 1. Direction
 
@@ -52,8 +52,8 @@ Payroll rules, access controls, compliance copy, session behaviour and the five 
 - Automated audit repeated per page: horizontal overflow, text under 12px, target size, contrast, unlabelled controls.
 - Frontend lint, typecheck and the full suite; the backend is untouched except where an evidence link needs a comparison route.
 
-## 7. Questions
+## 7. Questions asked, and the answers
 
-1. Codex's findings: please paste or point me to them.
-2. Brand: keep the blue accent and a text wordmark with a simple geometric mark (my default), or do you have a logo or colour?
-3. Delete on Holidays: a confirm dialog (default), or undo?
+1. **Additional review findings:** supplied and merged. The cream-and-serif payroll pages clashed with the rest of the application; net pay, available leave and payroll status needed stronger hierarchy; the "HR & Payroll" header was inconsistent with the Payroll Insight brand; and status labels wrapped on mobile in leave requests as well as substitute days.
+2. **Brand:** keep the blue accent, the Payroll Insight wordmark and a simple geometric mark.
+3. **Delete on Holidays:** a confirmation dialog.

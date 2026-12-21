@@ -8,7 +8,7 @@ evidence is the Vitest screen tests (mocked `fetch`) and the backend integration
 Where a flow cannot be completed with the evidence the owner has supplied, that is stated rather than worked around.
 
 ## Setup (once)
-1. Follow the README steps 1 to 6 with `APP_SEED_ENABLED=true`, and start the backend once more with
+1. Follow [getting-started.md](getting-started.md) steps 1 to 6 with `APP_SEED_ENABLED=true`, and start the backend once more with
    `APP_SEED_PAYROLL_FIXTURES=true` (it can be set on the same start). Check the startup log for the lines starting
    `Payroll fixture [...]`: they list, step by step, what was created, what already existed (and was left alone) and what was skipped.
 2. Sign in with the accounts in `.local/seed-credentials.txt`. The synthetic **Payroll Officer** and **Employee A** are fully
@@ -17,15 +17,15 @@ Where a flow cannot be completed with the evidence the owner has supplied, that 
    `APP_DEMO_TIME_OFFSET=-P320D` (an advancing offset, at most 400 days either way, local profile only). Every page then shows
    the **demo business date** banner. Leases, backoff and file ages always use real time.
 
-## Current interface (after the Tailwind redesign, pull request #58)
-The flows below describe behaviour; the screens now look like this. Navigation is a top bar with the same role-based links
-(the table in Flow 1 is unchanged). Under 56rem wide it collapses into a **Menu** button; Notifications (a bell with an unread
+## Current interface (Payroll Insight design system)
+The flows below describe behaviour; the screens now look like this (a later redesign replaced the earlier Tailwind theme). Navigation is a top bar with the same role-based links
+(the table in Flow 1 is unchanged). Where the role's links no longer fit, they collapse into a **Menu** sheet (the Administrator's eight links do at tablet width); Notifications (a bell with an unread
 count), the **light/dark toggle** and Sign out stay in the header. The toggle follows the system theme on first visit and then saves
 your choice in the browser. Payslips on a narrow screen expand the chosen month directly under its own row; on a wide screen the
 details open below the table. The company comparison leads with the **company net-pay change**, has **Show changes only** and a
 **Largest net-pay change** sort, and scrolls sideways inside its own labelled region at 390px. Local synthetic screenshots of three of these
-screens are in [docs/screenshots/](screenshots/) and are used in the README; they are agent-driven captures of presentation, not a
-recorded run, and none was taken on AWS.
+screens are in [docs/screenshots/](screenshots/) and are used in the README; they are scripted captures of presentation, not a
+recorded run, and none was taken on AWS. Viewport captures are in that folder and full-page versions in `docs/screenshots/full/`.
 
 ## Flow 1: who can see and do what (all three roles)
 | Sign in as | Expected |
@@ -69,7 +69,7 @@ Submission opens at 18:00 Asia/Kuala_Lumpur on the final scheduled working day, 
 Officer: confirm and **Submit for approval**. Admin: **Send back** with a reason (the Officer is notified), or **Approve** the exact
 reviewed revision (the wage-register record is created), then **Record payment** with the actual payment date, or **Reopen** with a
 reason (the approval and register record are withdrawn; a new calculation and both declarations are needed). A Paid month cannot
-be changed or reopened. Missing the window shows the **blocked (D-81)** state with the server's explanation and no actions.
+be changed or reopened. Missing the window (the wage month itself) shows the **blocked** state with the server's explanation and no actions.
 Try retrying an action after stopping the backend mid-request: the same Idempotency-Key is reused, so it cannot apply twice.
 
 ## Flow 6: notifications
@@ -89,7 +89,7 @@ unknown one ("This payslip is not available."). A payslip appears only after ext
 not make payments and is not a guarantee of statutory compliance.
 
 ## Flow 8: compare two Paid months (separate demo database)
-> **Owner-only worked example.** Flow 8 records how the owner reached and compared two Paid months on the private `hrpayroll_demo` database using the owner's helper script `scripts\demo-db.ps1`, which is git-ignored and **not published**; the commands that call it do not work in a fresh clone. Public readers can follow the documented [local setup](../README.md#run-locally) and the payroll workflow in the earlier flows (4 and 5) to reach Paid months by hand, and use the comparison steps below once both are Paid. The business-clock method in Path B uses public backend settings (`APP_DEMO_TIME_ENABLED`, `APP_DEMO_TIME_OFFSET`, see [configuration](configuration.md)) but is written around the private script.
+> **Owner-only worked example.** Flow 8 records how the owner reached and compared two Paid months on the private `hrpayroll_demo` database using the owner's helper script `scripts\demo-db.ps1`, which is git-ignored and **not published**; the commands that call it do not work in a fresh clone. Public readers should use the validated [demo walkthrough](demo-walkthrough.md), which reaches two Paid months from published files and public configuration, and then use the comparison steps below. The business-clock method in Path B uses public backend settings (`APP_DEMO_TIME_ENABLED`, `APP_DEMO_TIME_OFFSET`, see [configuration](configuration.md)) but is written around the private script.
 
 Sample mode only: use the separate synthetic `hrpayroll_demo` database with **Bedrock disabled** (the default; no AWS credentials are used).
 The comparisons are read-only, use fixed wording from saved results and show "Sample explanation — no AI model called."; they need only that both
@@ -134,14 +134,14 @@ other backend on 8080 first. The base accounts are in `.local\demo-credentials.t
   until a month is selected. It shows each month, its status and its revision number, then company and per-employee changes.
 
 ## The separate demo database (`hrpayroll_demo`) and what it can and cannot show
-Created on the owner's explicit approval by the owner-only, unpublished `scripts/demo-db.ps1` (see the README; not available in a fresh clone). With the demo plan applied:
+Created on the owner's explicit approval by the owner-only, unpublished `scripts/demo-db.ps1` (see [demo-walkthrough.md](demo-walkthrough.md) for the published alternative; the script is not available in a fresh clone). With the demo plan applied:
 
 | Flow | Status with the current owner inputs |
 |---|---|
 | Role navigation, restrictions and neutral messages (Flow 1) | **Possible** |
 | Company payroll settings, forfeiture declaration, glossary status (Flow 2) | **Possible** (settings and a "does not apply" policy are seeded; after V14 the glossary reads "PSG-2026-01 in force and verified") |
 | Calendar page, notice confirmation and Complete, binding and optional-adoption forms, substitute-day scheduling (Flow 3) | **Possible**: the approved demo calendar satisfies the completion rules; only the Admin completes it |
-| Prepare and calculate **January** 2026, readiness, both declarations, employee breakdown, revision comparison (Flow 4) | **Possible** with `-OffsetDays 300` (a business date inside January; otherwise the real date is after the window and the run is D-81 blocked). Calculated January figures match WE-01 (net 2,296.15) and WE-04 (net 4,704.35, PCB 152.50) |
+| Prepare and calculate **January** 2026, readiness, both declarations, employee breakdown, revision comparison (Flow 4) | **Possible** with `-OffsetDays 300` (a business date inside January; otherwise the real date is after the window and the run is blocked). Calculated January figures match WE-01 (net 2,296.15) and WE-04 (net 4,704.35, PCB 152.50) |
 | Readiness blockers | **Shown** while the year is still Draft (the calendar check blocks) and for Employees B and C in their months; once the Admin completes the year that check is met |
 | Submit, send back, approve, reopen, record payment (Flow 5) and notifications for them | **Demonstrated for January through the API on 2026-11-16** (submission needs the demo clock at or after 18:00 Asia/Kuala_Lumpur on the final working day, 30 January); not exercised by an automated browser run, and the demo database now holds a Paid January run |
 | Any month after January (August joiner, unpaid-leave and leaver months) in the UI | **Blocked** until each earlier month is Paid. February was taken to Paid on 2026-12-06 ([Flow 8](#flow-8-compare-two-paid-months-separate-demo-database)); later months still need each earlier month Paid. The August basic-pay figures (1,600.00, 2,900.00, 1,600.00) are proven only at the source-reader level by `PayrollDemoPlanIT` |
@@ -169,7 +169,7 @@ These are owner-observed, not automated, and cover only what is written here. Ea
 The February PDF was still **pending** during the check; the comparisons do not need it. The January API evidence from 2026-11-16 (in the demo database table above) is kept as
 history and was not changed.
 
-These runs do not cover other months, other roles, the statement view with accepted provider output, or any other flow in this guide. The separate live SQS API smoke test and the saved SQS/Mantle result viewed in the local browser (both 2026-12-10) are recorded in the README and [bedrock-explanations.md](bedrock-explanations.md). **Browser submission and polling of the asynchronous flow remain unverified, and so does billing.**
+These runs do not cover other months, other roles, the statement view with accepted provider output, or any other flow in this guide. The separate live SQS API smoke test and the saved SQS/Mantle result viewed in the local browser (both 2026-12-10) are recorded in [aws-and-ai-evidence.md](aws-and-ai-evidence.md) and [bedrock-explanations.md](bedrock-explanations.md). **Browser submission and polling of the asynchronous flow remain unverified, and so does billing.**
 
 ## AWS status of these flows
 Every flow here was run locally. **Running them against the current app on AWS is pending**: the plan is a temporary deployment with synthetic
@@ -177,7 +177,7 @@ data, each module tested by role, browser submission and polling of the asynchro
 reviewed, then recorded in a dated file. Earlier, limited AWS evidence is kept as it was: a hosted Cognito Admin sign-in over
 verified HTTPS with teardown verified by the owner ([runbook section 17](hosted-demo-runbook.md#17-fifth-live-run-admin-sign-in-and-https-reached-two-host-fixes-made-permanent-no-identifiers); date unspecified; sign-out and billing unconfirmed), and the separate London SQS/Bedrock Mantle API smoke test (2026-12-10) with a saved result
 viewed in the local browser. See [engineering-readiness.md](engineering-readiness.md#aws-and-ai-evidence). The 2026-12-10 smoke test and the saved-result
-view are not repeated in this file's table of browser runs; they are recorded in the README and [bedrock-explanations.md](bedrock-explanations.md).
+view are not repeated in this file's table of browser runs; they are recorded in [aws-and-ai-evidence.md](aws-and-ai-evidence.md) and [bedrock-explanations.md](bedrock-explanations.md).
 
 ## Evidence status
 | Item | Status |

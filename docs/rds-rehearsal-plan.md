@@ -1,7 +1,11 @@
-# Disposable RDS rehearsal: plan for owner approval (nothing created)
+# Disposable RDS rehearsal: plan for owner approval (historical plan; four live runs are recorded in section 9b)
 
-**Status: planning only (revision 2). No AWS resource has been created, no AWS call was made, and none will be until the owner approves the
-spend, the scope and the credentials below.** Synthetic data only, one private
+> **Document type: historical plan with a result log (section 9b).** Current instructions: [rds-rehearsal-runbook.md](rds-rehearsal-runbook.md). Map: [hosted-and-aws-guide.md](hosted-and-aws-guide.md).
+>
+> **Status as of 2026-12-21.** The plan was approved and executed: four live runs on 2026-12-04, recorded in section 9b (the fourth passed; billing for them is pending). The revision 2 and 3 text below is the plan as approved; "nothing created" describes the plan when written.
+>
+> *Original status line, kept:* "planning only (revision 2). No AWS resource has been created, no AWS call was made, and none will be until the owner approves the spend, the scope and the credentials below."
+ Synthetic data only, one private
 RDS instance, one runner, torn down the same session. It closes the RDS items of `docs/hosted-runbook.md` ("Still to verify on real RDS")
 and the database-TLS limit of `docs/hosted-containers.md`. Live RDS is the only goal: no real provider, public DNS, public certificate or
 production secret.
@@ -11,7 +15,7 @@ verification by resource ID (7), a plan for billing data that arrives later (8),
 
 Revision 3: the pins are fixed (PostgreSQL **16.16**, `db.t4g.micro`, 20 GiB gp3, Singapore, from the owner's successful orderability check), the
 USD 2 ceiling is **before credits**, and the commands are in `docs/rds-rehearsal-runbook.md` with scripts in `ops/rds-rehearsal/` (prepared for review, not
-executed). Where the runbook and this plan differ in detail, the runbook is newer: the parameter group starts at `log_statement=none` /
+executed, when this revision was written; four live runs followed, section 9b). Where the runbook and this plan differ in detail, the runbook is newer: the parameter group starts at `log_statement=none` /
 `log_min_error_statement=panic` for step 0 and is switched to `ddl` / `error` afterwards; the runner role also reads and writes the report prefix and
 may read the database's log files; names carry a unique run id; the report is `report.txt`.
 
@@ -238,5 +242,5 @@ Public DNS, public certificates, ACM, a real provider or Cognito changes, produc
 restore, a read replica, scheduling the cleanup, the proxy under a load balancer, any resource not listed in section 2, and any
 change to the solo demo's disabled privileged-link replacement (`docs/hosted-runbook.md`).
 
-**Stop for the owner's approval: nothing is created until the spend (USD 2.00 ceiling, 6-hour limit), the runner design (2a), who runs it
+**Stop for the owner's approval (as written; the approval was given and the runs happened, section 9b): nothing is created until the spend (USD 2.00 ceiling, 6-hour limit), the runner design (2a), who runs it
 and under which credentials (9) are approved.**
