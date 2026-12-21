@@ -3,6 +3,12 @@
 > A synthetic-data HR and payroll demonstration for a supported 2026 Malaysian profile: monthly payroll with immutable, checksummed revisions, role-based access, bilingual payslips and a read-only "Explain my pay" that never invents a cause.
 
 [![CI](https://github.com/Hollowpath/payroll-insight/actions/workflows/ci.yml/badge.svg)](https://github.com/Hollowpath/payroll-insight/actions/workflows/ci.yml)
+[![Dependency checks](https://github.com/Hollowpath/payroll-insight/actions/workflows/dependency-checks.yml/badge.svg)](https://github.com/Hollowpath/payroll-insight/actions/workflows/dependency-checks.yml)
+[![Documentation links](https://github.com/Hollowpath/payroll-insight/actions/workflows/docs-links.yml/badge.svg)](https://github.com/Hollowpath/payroll-insight/actions/workflows/docs-links.yml)
+[![Operational scripts (offline)](https://github.com/Hollowpath/payroll-insight/actions/workflows/ops-offline.yml/badge.svg)](https://github.com/Hollowpath/payroll-insight/actions/workflows/ops-offline.yml)
+[![Workflow lint and security](https://github.com/Hollowpath/payroll-insight/actions/workflows/workflow-lint.yml/badge.svg)](https://github.com/Hollowpath/payroll-insight/actions/workflows/workflow-lint.yml)
+[![CodeQL: default setup, see the code scanning page](https://img.shields.io/badge/CodeQL-default%20setup%20%E2%86%92%20code%20scanning-lightgrey.svg)](https://github.com/Hollowpath/payroll-insight/security/code-scanning)
+
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Java 21](https://img.shields.io/badge/Java-21-orange.svg)](backend/pom.xml)
 [![Spring Boot 4](https://img.shields.io/badge/Spring%20Boot-4-6db33f.svg)](backend/pom.xml)
@@ -21,7 +27,7 @@ Payroll Insight is a local, synthetic-data HR and payroll demonstration for a su
 
 | Area | Status |
 |---|---|
-| Automated tests | Backend 1,003 tests and frontend 320 tests passed locally (revision `704e870`, 2026-12-21); GitHub CI runs the same checks on pull requests and `main`: see the badge above and the [Actions page](https://github.com/Hollowpath/payroll-insight/actions). Details and limits: [Tests and checks](#tests-and-checks), [docs/testing.md](docs/testing.md). |
+| Automated tests | Backend: 1,003 tests run, of which 3 were skipped (opt-in demo tools), 0 failures and 0 errors; frontend: 320 tests, all passing; both run locally at revision `704e870` (2026-12-21). Offline operational checks: 957 passing across 16 suites (scripts exercised without any AWS call). GitHub CI runs the same checks on pull requests and `main`: see the badge above and the [Actions page](https://github.com/Hollowpath/payroll-insight/actions). Details and limits: [Tests and checks](#tests-and-checks), [docs/testing.md](docs/testing.md). |
 | Temporary AWS rehearsal | One owner-run rehearsal on 2026-12-20 of revision `963c5d0` with synthetic data, then torn down. Later application changes (session limits, redesign, richer explanations and others) were **verified locally only** and have not run on AWS. See [AWS and AI status](#aws-and-ai-status) and the [rehearsal record](docs/deployment-verification-2026-12-20.md). |
 | Not deployed | There is no standing deployment, and nothing here is production software. |
 | Not verified | Backup restore, load and production-scale behaviour, screen-reader accessibility, billing for the AWS runs, and real Cognito behaviour for the later changes. |
@@ -130,10 +136,10 @@ See [docs/engineering-readiness.md](docs/engineering-readiness.md) for scope, ev
   standing deployment. **Sign-out and billing remain unconfirmed.** Nothing else was verified on AWS in that run (the 2026-12-20 rehearsal below covers the current app).
 - **Temporary AWS rehearsal of the current app (2026-12-20, commit `963c5d0`): recorded.** An owner-run temporary deployment with synthetic data was exercised by all three roles
   (sign-in, the account lifecycle, leave, overtime and substitute days, January and February payroll with a comparison, a payslip PDF and summary CSV checked by an independent reviewer,
-  and an AI-assisted explanation through Bedrock Mantle), then torn down with `95-verify-gone.sh` reporting 30 PASS. Recovered problems, open findings and the visual QA are in
+  and an AI-assisted explanation: Bedrock was configured for Mantle in London, and AI-assisted output was observed in the browser, but the provider invocation itself was not independently verified), then torn down with `95-verify-gone.sh` reporting 30 PASS. Recovered problems, open findings and the visual QA are in
   [docs/deployment-verification-2026-12-20.md](docs/deployment-verification-2026-12-20.md). **Still pending: billing verification and the 24-hour AWS recheck. Not tested: backup restore,
   an outside-the-allowed-address connection, production-scale load, and the Bedrock backend diagnostics and budget records.** This is one manual run, not an automated test result.
-- **Tested on AWS versus verified locally since.** Revision `963c5d0` was the one used for the full AWS rehearsal of 2026-12-20; earlier, narrower AWS checks are described above and in the linked records. The later application changes, now integrated locally but not deployed, were verified **locally only**, by automated tests and local browser checks, and none has run on AWS or against real Cognito: the 30-minute idle and 8-hour session limits with their warnings, the substitute-day form keeping its dates and messages, the employee audit history refreshing after every change, the Administrator-reset wording that mentions a second code (Cognito's behaviour is unchanged and still unverified), the richer deterministic payslip explanations and the visual redesign. Hosted-mode screens were checked against a local fixture of sign-in mode and session timing, not a real Cognito session. Dependencies were also updated locally (`npm audit`: 0 vulnerabilities, 2026-12-21).
+- **Tested on AWS versus verified locally since.** Revision `963c5d0` was the one used for the full AWS rehearsal of 2026-12-20; earlier, narrower AWS checks are described above and in the linked records. The later application changes, now merged into `main` but not deployed, were verified **locally only**, by automated tests and local browser checks, and none has run on AWS or against real Cognito: the 30-minute idle and 8-hour session limits with their warnings, the substitute-day form keeping its dates and messages, the employee audit history refreshing after every change, the Administrator-reset wording that mentions a second code (Cognito's behaviour is unchanged and still unverified), the richer deterministic payslip explanations and the visual redesign. Hosted-mode screens were checked against a local fixture of sign-in mode and session timing, not a real Cognito session. Dependencies were also updated locally (`npm audit`: 0 vulnerabilities, 2026-12-21).
 
 **Earlier milestones (historical).** The payroll workflow (pull request #7) and the Maven wrapper line-ending fix (pull request #8) were merged on 2026-11-16, with GitHub CI passing at the time on 645 backend and 167 frontend tests; current figures are in [Tests and checks](#tests-and-checks). Those numbers are history, not the current state.
 
@@ -287,7 +293,7 @@ worker (enabled for that run only), and one downloaded by its employee and inspe
 evidence of compliance. Which flows can and cannot be demonstrated, and why, is in [docs/browser-flows.md](docs/browser-flows.md).
 
 ## Tests and checks
-**Latest local results (2026-12-21, one Windows machine, not CI).** At revision `704e870`: backend `./mvnw verify` 1,003 tests (0 failures, 0 errors, 3 skipped) and frontend 28 files with 320 tests. At `3abf439`: `npm audit` reported 0 vulnerabilities, followed by a frontend regression run (lint, typecheck, 28 files with 320 tests, production build), all passing. These are point-in-time local figures; the repository's GitHub Actions page holds CI results.
+**Latest local results (2026-12-21, one Windows machine, not CI).** At revision `704e870`: backend `./mvnw verify` ran 1,003 tests, including 3 skipped (0 failures, 0 errors) and frontend 28 files with 320 tests. At `3abf439`: `npm audit` reported 0 vulnerabilities, followed by a frontend regression run (lint, typecheck, 28 files with 320 tests, production build), all passing. These are point-in-time local figures; the repository's GitHub Actions page holds CI results.
 
 ```bash
 (cd backend && sh ./mvnw -B verify)    # Testcontainers starts real PostgreSQL; Docker must be running
