@@ -4,7 +4,7 @@ A dated record of one temporary AWS rehearsal of Payroll Insight commit `963c5d0
 
 **How to read the evidence.** Each statement comes from one of three sources, named where it matters: the **owner's** live observation, **Codex's** independent review of the same day, or the **run's own script output** (host stages, payslip verification, `95-verify-gone.sh`). Nothing here was measured by an automated browser test of the payroll flows. All people, employers, salaries and payments are synthetic rehearsal data. No account identifier, resource identifier, host name, address, email address or credential is recorded in this document.
 
-> **Later fixes.** Rows 2, 3, 4, 6 (wording only) and 7 of the table below, and the explanation finding, were addressed afterwards on `fix/rehearsal-application` and verified **locally only**; this record is unchanged evidence about `963c5d0`. See the README section on AWS and AI status.
+> **Later fixes.** Rows 2, 3, 4, 6 (wording only) and 7 of the table below, and the explanation finding, were addressed afterwards, integrated locally and verified **locally only**; this record is unchanged evidence about `963c5d0`. See the README section on AWS and AI status.
 
 ## Scope
 
