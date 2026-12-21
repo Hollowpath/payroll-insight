@@ -1,7 +1,11 @@
-# Disposable RDS rehearsal: Git Bash runbook for the owner (prepared for review, not executed)
+# Disposable RDS rehearsal: Git Bash runbook for the owner (current instructions; executed in four live runs)
 
-**Nothing in this runbook has been run against AWS. No AWS call was made while preparing it, no resource exists, and nothing is
-committed.** The scripts are in `ops/rds-rehearsal/`; the approved scope, resources, estimate and permissions are in
+> **Document type: current operational instructions with run history** (sections 11a to 11d record the live runs). Map: [hosted-and-aws-guide.md](hosted-and-aws-guide.md).
+>
+> **Status as of 2026-12-21.** The scripts have run against AWS in four live runs on 2026-12-04 (results: [rds-rehearsal-plan.md](rds-rehearsal-plan.md) section 9b; the fourth passed; billing pending) and underpin the demo launches. The statements below that nothing has run, and the "Not executed against AWS" limit in section 11, are the original text from before those runs.
+>
+> *Original opening, kept:* "Nothing in this runbook has been run against AWS. No AWS call was made while preparing it, no resource exists, and nothing is committed."
+ The scripts are in `ops/rds-rehearsal/`; the approved scope, resources, estimate and permissions are in
 `docs/rds-rehearsal-plan.md`. You run these commands, from the repository root in Git Bash, only after you approve the spend.
 
 | Pinned | Value |
@@ -159,12 +163,12 @@ runner timers; the database is private; the parameter group keeps `rds.force_ssl
 registers, the command fails, the command succeeds with a FAIL line, it succeeds with no output, SendCommand is refused) each stop with `STOPPED BEFORE RDS`, make no
 RDS create or modify call, upload no password, leave no local password file, print diagnostics free of ARNs, addresses, tokens and secrets, and leave `state.env` complete. Then
 `90-teardown.sh` runs on the partial run: exits 0, terminates the recorded runner, issues no database delete (none exists), and removes the bucket, role and VPC. Run against
-the old create order, the same test fails (68 checks in all).
+the old create order, the same test fails (68 checks in all, still 68 at this revision).
 
 Also `tests/test-pgss-utility.sh` (about 30 seconds, needs the local `postgres:16-alpine` image and Docker; it skips if absent; no AWS): reproduces the `pg_stat_statements`
 match with synthetic canaries and names the source by counts and statement type, shows session-level `track_utility=off` prevents it, shows the guard
 refuses (exit 3, role not created) when the protection cannot be verified, shows a server-level `off` lets a non-superuser pass the guard, and shows the audit rejects
-zero counts after a statistics reset, with tracking on, after eviction and with unreadable secrets (37 checks).
+zero counts after a statistics reset, with tracking on, after eviction and with unreadable secrets (37 checks when written; **69** at this revision after later sections were added, per the CI run recorded in the demo runbook ledger).
 
 ## 7. Time-box and the absolute deadline
 `DEADLINE_UTC` (start + six hours) is recorded before the first create call (section 4) and is the only limit that counts. Target 3 hours.
@@ -294,7 +298,7 @@ Facts from the local run directory and the owner's report; I did not see the AWS
   and day-3 billing checks (section 10) confirm it.
 
 ## 11. What this does not prove, and open risks
-- **Not executed against AWS.** The scripts passed `bash -n` and an offline simulation with a stand-in for the AWS CLI (it logged the calls and
+- **Not executed against AWS (original text; superseded by the four live runs of 2026-12-04, plan section 9b).** The scripts passed `bash -n` and an offline simulation with a stand-in for the AWS CLI (it logged the calls and
   made none), which exercised: the deadline recorded before any create call (and a declined prompt leaving no create call), the deadline in
   the tags and in the runner's timer arithmetic (future, near and past clocks), a stage refusing after the deadline, and teardown after the
   deadline. `06-local-launch-guards.sh` was run for real, locally (Docker only, no AWS) against the existing local `migrate` image: 32 refusals,

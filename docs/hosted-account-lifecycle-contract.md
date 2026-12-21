@@ -1,6 +1,14 @@
 # Hosted account lifecycle: configuration contract (deployment side)
 
-Hosted mode only. **Status: scripts and docs implemented and covered by offline tests with a stand-in `aws`. The Cognito-only verification harness (section 6) was run live twice: `v2612200441-48bee5` (the full plan, which recorded the Q4 failure) and, after the fix, the targeted run `v2612200545-c18d46` at commit `b409d12` (47 PASS, 0 FAIL; sections 8 and 9). As of 2026-12-21 the launch scripts, host stages and application also ran live in the 2026-12-20 rehearsal (`docs/deployment-verification-2026-12-20.md`; earlier wording said they had not run against AWS). Billing and the 24-hour recheck are PENDING; see `docs/hosted-demo-runbook.md` section 25.** This page is the single place where the application's needs (backend and frontend, `docs/hosted-employee-invitations.md`)
+> **Document type: configuration contract (deployment side), with recorded live results (sections 8 and 9).** Map of the hosted documents: [hosted-and-aws-guide.md](hosted-and-aws-guide.md).
+>
+> **Status as of 2026-12-21.**
+> - Scripts and docs are implemented and covered by offline tests with a stand-in `aws`.
+> - The Cognito-only verification harness (section 6) ran live **three** times: `v2612191755-f4d11d` stopped at the RESEND check (section 9, superseded); `v2612200441-48bee5` was the full plan and recorded the Q4 failure; after the fix, the targeted run `v2612200545-c18d46` at commit `b409d12` passed (47 PASS, 0 FAIL; sections 8 and 9).
+> - The launch scripts, host stages and application also ran live in the 2026-12-20 rehearsal ([deployment-verification-2026-12-20.md](deployment-verification-2026-12-20.md)); earlier wording of this page said they had not run against AWS.
+> - Billing and the 24-hour recheck are **pending**; the ledger is at the top of [hosted-demo-runbook.md](hosted-demo-runbook.md).
+
+Hosted mode only. This page is the single place where the application's needs (backend and frontend, `docs/hosted-employee-invitations.md`)
 and the launch scripts (`ops/hosted-demo/`) meet. If either side changes one of these values, change this page and the matching offline test together.
 
 ## 1. What the application needs from the pool
@@ -60,7 +68,7 @@ Recovery of an expired or undelivered initial invitation is in `docs/hosted-demo
 
 ## 6. Cognito-only verification harness (deployment side)
 
-- `ops/hosted-demo/verify-accounts.sh`, `verify-checks.sh` and `verify-accounts-teardown.sh` check the plan's eight questions in `docs/hosted-account-management.md` against a throwaway pool (runbook, "Cognito-only account verification"). They make Cognito calls only have run offline against stand-ins and live (section 9); the Q4 and email-change lookups were proven live by the targeted run, the other checks by the full run.
+- `ops/hosted-demo/verify-accounts.sh`, `verify-checks.sh` and `verify-accounts-teardown.sh` check the plan's ten questions in `docs/hosted-account-management.md` against a throwaway pool (runbook, "Cognito-only account verification"). They make Cognito calls only. They have run offline against stand-ins and live (section 9); the Q4 and email-change lookups were proven live by the targeted run, the other checks by the full run.
 - The pool and the client are created by the **same functions** the hosted launch uses (`ops/hosted-demo/pool-lib.sh`: `invitation_pool_create`, `app_client_create`, `LIFECYCLE_SCOPES`), and are read back. If the application needs a different pool or client setting, change `pool-lib.sh` once: the launch and the verification follow, and the offline suites compare them.
 - Address validation (`valid_real_email`/`norm_email` in `ops/hosted-demo/lib.sh`, and the shape check in `host-stages.sh`) now follows the backend: lower-case, at most 254 characters, local part 1 to 64 and domain 1 to 185 characters from `[a-z0-9._%+-]` and `[a-z0-9.-]`. If the backend regex changes, change these together.
 - The harness exercises exactly the eight actions of section 2 plus `VerifyUserAttribute` (holder's own access token with `aws.cognito.signin.user.admin`), `GetUser` (access-token liveness) and the token endpoint's refresh and revoke calls. It needs credentials that can create and delete a pool in the account; that is the owner's own, not the host role.
@@ -74,7 +82,7 @@ Recovery of an expired or undelivered initial invitation is in `docs/hosted-demo
 2. **Look that address up** in the pool: it must resolve to an account that is pending and has the **same subject**. Any failure sends nothing.
 3. Send `RESEND` with the address, only inside a private JSON input file (never a command-line argument, log or report), and require the answer's `sub` to equal the subject.
 
-The harness does this in `resend_member` (`ops/hosted-demo/verify-checks.sh`). The stand-in (`tests/fake-cognito.sh`) always rejects a subject for RESEND, and `test-verify-accounts-offline.sh` fails if that is reversed or if a failed precondition still sends. The Administrator recovery steps (runbook, "Initial Administrator invitation: recovery") apply the same three checks by hand. The offline results still do not replace a live run of the whole harness, which has not happened.
+The harness does this in `resend_member` (`ops/hosted-demo/verify-checks.sh`). The stand-in (`tests/fake-cognito.sh`) always rejects a subject for RESEND, and `test-verify-accounts-offline.sh` fails if that is reversed or if a failed precondition still sends. The Administrator recovery steps (runbook, "Initial Administrator invitation: recovery") apply the same three checks by hand. The offline results do not replace a live run: the whole harness has since run live (section 9), including the address-based RESEND, which passed.
 
 ## 8. Duplicate login-email requests: what live Cognito did, and the guard (Q4)
 
@@ -121,4 +129,4 @@ Result: **47 PASS, 0 FAIL.** It re-ran the checks the fix touches, from the pool
 
 **Resolution of the original Q4 failure.** The failure recorded in section 8 (`Q4 FAIL AdminUpdateUserAttributes accepted ANOTHER ACCOUNT'S address`) is kept as it happened. It was resolved by the lookup before the request, not by Cognito refusing the update: Cognito still accepts such a request, so the guard is what prevents it. An upper-case variant of an existing address is still accepted by Cognito as a new user; the application's lower-casing and claim check cover that.
 
-**Teardown.** Completed, and the private files were deleted (reported by the owner; the run directory again holds only the report and the state file). The checks not in the targeted run (Q5, Q6, Q7, Q8 and the bootstrap check B) rest on the full run `v2612200441-48bee5`. The targeted run's own script and test counts were 113 and 42 offline at that commit.
+**Teardown.** Completed, and the private files were deleted (reported by the owner; the run directory again holds only the report and the state file). The checks not in the targeted run (Q5, Q6, Q7, Q8 and the bootstrap check B) rest on the full run `v2612200441-48bee5`. At that commit the offline verification suite had 113 checks and the account-lifecycle documentation suite 42 (counts at the current revision: runbook ledger).

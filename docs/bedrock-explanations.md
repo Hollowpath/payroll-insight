@@ -1,5 +1,9 @@
 # Bedrock-backed "Explain my pay" (optional, off by default)
 
+> **Document type: design and operations reference for an optional feature, with dated recorded live attempts** (section "Latest recorded live attempts", kept as observed, including failures). Map: [hosted-and-aws-guide.md](hosted-and-aws-guide.md).
+>
+> **Status as of 2026-12-21.** The design below is the current one and matches the code. The provider contract changed during development; the earlier wording and the current contract are reconciled in "Provider contract: earlier and current". Live evidence is the owner's observation only, and billing is unconfirmed for every live attempt. In the 2026-12-20 AWS rehearsal one employee explanation was requested and displayed in the browser (Bedrock configured for London; the provider invocation, backend job record and attempt budget were not checked).
+
 ## Insights (richer, deterministic, with or without a model)
 
 The explanation page also carries `insights`: points the **server** writes from the saved payroll result, whether or not any model is called.
@@ -31,10 +35,15 @@ activation and spending are the owner's decisions.
 
 ## What it does
 "Explain my pay" has a provider seam. With no provider (the default) the answer is the saved breakdown, labelled
-"Sample explanation — no AI model called." With the Bedrock provider enabled, the model is asked only to **choose** which approved statement types
-apply and which evidence ids support each. The server validates every id and type again, requires each statement's headline figure
+"Sample explanation — no AI model called." With the Bedrock provider enabled, the model is asked only to **put the applicable points in order of importance**: the server decides which statement types apply to this payslip (the insights above), and the model returns the types the reader most needs, most important first, each with the fixed evidence ids that support it. The server validates every id and type again, requires each statement's headline figure
 (`total.gross`, `total.deductions` or `total.net`), renders the sentences and amounts from the caller's saved payslip, and resolves the links.
 The model never supplies text, amounts or links. The caller's own paid payslip is authorized before anything is queued or read.
+
+### Provider contract: earlier and current
+- **Earlier wording (kept for the record).** The first design and this page's earlier text said the model "chooses which approved statement types apply and which evidence ids support each", and the accepted label said the model "chose which saved figures to show". That described the three original composition types, where selection decided what appeared.
+- **Current contract (matches `BedrockExplanationProvider` and the label constants).** The statement types that apply are computed by the server from the saved result; the model's system prompt asks it to "decide the order of the points", not to write an explanation, and it receives no amounts. It must reply with exactly `{"choices":[{"type":...,"evidenceIds":[...]}]}`, using only types and evidence ids from its input and including each choice's headline evidence id. Anything else falls back to the saved breakdown. The accepted label is "AI-assisted explanation — an Amazon Bedrock model chose which points to show first. The wording, amounts and links come from your saved payslip, not from the model."
+- **What did not change.** The reply shape, the server-side re-validation, the access rule (an employee reads only their own Paid payslip) and the fallback behaviour. Results stored before the insights were added still validate and render as before.
+- **Consequence for the 2026-12-20 browser observation.** The owner found the displayed explanation insufficiently informative. With this contract the model can only reorder server-written points, so the informativeness of the page comes from the insights, not from the model; see `docs/deployment-verification-2026-12-20.md`.
 
 ## The asynchronous flow (POST, worker, GET and polling)
 The saved breakdown is always shown immediately. The explanation is a job, stored in PostgreSQL in `payslip_explanation` (migration V19): one
@@ -94,7 +103,7 @@ Passing proves SQS delivered the job. Billing and the browser flow are separate 
 | Case | Label |
 |---|---|
 | No provider, or the provider could not even be obtained | Sample explanation — no AI model called. |
-| Accepted Bedrock output | AI-assisted explanation — an Amazon Bedrock model chose which saved figures to show. The wording, amounts and links come from your saved payslip, not from the model. |
+| Accepted Bedrock output | AI-assisted explanation — an Amazon Bedrock model chose which points to show first. The wording, amounts and links come from your saved payslip, not from the model. |
 | Saved breakdown after a Bedrock attempt (timeout, service error, malformed, oversized or rejected output) | Saved breakdown — an Amazon Bedrock explanation was attempted but not used. |
 | Saved breakdown because the daily provider cap was already used up (no model was asked) | Saved breakdown — the daily limit for provider-assisted explanations was reached, so no provider was asked. |
 

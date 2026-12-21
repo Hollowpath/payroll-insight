@@ -1,5 +1,9 @@
 # Hosted container stack and local rehearsal
 
+> **Document type: description of the hosted container stack and its local rehearsal** (current for the Compose files). Map: [hosted-and-aws-guide.md](hosted-and-aws-guide.md).
+>
+> **Status as of 2026-12-21.** The sentences below that say nothing is deployed describe the Compose file and the local rehearsal they were written for. The same stack was later deployed on a temporary EC2 host with RDS in the demo runs and torn down; see `docs/hosted-demo-runbook.md` and `docs/deployment-verification-2026-12-20.md`. The "Not verified here" list is the state of the local rehearsal and carries a dated note.
+
 `docker-compose.hosted.yml` is the container shape of hosted mode: an HTTPS proxy, the web server, the backend under
 `SPRING_PROFILES_ACTIVE=hosted`, and the one-shot database and operator commands of `docs/hosted-runbook.md` ("Database setup
 order"). **Nothing is deployed from it and no AWS resource is created.** The database is external to this file (RDS later).
@@ -100,6 +104,7 @@ path as the application requires, and the stub itself.
 7. Volume: a synthetic file written as the backend user reads back identically; the janitor removes an aged unreferenced file and keeps a fresh one; only `backend` mounts the volume.
 
 ## Not verified here
+> **Update 2026-12-21:** RDS for PostgreSQL 16 and `verify-full` against RDS's CA bundle were exercised by the live RDS rehearsal runs (`docs/rds-rehearsal-plan.md` section 9b); real DNS and a public certificate were **not** used (the demo used a hosts-file name and a local CA); the other items below remain as written.
 - **RDS for PostgreSQL 16**: the whole list in `docs/hosted-runbook.md` ("Still to verify on real RDS"), including whether RDS's certificate names and CA bundle work with
   `verify-full` as configured. The rehearsal database is a plain PostgreSQL 16 container with a test CA.
 - A real provider, real DNS, a public certificate, real secret handling, the scheduler for `cleanup`, and the proxy under a load balancer. No AWS resource was touched.

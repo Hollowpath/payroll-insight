@@ -1,5 +1,7 @@
 # Hosted sign-in browser smoke test
 
+> **Document type: current local test procedure with one recorded run.** Map: [hosted-and-aws-guide.md](hosted-and-aws-guide.md).
+
 A disposable, local, test-only check that the hosted sign-in works in a real browser across two sites. It is **not** part of the normal
 test suites, it never touches AWS or a real identity provider, and it uses synthetic data only.
 
@@ -66,4 +68,4 @@ passed.
 - `return_path` is not passed, so a protected route is not restored after sign-in; the app lands on the default page.
 - In the stub, the `/authorize` redirect chain is started by the app page, so Chrome counts the callback as same-site-initiated and also sends the Strict session cookie there. Check 6 therefore probes a navigation started from the provider site, which is how a real provider page behaves.
 - Headless Chrome only; no Firefox or Safari.
-- Live Cognito and AWS are untested and are a separately authorized step.
+- Live Cognito and AWS are not touched by this harness. They were exercised separately (`docs/hosted-cognito-spike.md`, the demo runbook and `docs/deployment-verification-2026-12-20.md`), each with the owner's authorization.

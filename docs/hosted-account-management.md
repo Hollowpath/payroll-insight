@@ -1,6 +1,22 @@
 # Hosted account management
 
+> **Document type: design contract (application side).** Map of the hosted documents: [hosted-and-aws-guide.md](hosted-and-aws-guide.md).
+>
+> **Status as of 2026-12-21.** The behaviour below is implemented and covered by local tests with a controllable fake provider. The provider-dependent questions in the final section were answered by two live Cognito-only harness runs, and the lifecycle was exercised through the application in the 2026-12-20 rehearsal; the outcomes are in [hosted-account-lifecycle-contract.md](hosted-account-lifecycle-contract.md) sections 7 to 9 and [deployment-verification-2026-12-20.md](deployment-verification-2026-12-20.md). Statements marked "unverified" below that those runs answer are annotated; the original wording is kept.
+
 How hosted-mode accounts are invited, suspended, reinstated, revoked and given a new login email, and what the identity provider (Cognito) must be configured to allow. The deployment scripts and runbook are maintained separately; this page states the contracts they must meet.
+
+```mermaid
+stateDiagram-v2
+  [*] --> NotInvited
+  NotInvited --> Pending: send invitation
+  Pending --> Pending: resend (also after expiry)
+  Pending --> NotInvited: cancel invitation
+  Pending --> Active: first sign-in
+  Active --> Suspended: suspend
+  Suspended --> Active: reinstate
+  Active --> Revoked: revoke (final)
+```
 
 ## Principles
 
@@ -16,7 +32,7 @@ How hosted-mode accounts are invited, suspended, reinstated, revoked and given a
 | Suspend (reason required) | Every application session ends; sign-in refused; provider user disabled and signed out | **database first**, then provider (best effort; a failure is recorded as `FAILED` and shown) |
 | Reinstate (reason required) | Sign-in allowed again; earlier sessions never return | **provider enabled first**, then database; a provider failure leaves the person suspended |
 | Revoke (reason required) | Permanent. Link ended, sessions ended, provider disabled best effort | database, then provider |
-| Reset password | Provider starts its own recovery (`AdminResetUserPassword`) for an active person | provider only; sends a code only if the person has a verified email. The person may then receive a **second** code from the sign-in page's own recovery step; the app tells the Admin and the person to use the newest email (wording only, see [rehearsal-fixes-proposal.md](rehearsal-fixes-proposal.md) section 4). Whether the earlier code still works is **unverified** |
+| Reset password | Provider starts its own recovery (`AdminResetUserPassword`) for an active person | provider only; sends a code only if the person has a verified email. The person may then receive a **second** code from the sign-in page's own recovery step; the app tells the Admin and the person to use the newest email (wording only, see [rehearsal-fixes-proposal.md](rehearsal-fixes-proposal.md) section 4). Whether the earlier code still works is **unverified**; in the 2026-12-20 rehearsal the second code caused confusion, as expected from this design |
 | Re-check provider | Re-derives desired provider state (enabled only while the link is `ACTIVE` and no suspension is open), up to 3 passes | provider reads and writes |
 
 Provider state is tracked in `account_provider_sync` (`IN_SYNC`, `PENDING`, `FAILED`). The Administrator cannot be suspended (trigger) and the last active Administrator link cannot be ended without a replacement in the same transaction (deferred constraint trigger `admin_link_must_remain`).
@@ -39,8 +55,8 @@ Provider state is tracked in `account_provider_sync` (`IN_SYNC`, `PENDING`, `FAI
 ## Contracts the deployment must meet
 
 **Cognito pool and app client**
-- `UserAttributeUpdateSettings.AttributesRequireVerificationBeforeUpdate = ["email"]` (required so the old address stays in force until the new one is verified; the documentation says it also applies to `AdminUpdateUserAttributes`, which is to be confirmed by the Cognito-only verification below).
-- App client allowed OAuth scopes: `openid` **and** `aws.cognito.signin.user.admin`. Ordinary sign-in still requests only `openid`; the extra scope is requested only by the step-up sign-in. Whether Cognito's managed login v2 and a confidential client accept this scope is unverified.
+- `UserAttributeUpdateSettings.AttributesRequireVerificationBeforeUpdate = ["email"]` (required so the old address stays in force until the new one is verified; the documentation says it also applies to `AdminUpdateUserAttributes`. **Confirmed live** by the Cognito-only harness, question 1 below).
+- App client allowed OAuth scopes: `openid` **and** `aws.cognito.signin.user.admin`. Ordinary sign-in still requests only `openid`; the extra scope is requested only by the step-up sign-in. *Originally unverified:* whether Cognito's managed login v2 and a confidential client accept this scope. **Confirmed live** by the harness (questions 2 and 3 below).
 - Access token validity at least 5 minutes (unchanged). Email as the sign-in name, admin-create-only, verified-email recovery (unchanged).
 - The Administrator must be created with a **real, owner-controlled, verified email** (the current `admin@example.invalid` placeholder and permanent-password path cannot receive recovery or change codes), and `provision-admin` must be given that same address. Created without `--message-action SUPPRESS`, Cognito sends the temporary password.
 
@@ -62,23 +78,25 @@ Provider state is tracked in `account_provider_sync` (`IN_SYNC`, `PENDING`, `FAI
 |---|---|
 | Employee and Officer sign-in links | Replaced by invitations from the Employee record. `POST /api/identity-links` and the operator `link-officer` remain as legacy paths for compatibility. |
 | Work jurisdiction, payroll tax declaration, contribution history | Now in the UI (Admin edits, Officer reads, the person sees their own). |
-| First Administrator | Still `provision-admin` run by the operator with a placeholder email; contract above. |
-| Replacing a lost Administrator link | No supported path (see above). |
+| First Administrator | `provision-admin` run by the operator. In the default demo launch it uses a placeholder email; in the opt-in invitations mode the launch requires a real, owner-controlled address (`ADMIN_EMAIL`) and Cognito emails the temporary password ([hosted-account-lifecycle-contract.md](hosted-account-lifecycle-contract.md) section 4). |
+| Replacing a lost Administrator link | The operator command `replace-admin-link` (owner-assisted recovery above). A lost **Officer** link still has no replacement command. |
 | Rehearsal-only stages (`rehearsal-clock`, `employee-account`, `verify-payslips`) | Terminal, not routine. |
 
-## Cognito-only verification plan (before another full rehearsal)
+## Cognito-only verification plan (originally "before another full rehearsal"): answered
 
-Run against a throwaway pool created only for this check, with two real mailboxes, then delete the pool. Record each answer.
+The plan was run against throwaway pools by the harness `ops/hosted-demo/verify-accounts.sh` (runbook, "Cognito-only account verification"): a full run, then a targeted run after the duplicate-address fix. The original questions are kept below, each with its recorded outcome (full detail: [hosted-account-lifecycle-contract.md](hosted-account-lifecycle-contract.md) sections 8 and 9; run ids `v2612200441-48bee5` and `v2612200545-c18d46`). The harness was run by the owner; this page records the owner's report and the run reports, not an independent audit.
 
-1. Does `AdminUpdateUserAttributes` on `email` with verify-before-update send a code to the new address, and does the old address still sign in until it is verified?
-2. Does `VerifyUserAttribute` succeed with an access token that carries `aws.cognito.signin.user.admin`, obtained through managed login v2 with a confidential client and the code flow? Is the scope accepted at all?
-3. After verification, does `AdminGetUser` show the new email with `email_verified=true`, and does sign-in work only with the new address?
-4. Does a duplicate address fail at the provider (and with what error) in a pool with email as the username?
-5. Does `AdminDisableUser` block sign-in and make existing access tokens unusable; does `AdminEnableUser` restore sign-in?
-6. Does `AdminResetUserPassword` need a verified email, and does it work for a user still in `FORCE_CHANGE_PASSWORD`? Does "Forgot your password" work in that state?
-7. Are plus-addressed emails accepted, and what is the default email sending limit?
-8. Does `AdminUserGlobalSignOut` revoke refresh tokens as documented?
-9. Does managed login v2 honour `prompt=login` and include `auth_time` in the ID token of that sign-in? (The application refuses a step-up whose ID token has no fresh `auth_time`.)
-10. Does revoking the refresh token end the access token (the design relies on it, and on NOT doing it before the confirmation), and does `VerifyUserAttribute` still work after a refresh token is issued to a confidential client?
+| # | Question | Outcome |
+|---|---|---|
+| 1 | `AdminUpdateUserAttributes` on `email` with verify-before-update: does a code go to the new address, and does the old address keep working until verified? | **PASS** (both runs) |
+| 2 | Does `VerifyUserAttribute` succeed with an access token carrying `aws.cognito.signin.user.admin`, from managed login v2 with a confidential client and the code flow? | **PASS** (both runs) |
+| 3 | After verification, does `AdminGetUser` show the new email with `email_verified=true`? | **PASS** (both runs) |
+| 4 | Does a duplicate address fail at the provider in an email-username pool? | **Not as designed.** Creation of a duplicate is refused (`UsernameExistsException`), but `AdminUpdateUserAttributes` for an address another account holds is **accepted** and left pending; the original live failure is kept in the contract (section 8). The application therefore looks the address up first and refuses (`ADDRESS_IN_USE`); that guard was proven live by the targeted run |
+| 5 | Does `AdminDisableUser` block sign-in and existing tokens; does `AdminEnableUser` restore it? | **PASS** (full run) |
+| 6 | Does `AdminResetUserPassword` need a verified email, and how does it behave for a user in `FORCE_CHANGE_PASSWORD`? | **PASS** (full run) |
+| 7 | Are plus-addressed emails accepted, and what is the default sending limit? | **PASS** (full run; default sender, limit noted) |
+| 8 | Does `AdminUserGlobalSignOut` revoke refresh tokens? | **PASS** (full run) |
+| 9 | Does managed login v2 honour `prompt=login` and put a fresh `auth_time` in the ID token? | **PASS** (both runs) |
+| 10 | Does revoking the refresh token end the access token, and does `VerifyUserAttribute` still work with a token issued alongside a refresh token? | **PASS.** The revocation endpoint was exercised in the full run; the targeted run covered `VerifyUserAttribute` only |
 
-Until these are answered, the provider operations are covered only by tests with a controllable fake provider.
+Still not answered by those runs: the behaviour of Cognito after the one-day temporary-password limit, and the application's own callback and invitation links as a separate check (they were exercised only through the rehearsal).

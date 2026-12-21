@@ -1,5 +1,9 @@
 # Hosted sign-in Cognito spike (R-12 and BT-1)
 
+> **Document type: recorded outcome and procedure for one test-only spike** (2026-12-03: 20 of 20 checks passed after earlier harness-only failures, below). It is historical evidence for the confidential-client flow; it is not the demo's launch procedure. Map: [hosted-and-aws-guide.md](hosted-and-aws-guide.md).
+>
+> **Status as of 2026-12-21.** Later live work (the demo launches, the Cognito-only account harness and the 2026-12-20 rehearsal) used Cognito through the hosted demo scripts, not this harness. The account-management behaviours it did not cover are in `docs/hosted-account-lifecycle-contract.md`.
+
 A disposable, test-only run of the confidential-client flow against a **real** Amazon Cognito pool, in real Chrome, through the local
 HTTPS harness of [hosted-smoke-test.md](hosted-smoke-test.md). It creates AWS resources, so it needs the owner's explicit approval
 each time (a `$0` spend ceiling and same-session teardown were approved for the run recorded below). It is not part of any normal

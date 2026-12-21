@@ -1,5 +1,9 @@
 # CI checks and which of them may be required
 
+> **Document type: reference for repository maintainers.** Map of the hosted and AWS documents: [docs/hosted-and-aws-guide.md](../docs/hosted-and-aws-guide.md).
+>
+> **Status as of 2026-12-21.** The workflows below were added in one change set and ran on GitHub for commit `7e34c01` (pull request event); all five workflow runs for that commit, including **Operational scripts (offline)**, concluded `success`. The configuration was checked by static analysers (actionlint, zizmor) and reviewed with AI assistance (Claude Code and Codex); it has not had a separate human security review. This repository does not change any branch-protection or ruleset setting.
+
 This describes the workflows in `.github/workflows/` and, above all, **which of their statuses must never be made unconditionally required**. It is guidance for whoever configures branch protection or rulesets; the workflows do not change any repository setting.
 
 ## Why path filtering matters for required statuses

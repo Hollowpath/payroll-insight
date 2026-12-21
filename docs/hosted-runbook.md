@@ -1,5 +1,9 @@
 # Hosted mode runbook
 
+> **Document type: current operational contract for hosted mode** (local and deployment behaviour of the application). Map: [hosted-and-aws-guide.md](hosted-and-aws-guide.md).
+>
+> **Status as of 2026-12-21.** "Nothing is deployed" below is the original opening and describes the repository's own change. The hosted stack has since been deployed in temporary AWS demo runs (`docs/hosted-demo-runbook.md`; rehearsal record in `docs/deployment-verification-2026-12-20.md`) and torn down. The section "Still to verify on real RDS" carries a dated note.
+
 Hosted mode is a cookie-session application behind an external OIDC provider (Amazon Cognito, confidential client). It starts through
 the normal application path, but **nothing is deployed**: this is the local and operational contract. Design:
 `planning/HOSTED_AUTH_DESIGN.md` (section 16). Synthetic data only until the deployment blockers below are closed.
@@ -93,7 +97,9 @@ release before hosted authentication) to the latest, runtime-role provisioning, 
 rotation, the web application starting as `hrpayroll_app`, the cleanup command running as `hrpayroll_maint`, and `hrpayroll_maint`
 being refused by a second database in the same cluster that never received step 2.
 
-**Still to verify on real RDS for PostgreSQL 16** (nothing here has run on RDS):
+**Still to verify on real RDS for PostgreSQL 16** (nothing here had run on RDS when this list was written):
+
+> **Update 2026-12-21:** four live RDS rehearsal runs on 2026-12-04 followed (`docs/rds-rehearsal-plan.md` section 9b). The fourth passed migrations, role provisioning, verified TLS, plaintext refusal and zero password matches in the RDS log, container output and `pg_stat_statements`, and the 2026-12-20 rehearsal ran the application on RDS. The numbered items are **not individually ticked here**; consult those records before relying on any one of them. Billing for the runs is pending.
 
 1. The master user (a member of `rds_superuser`, not a superuser) can create `hrpayroll_app` and `hrpayroll_maint`, alter them afterwards,
    and run `GRANT CONNECT ON DATABASE` (steps 1 and 2).
