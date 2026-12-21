@@ -6,7 +6,7 @@ development-only (no hosted identity provider, MFA, token revocation or login th
 touches AWS. The backend still runs with `SPRING_PROFILES_ACTIVE=local`; `NonLocalProfileGuard` is unchanged.
 
 ## Two workflows
-| | Developer workflow (README "Run locally") | Container workflow (this page) |
+| | Developer workflow ([getting-started.md](getting-started.md)) | Container workflow (this page) |
 |---|---|---|
 | Compose file | `docker-compose.yml` (PostgreSQL only, published on 127.0.0.1) | `docker-compose.containers.yml` (project `hrpayroll-containers`) |
 | Backend / frontend | `mvnw spring-boot:run` / `npm run dev` on the host | Images built from `backend/Dockerfile` and `frontend/Dockerfile` |
@@ -16,7 +16,7 @@ touches AWS. The backend still runs with `SPRING_PROFILES_ACTIVE=local`; `NonLoc
 The existing workflow is unchanged. Hosted mode has its own Compose files: `docs/hosted-containers.md`. Run one workflow at a time unless the ports differ.
 
 ## Configuration
-Values come from the git-ignored `.env` (names in `.env.example`; generate the three secrets as in the README, hex only).
+Values come from the git-ignored `.env` (names in `.env.example`; generate the three secrets as in [getting-started.md](getting-started.md), hex only).
 Compose fails if `POSTGRES_PASSWORD`, `APP_DB_PASSWORD` or `APP_AUTH_LOCAL_JWT_SECRET` is missing; there are no secret defaults.
 
 | Variable | Default | Effect |

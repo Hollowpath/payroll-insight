@@ -17,7 +17,7 @@ report names the affected component, how to reproduce the problem and its likely
 that is not yours, and do not run denial-of-service or automated high-volume tests.
 
 ## Out of scope
-- The synthetic seed accounts (`@example.invalid`) and the localhost-only development setup described in the README. Passwords
+- The synthetic seed accounts (`@example.invalid`) and the localhost-only development setup described in [docs/getting-started.md](docs/getting-started.md). Passwords
   are generated per machine and are not in the repository.
 - Known limitations listed in [docs/engineering-readiness.md](docs/engineering-readiness.md), including the absence of login
   throttling and MFA, the hosted (Cognito) mode never having run as a standing deployment, and the dependency advisories assessed there.

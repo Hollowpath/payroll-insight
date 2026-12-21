@@ -1,13 +1,13 @@
 # Configuration
 
-Values live in the git-ignored `.env` (see `.env.example` for names only) or in your shell. Nothing here is a real credential.
+Values live in the git-ignored `.env` (see `.env.example` for names only) or in your shell. Nothing here is a real credential. Setup steps are in [getting-started.md](getting-started.md).
 
 | Variable | Used by | Purpose |
 |---|---|---|
 | `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_PORT` | Docker Compose and the owner-only provisioning/migration steps | Database owner. The backend never receives these. |
 | `APP_DB_USER`, `APP_DB_PASSWORD` | Provisioning step; mapped to `DB_USERNAME`/`DB_PASSWORD` when starting the backend | Restricted runtime role, the only database credential the running backend gets. |
 | `MIGRATION_DB_URL`, `MIGRATION_DB_USER`, `MIGRATION_DB_PASSWORD` | `flyway:migrate` only | Set for that one process, then unset. Never export them for the backend. |
-| `SPRING_PROFILES_ACTIVE` | Backend | Must be `local`; any other profile refuses to start. |
+| `SPRING_PROFILES_ACTIVE` | Backend | `local` for the local setup. Hosted mode uses the `hosted` profile ([hosted-runbook.md](hosted-runbook.md)); any other profile refuses to start. |
 | `DB_URL`, `DB_USERNAME`, `DB_PASSWORD` | Backend | Runtime connection (restricted role). |
 | `APP_AUTH_LOCAL_JWT_SECRET` | Backend | Required, at least 32 bytes. Signs short-lived local tokens. |
 | `APP_SEED_ENABLED` | Backend | `true` creates the synthetic accounts on first start (resumes safely if interrupted). |
@@ -15,7 +15,7 @@ Values live in the git-ignored `.env` (see `.env.example` for names only) or in 
 | `APP_SEED_CREDENTIALS_FILE` | Backend | Where seed passwords are written (default `../.local/seed-credentials.txt` relative to `backend/`). |
 | `APP_SEED_PAYROLL_FIXTURES` | Backend (local profile) | `true` runs the separate payroll fixture seeder after the base seed: settings, the 2026 forfeiture policy, supported declarations for the Officer and Employee A, and the twelve owner-approved synthetic Draft holidays of the 2026 demo calendar. Insert-if-missing and audited; it never changes an existing row, never completes the calendar and never seeds a glossary. It logs what it created, left alone and skipped. |
 | `APP_DEMO_TIME_ENABLED`, `APP_DEMO_TIME_OFFSET` | Backend (local profile only) | The controlled **business** clock for demonstrations: an advancing ISO-8601 offset from real time (for example `-P320D`), at most 400 days either way, rejected on any other profile or when malformed. Every screen shows the demo business date. It is separate from the always-real operational clock used for leases, backoff and file ages. |
-| `APP_SEED_PAYROLL_DEMO`, `APP_SEED_PAYROLL_DEMO_CREDENTIALS_FILE` | Backend (local profile) | Run the demo plan (six synthetic supported employees) after the base seed. It **refuses unless the connected database is exactly `hrpayroll_demo`** (resolved from the live connection; not configurable). Its passwords go to its own file, written before any account exists, never overwritten, never logged. Normally set only by `scripts/demo-db.ps1 -Action Run`. |
+| `APP_SEED_PAYROLL_DEMO`, `APP_SEED_PAYROLL_DEMO_CREDENTIALS_FILE` | Backend (local profile) | Run the demo plan (six synthetic supported employees) after the base seed. It **refuses unless the connected database is exactly `hrpayroll_demo`** (resolved from the live connection; not configurable). Its passwords go to its own file, written before any account exists, never overwritten, never logged. `APP_SEED_PAYROLL_DEMO_CREDENTIALS_FILE` has **no default** and must be set whenever the demo plan is on (for example `../.local/demo-plan-credentials.txt`, relative to `backend/`), or startup fails. The published procedure is [demo-walkthrough.md](demo-walkthrough.md); the owner also used a private helper script that is not part of the repository. |
 | `SERVER_PORT` | Backend | Port (the demo script passes `-Port`; default 8080). |
 | `HRPAYROLL_DOCUMENTS_ROOT` | Backend | Directory of the private local payslip document store (default `./data/documents`, created on first write, never served publicly). |
 | `HRPAYROLL_DOCUMENTS_WORKER_ENABLED` | Backend | `true` starts the scheduled payslip-document worker and janitor (off by default; also see `..._WORKER_INTERVAL_MS`, `..._JANITOR_INTERVAL_MS`, `HRPAYROLL_DOCUMENTS_ORPHAN_MIN_AGE_HOURS`). Generation additionally needs a released, verified glossary (`PSG-2026-01`, released by V14), and a payslip containing a character the bundled fonts lack stays pending. |

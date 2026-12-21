@@ -9,10 +9,10 @@ By contributing you agree that your contribution is licensed under the repositor
 - **Never include real data.** No real names, identity numbers, salaries, bank details or email addresses. Use the existing `@example.invalid` synthetic accounts and fixtures.
 - **Never commit secrets.** `.env`, `.local/`, keys and credential files are git-ignored; do not work around that. CI runs Gitleaks on every pull request.
 - **Report vulnerabilities privately**, not in an issue or pull request: see [SECURITY.md](SECURITY.md).
-- This is **not certified payroll software**. Changes to statutory rules, rates or tables need a cited source and recorded checks; unsupported cases should block payroll rather than be estimated. Read [Scope and limits](README.md#scope-and-limits) first.
+- This is **not certified payroll software**. Changes to statutory rules, rates or tables need a cited source and recorded checks; unsupported cases should block payroll rather than be estimated. Read [Scope and limits](README.md#scope-and-limits), [docs/payroll-scope.md](docs/payroll-scope.md) and [docs/statutory-data.md](docs/statutory-data.md) first.
 
 ## Set up
-Follow [Run locally](README.md#run-locally) in the README (Java 21, Node 24, Docker). The default setup calls no AWS service, and AWS features stay off unless you deliberately enable them ([docs/configuration.md](docs/configuration.md)).
+Follow [Getting started](docs/getting-started.md) (Java 21, Node 24, Docker). The default setup calls no AWS service, and AWS features stay off unless you deliberately enable them ([docs/configuration.md](docs/configuration.md)).
 
 ## Checks to run before opening a pull request
 ```bash
@@ -20,6 +20,8 @@ Follow [Run locally](README.md#run-locally) in the README (Java 21, Node 24, Doc
 (cd frontend && npm ci && npm run lint && npm test && npm run typecheck && npm run build)
 ```
 Add or update tests with behaviour changes. Frontend lint allows zero warnings. Coverage notes are in [docs/testing.md](docs/testing.md).
+
+CI also runs dependency review and OSV-Scanner, workflow lint, the offline operational suites, CodeQL and a documentation link check (every relative link and anchor in the Markdown must resolve). What each check covers, and why some must not be made required, is in [docs/repository-security.md](docs/repository-security.md).
 
 ## Pull requests
 - Branch from `main`; keep one logical change per pull request, with a short description of what changed and why.
