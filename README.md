@@ -55,7 +55,7 @@ docker compose up -d        # PostgreSQL 16 on 127.0.0.1
 # start the backend with APP_SEED_ENABLED=true (and APP_SEED_PAYROLL_FIXTURES=true): step 5
 cd frontend && npm ci && npm run dev      # http://localhost:5173
 ```
-The full bash and Windows PowerShell commands are in [docs/getting-started.md](docs/getting-started.md); the synthetic accounts are written to `.local/seed-credentials.txt` (git-ignored, never printed). For **two Paid payroll months, an explanation and a comparison** from a fresh clone, follow the validated [demo walkthrough](docs/demo-walkthrough.md).
+The full bash and Windows PowerShell commands are in [docs/getting-started.md](docs/getting-started.md); the synthetic accounts are written to `.local/seed-credentials.txt` (git-ignored, never printed). For **two Paid payroll months, an explanation and a comparison** from a fresh clone, follow the validated [demo walkthrough](docs/demo-walkthrough.md) (it uses its own `hrpayroll_demo` database, and its business-clock method works only until 2027-03-05, a 400-day limit explained there).
 
 ## Verification
 [![CI](https://github.com/Hollowpath/payroll-insight/actions/workflows/ci.yml/badge.svg)](https://github.com/Hollowpath/payroll-insight/actions/workflows/ci.yml)
@@ -63,12 +63,12 @@ The full bash and Windows PowerShell commands are in [docs/getting-started.md](d
 [![Documentation links](https://github.com/Hollowpath/payroll-insight/actions/workflows/docs-links.yml/badge.svg)](https://github.com/Hollowpath/payroll-insight/actions/workflows/docs-links.yml)
 [![Operational scripts (offline)](https://github.com/Hollowpath/payroll-insight/actions/workflows/ops-offline.yml/badge.svg)](https://github.com/Hollowpath/payroll-insight/actions/workflows/ops-offline.yml)
 [![Workflow lint and security](https://github.com/Hollowpath/payroll-insight/actions/workflows/workflow-lint.yml/badge.svg)](https://github.com/Hollowpath/payroll-insight/actions/workflows/workflow-lint.yml)
-[![CodeQL: default setup, see the code scanning page](https://img.shields.io/badge/CodeQL-default%20setup%20%E2%86%92%20code%20scanning-lightgrey.svg)](https://github.com/Hollowpath/payroll-insight/security/code-scanning)
+[![CodeQL](https://github.com/Hollowpath/payroll-insight/actions/workflows/github-code-scanning/codeql/badge.svg)](https://github.com/Hollowpath/payroll-insight/actions/workflows/github-code-scanning/codeql)
 
 | Evidence | What it covers | What it does not |
 |---|---|---|
 | **Local, 2026-12-21** | Backend `verify` at `704e870`: 1,003 tests run, 3 skipped (opt-in demo tools), 0 failures, 0 errors; frontend 28 files, 320 tests; at `3abf439` `npm audit` 0 vulnerabilities and lint, typecheck, tests and build passing; offline operational checks 957 passing across 16 suites | Not CI, not AWS, no screen reader, no load testing |
-| **GitHub CI** | On `main` at `fa37c51` all workflows above succeeded (2026-12-21). Checks, GitHub security settings and **7 open CodeQL alerts awaiting a decision**: [docs/repository-security.md](docs/repository-security.md) | Merges are not gated: the `main` ruleset blocks deletion and force pushes only |
+| **GitHub CI** | On `main` at `fa37c51` all workflows above succeeded (2026-12-21). Checks, GitHub security settings and the open CodeQL alerts and their assessment: [docs/repository-security.md](docs/repository-security.md) | Merges are not gated: the `main` ruleset blocks deletion and force pushes only |
 | **Temporary AWS rehearsal, 2026-12-20, revision `963c5d0`** | All three roles on a temporary, synthetic-data deployment: account lifecycle, leave, overtime, substitute days, January and February payroll with a comparison, a payslip PDF and CSV, and an AI-assisted explanation (Bedrock configured for Mantle in London; AI-assisted output observed in the browser; the provider invocation itself not independently verified). Torn down, 30 PASS. [Record](docs/deployment-verification-2026-12-20.md) | Billing, the 24-hour recheck, backup restore, load; **later application changes** (session limits, redesign, richer explanations, other fixes) were verified locally only and have not run on AWS or against real Cognito |
 
 No standing AWS deployment exists. Evidence detail: [docs/aws-and-ai-evidence.md](docs/aws-and-ai-evidence.md), [docs/testing.md](docs/testing.md), [release notes v0.1.0](docs/release-notes/v0.1.0.md).

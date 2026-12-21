@@ -7,6 +7,16 @@ This page takes a fresh clone to **two Paid payroll months (January and February
 ## 1. Set up a database named `hrpayroll_demo`
 Follow [getting-started.md](getting-started.md) steps 1 to 4, with one change: in `.env` set `POSTGRES_DB=hrpayroll_demo` before starting PostgreSQL. The demo-plan seeder refuses any other database name, so the ordinary `hrpayroll` database is never seeded by it. Use a throwaway database and a throwaway `.env`.
 
+### Isolation: what the demo touches and what it cannot touch
+- **Its own database.** The demo plan runs only when the connected database is named exactly `hrpayroll_demo`; the name is read from the live connection and cannot be configured away. On any other database, including the ordinary `hrpayroll`, startup refuses to seed it. Keep the demo's `.env`, containers and volumes separate from any database you care about, and delete them when finished.
+- **Local profile only.** The business clock below (`APP_DEMO_TIME_ENABLED`) is accepted only with `SPRING_PROFILES_ACTIVE=local`; any other profile refuses to start with it set. It moves the application's *business date* only. Leases, retry back-off and file ages still use real time, and the red banner on every page shows the demo date so a screenshot cannot be mistaken for a real day.
+- **Synthetic data only.** The six demo employees and their credentials are generated; the credentials go to the git-ignored file named by `APP_SEED_PAYROLL_DEMO_CREDENTIALS_FILE` and are never printed.
+
+### The 400-day limit on the business clock
+The offset is fixed once, at startup, and then advances with real time. It must lie **within 400 days either way** of the real date, or the backend refuses to start. The walkthrough starts the clock at 2026-01-30 19:00 (+08:00), so it works only while that moment is no more than 400 days in the past: **until 2027-03-05** (the restart at 2026-02-27 works until 2027-04-02). After that, January 2026 cannot be reached and the steps below fail at startup with an "offset" message.
+
+Past that date, the same method can reach later 2026 months, but this walkthrough and its expected figures were not validated for them: choose two consecutive months, keep the submission-window rule (the final scheduled working day from 18:00, closing at the start of the next month), and expect different totals. The 2026 profile is the only supported year, so no offset can reach 2027 payroll.
+
 ## 2. Start the backend with the demo settings and a business clock on 30 January 2026
 January's submission window opens at 18:00 Asia/Kuala_Lumpur on the final scheduled working day (Friday 30 January) and closes five hours later, so start the clock at 19:00 that day and work through January promptly. The offset is the number of seconds between that moment and now, written as a negative ISO-8601 duration.
 

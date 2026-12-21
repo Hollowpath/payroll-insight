@@ -33,6 +33,7 @@ Decision identifiers such as `D-56` or `D-81` in code comments and API descripti
 ## Operations (hosted mode and AWS rehearsals)
 | Page | Read it for |
 |---|---|
+| [**Hosted mode and AWS documentation guide**](hosted-and-aws-guide.md) | Start here: which hosted, Cognito, RDS, Bedrock and deployment document is current, which is a design contract, which is a recorded outcome, and what is live, offline, pending or untested |
 | [Hosted runbook](hosted-runbook.md) | Starting hosted mode, sessions, the first Admin, cleanup |
 | [Hosted account management](hosted-account-management.md) · [lifecycle contract](hosted-account-lifecycle-contract.md) · [Employee invitations](hosted-employee-invitations.md) | Invitations, suspension, email change and the identity-provider settings they need |
 | [Hosted containers](hosted-containers.md) | The container shape of hosted mode and its local rehearsal |
