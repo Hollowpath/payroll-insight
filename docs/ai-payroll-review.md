@@ -1,0 +1,69 @@
+# AI Payroll Review
+
+A read-only investigation of a payroll run for the Admin and the Payroll Officer: what changed, by how much, for whom, which saved records show it, and what the records cannot prove. Open it from a run page (**AI Payroll Review**). Questions can be asked in English or Malay, with follow-ups.
+
+**With the default configuration no AI model is used.** Built-in rules read the question and choose the checks. Every answer says which way it was produced.
+
+## What it compares
+
+| Comparison | Base side |
+|---|---|
+| Previous Paid month (default) | The approved revision of the latest earlier month that is Paid. If that is not the month just before, the answer says so |
+| Earlier revision | A lower revision number of the same run, named or chosen |
+| Named month | The displayed revision of that 2026 month, with a note when it is not Paid |
+
+The selected side is the revision the run page displays, unless another is chosen. A comparison that does not exist is reported as unavailable; no other revision or month is substituted.
+
+Figures come from the saved revisions: the immutable canonical payload and the saved result rows. Today's profile, salary, leave and overtime records are not used as evidence. The one current-data read is which employee record holds the Payroll Officer role, and the answer says so.
+
+## Answers
+
+- Differences are exact decimal arithmetic on saved amounts, with a reconciliation of basic pay, overtime, each deduction and net pay, and any unexplained residual.
+- Each finding is marked **saved record**, **calculated from records** or **not available**.
+- A blocked or absent side has no amounts, so no change is calculated against zero.
+- A question that could mean several people or comparisons gets a clarification with explicit choices.
+- Follow-ups carry a small context (comparison, revision numbers, one employee ID, intent, check names) held by the browser. The server treats it as untrusted and resolves and authorizes it again.
+
+## The model's part
+
+```
+question → local reading (closed list of topic codes) → server picks and authorizes records
+         → optional model orders fixed checks → server computes and writes the answer
+```
+
+The model can only:
+
+- pick the intent when the built-in rules are unsure,
+- order the checks and add optional ones (contributor list, leave, statutory rows, "nothing changed" notes),
+- pick up to three suggested next questions.
+
+It cannot choose records, hide a money difference, calculate or write any text. Where the question's own words decide the intent, they win over the model. **The added value is likely to be small and has not been measured**: tests use offline stubs, which show routing and rejection behaviour, not how well a real model understands anything.
+
+## What a provider receives
+
+The payload is built from a positive allowlist: the language code, up to 24 topic codes, the previous intent and check codes, one yes/no flag for "an employee is in context", and the lists of allowed codes, with a constant instruction. It contains no question text, names, numbers, identifiers, dates, amounts, record contents or error text. The reply must be exactly `{"intent", "checks", "next"}` with known codes, at most 2 KiB; anything else is discarded.
+
+## Fallback
+
+The built-in rules answer when no planner is configured, the provider fails or takes longer than the timeout, the reply is rejected, the daily cap is reached, or two calls are already in flight. Provider errors are not shown to users; only the error type is logged.
+
+## Configuration
+
+| Property | Default | Meaning |
+|---|---|---|
+| `hrpayroll.review.planner.enabled` | `false` | Allows the Bedrock planner. It also needs `hrpayroll.explanation.bedrock.enabled=true`, which turns on the model for Explain my pay too |
+| `hrpayroll.review.planner.timeout` | `8s` | Longest wait for a reply |
+| `hrpayroll.review.planner.daily-call-cap` | `50` | Calls per UTC day, counted in memory per running instance |
+
+## Limits
+
+- The records say what was used and what resulted, not why a salary, declaration, leave or overtime entry changed or who decided it.
+- Blocked results save reasons but no amounts.
+- Employee breakdown pages show only the revision a run displays, so links for another revision cannot show it.
+- The payload checksum is not verified again when a revision is read.
+- Question reading is rule-based. A name that matches nobody is recognised only in some forms (capitalised mid-sentence, possessive, or an employee number), and unusual phrasing can be refused or misread. The filter for hostile wording is a heuristic; the privacy boundary does not depend on it.
+- A real model has not been tried. Before enabling it: check reply validity and intent choice on representative English and Malay questions, measure latency against the timeout, and confirm cost against the cap.
+
+## Tests
+
+`PayrollReviewIT` (access, revisions, blocked and missing records), `PayrollReviewPlannerIT` (outbound payload with canary values, fallbacks), `PayrollReviewRehearsalIT` (a two-month synthetic rehearsal produced by the real engine), `PayrollReviewPlanningTest` and `PayrollReview.test.tsx`.

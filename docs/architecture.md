@@ -112,7 +112,7 @@ The server writes every word and number; a model, when enabled, only orders exis
 | Role | Can do |
 |---|---|
 | Admin (exactly one, management-only) | Create/edit employees, salary history, holidays and their classification, mark a calendar year Complete or reopen it, company payroll settings and the one-time forfeiture-policy declaration, declare occupational classifications, yearly leave entitlements (reason required), decide the Payroll Officer's leave and overtime; in payroll: declare that no unsupported wage items apply, send back, approve, reopen, and record the external payment. Cannot submit overtime or payroll |
-| Payroll Officer (exactly one, also an employee) | Masked read-only employee directory, decide Employees' leave and overtime, own leave and overtime; in payroll: prepare and calculate runs, declare the month-end inputs, submit a run for approval, see readiness, revisions and breakdowns; own payslips. Cannot approve or record payment |
+| Payroll Officer (exactly one, also an employee) | Masked read-only employee directory, decide Employees' leave and overtime, own leave and overtime; in payroll: prepare and calculate runs, declare the month-end inputs, submit a run for approval, see readiness, revisions and breakdowns; [AI Payroll Review](ai-payroll-review.md) (also the Admin); own payslips. Cannot approve or record payment |
 | Employee | Own profile (including own classification), own leave balance and requests, own overtime entries, own Paid-month payslips and PDF, own notifications |
 
 
@@ -220,6 +220,9 @@ documents, document jobs), V14 (release of glossary `PSG-2026-01`).
   operational clock (always real) is used for leases, backoff and file ages.
 - **Synthetic demonstration:** `seed` holds the payroll fixture seeder, the demo plan and a calendar reconciler; the plan and
   reconciler refuse any database whose live `current_database()` is not exactly `hrpayroll_demo`. A reproducible two-month demonstration on that database is in [demo-walkthrough.md](demo-walkthrough.md).
+
+## Calculator and payroll review
+Both are read-only and add no tables. The [Payroll Calculator](payroll-calculator.md) (every role) runs unsaved scenarios through `EmployeeMonthCalculator`. [AI Payroll Review](ai-payroll-review.md) (Admin and Officer) compares saved, immutable revisions; its optional model, off by default, only chooses among fixed checks.
 
 ## Explanations and audit history
 - **Explain my pay** (read-only): the server writes the explanation from the saved payslip result, with or without a model, including day counts, how basic pay was worked out, overtime, contribution wages, PCB inputs and the change from the previous Paid month. Points are included only when their arithmetic reconciles, and none states a cause. The optional Bedrock adapter only chooses the order of existing points. See [bedrock-explanations.md](bedrock-explanations.md).

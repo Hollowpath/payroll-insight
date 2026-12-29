@@ -10,6 +10,8 @@ Decision identifiers such as `D-56` or `D-81` in code comments and API descripti
 | [Getting started](getting-started.md) | Running the app locally from a fresh clone (bash and PowerShell), optional seed settings, the container stack |
 | [Demo walkthrough](demo-walkthrough.md) | A validated path to two Paid payroll months, then Explain my pay and the month comparison |
 | [Architecture](architecture.md) | Components, the payroll run lifecycle and explanation flow (diagrams), roles and permissions, the data model by module |
+| [Payroll Calculator](payroll-calculator.md) | The what-if calculator: who sees what, engine reuse, limits |
+| [AI Payroll Review](ai-payroll-review.md) | Investigating a run, the model's limited part, what a provider receives, fallback, limits |
 | [Payroll scope and limits](payroll-scope.md) | What the payroll workflow implements, what it deliberately does not, and the compliance limits |
 | [Statutory data](statutory-data.md) | The five statutory tables: sources, SHA-256 checksums, how the app verifies them, what that does not prove |
 | [Explain my pay and Bedrock](bedrock-explanations.md) | Deterministic insights, the optional model adapter, the asynchronous job, the daily attempt cap |
