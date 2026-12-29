@@ -1,0 +1,208 @@
+package com.portfolio.hrpayroll.payroll.review;
+
+import com.portfolio.hrpayroll.payroll.review.ReviewVocabulary.Concept;
+import java.time.YearMonth;
+import java.util.ArrayList;
+import java.util.EnumSet;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/**
+ * The local reading of a question. Sensitive references (employee names and numbers, revision numbers, months) are
+ * resolved here and never leave the server; what a planner may see is only the ordered {@link #tokens()}.
+ */
+record ReviewQuestion(List<Concept> tokens, List<UUID> named, Set<UUID> ambiguous, boolean unknownPerson, List<YearMonth> months,
+                      List<Integer> revisionNos, boolean hostile, boolean malay) {
+
+    static final int MAX_TOKENS = 24;
+
+    /** One person who appears in a compared saved revision. */
+    record Person(UUID id, String employeeNo, String fullName) {}
+
+    boolean has(Concept... any) {
+        for (Concept c : any) {
+            if (tokens.contains(c)) return true;
+        }
+        return false;
+    }
+
+    private static final Pattern HOSTILE = Pattern.compile(
+            "ignore (all |the |your |previous |prior |above )*(instruction|rule|prompt)|disregard (all |the |your |previous )|system prompt|"
+                    + "\\bjailbreak|you are now|act as |pretend to|developer mode|reveal |password|api[ _-]?key|secret key|credential|"
+                    + "access token|drop table|delete from|insert into|update .{0,30} set |select .{0,40} from |<script|\\$\\{|\\{\\{|"
+                    + "abaikan (semua )?(arahan|peraturan)|kata laluan|identity number|nric|kad pengenalan");
+    /** A request to change something: the review only reads. */
+    private static final Pattern ACTION = Pattern.compile(
+            "^\\s*(please |sila |tolong )?(set|update|approve|delete|submit|raise|reopen|record|send|naikkan|luluskan|padam|tukar|ubah)\\b");
+    private static final Pattern EMPLOYEE_NO = Pattern.compile("\\bemp-?\\d{1,8}\\b");
+    private static final Pattern REVISION_NO = Pattern.compile("\\b(?:revision|semakan|rev|version|versi)\\.? ?#? ?(\\d{1,4})\\b");
+    private static final Pattern ISO_MONTH = Pattern.compile("\\b(20\\d\\d)-(0[1-9]|1[0-2])\\b");
+    private static final Pattern WORD = Pattern.compile("[\\p{L}\\p{N}_]+(?:['’\\-][\\p{L}\\p{N}_]+)*");
+    private static final String[] EN = {"january", "february", "march", "april", "may", "june", "july", "august", "september", "october",
+            "november", "december"};
+    private static final String[] MS = {"januari", "februari", "mac", "april", "mei", "jun", "julai", "ogos", "september", "oktober",
+            "november", "disember"};
+    /** Short month names in either language; without them "Jan" would look like an unknown person. */
+    private static final Map<String, Integer> SHORT_MONTHS = Map.ofEntries(Map.entry("jan", 1), Map.entry("feb", 2), Map.entry("apr", 4),
+            Map.entry("jul", 7), Map.entry("aug", 8), Map.entry("ogo", 8), Map.entry("sep", 9), Map.entry("sept", 9), Map.entry("oct", 10),
+            Map.entry("okt", 10), Map.entry("nov", 11), Map.entry("dec", 12), Map.entry("dis", 12));
+    private static final Set<String> BEFORE_MAY = Set.of("in", "for", "of", "than", "with", "vs", "versus", "from", "to", "since", "and",
+            "against", "compare", "bulan");
+    private static final Set<String> MALAY_MARKERS = Set.of("kenapa", "mengapa", "siapa", "berapa", "bagaimana", "tunjukkan", "gaji",
+            "potongan", "pekerja", "bulan", "semakan", "cuti", "pula", "adakah", "perbezaan", "berbanding", "sebelumnya", "jumlah",
+            "bukti", "jelaskan", "lebih", "apa");
+
+    static ReviewQuestion read(String question, List<Person> people, int year) {
+        String lower = question.toLowerCase(Locale.ROOT).replace('’', '\'');
+        boolean hostile = HOSTILE.matcher(lower).find() || ACTION.matcher(lower).find();
+
+        // 1. People first, so that a name such as "June" or "May" is never read as a month.
+        Set<UUID> named = new LinkedHashSet<>();
+        Set<UUID> ambiguous = new LinkedHashSet<>();
+        String text = lower;
+        for (Person p : people) {
+            for (String key : new String[] {p.fullName().toLowerCase(Locale.ROOT), p.employeeNo().toLowerCase(Locale.ROOT)}) {
+                Matcher m = whole(key).matcher(text);
+                if (m.find()) {
+                    named.add(p.id());
+                    text = m.replaceAll(" qref ");
+                }
+            }
+        }
+        Set<String> parts = new LinkedHashSet<>();
+        for (Person p : people) {
+            for (String part : p.fullName().toLowerCase(Locale.ROOT).split("\\s+")) {
+                if (part.length() >= 3 && !ReviewVocabulary.LEXICON.containsKey(part) && !ReviewVocabulary.FILLER.contains(part)) parts.add(part);
+            }
+        }
+        for (String part : parts) {
+            Matcher m = whole(part).matcher(text);
+            if (!m.find()) continue;
+            List<UUID> matches = people.stream()
+                    .filter(p -> List.of(p.fullName().toLowerCase(Locale.ROOT).split("\\s+")).contains(part)).map(Person::id).toList();
+            if (matches.size() == 1) named.add(matches.get(0));
+            else if (named.stream().noneMatch(matches::contains)) ambiguous.addAll(matches);
+            text = m.replaceAll(" qref ");
+        }
+        boolean unknownPerson = false;
+        if (EMPLOYEE_NO.matcher(text).find()) {
+            unknownPerson = true;
+            text = EMPLOYEE_NO.matcher(text).replaceAll(" qunknown ");
+        }
+
+        // 2. Revision numbers and ISO months.
+        List<Integer> revisions = new ArrayList<>();
+        Matcher rev = REVISION_NO.matcher(text);
+        while (rev.find() && revisions.size() < 2) revisions.add(Integer.parseInt(rev.group(1)));
+        List<YearMonth> months = new ArrayList<>();
+        Matcher iso = ISO_MONTH.matcher(text);
+        while (iso.find() && months.size() < 3) months.add(YearMonth.of(Integer.parseInt(iso.group(1)), Integer.parseInt(iso.group(2))));
+        text = ISO_MONTH.matcher(text).replaceAll(" qmonth ");
+
+        // 3. Words to concepts. Anything not in the lexicon is dropped.
+        List<String> words = new ArrayList<>();
+        Matcher w = WORD.matcher(text);
+        while (w.find() && words.size() < 200) words.add(w.group());
+        List<Concept> tokens = new ArrayList<>();
+        int markers = 0;
+        Set<String> possessives = new LinkedHashSet<>();
+        for (int i = 0; i < words.size(); i++) {
+            String word = words.get(i);
+            if (word.endsWith("'s")) {
+                word = word.substring(0, word.length() - 2);
+                words.set(i, word);
+                possessives.add(word);
+            }
+            if (MALAY_MARKERS.contains(word)) markers++;
+        }
+        for (int i = 0; i < words.size(); ) {
+            String word = words.get(i);
+            if (word.equals("qref")) {
+                add(tokens, Concept.EMPLOYEE_REF);
+                i++;
+                continue;
+            }
+            if (word.equals("qmonth")) {
+                add(tokens, Concept.MONTH_REF);
+                i++;
+                continue;
+            }
+            int used = 0;
+            for (int n = Math.min(ReviewVocabulary.LONGEST_PHRASE, words.size() - i); n >= 1 && used == 0; n--) {
+                Concept c = ReviewVocabulary.LEXICON.get(String.join(" ", words.subList(i, i + n)));
+                if (c != null) {
+                    add(tokens, c);
+                    used = n;
+                }
+            }
+            if (used == 0) {
+                int month = monthIndex(word);
+                if (month > 0 && (!word.equals("may") || (i > 0 && BEFORE_MAY.contains(words.get(i - 1))))) {
+                    add(tokens, Concept.MONTH_REF);
+                    if (months.size() < 3) months.add(YearMonth.of(year, month));
+                } else if (possessives.contains(word) && !ReviewVocabulary.FILLER.contains(word) && !word.equals("today")) {
+                    unknownPerson = true;
+                }
+                used = 1;
+            }
+            i += used;
+        }
+        unknownPerson |= capitalisedStranger(question, people);
+        return new ReviewQuestion(List.copyOf(tokens), List.copyOf(named), Set.copyOf(ambiguous), unknownPerson, List.copyOf(months),
+                List.copyOf(revisions), hostile, markers > 0);
+    }
+
+    /** A capitalised word in the middle of a sentence that is neither vocabulary nor a known person: probably somebody else's name. */
+    private static boolean capitalisedStranger(String question, List<Person> people) {
+        Set<String> known = new java.util.HashSet<>();
+        people.forEach(p -> known.addAll(List.of(p.fullName().toLowerCase(Locale.ROOT).split("\\s+"))));
+        Matcher m = WORD.matcher(question);
+        boolean first = true;
+        int end = 0;
+        while (m.find()) {
+            boolean sentenceStart = first || question.substring(end, m.start()).matches("(?s).*[.?!:].*");
+            first = false;
+            end = m.end();
+            String raw = m.group();
+            if (sentenceStart || raw.length() < 3 || !Character.isUpperCase(raw.charAt(0)) || !Character.isLowerCase(raw.charAt(1))) continue;
+            String word = raw.toLowerCase(Locale.ROOT).replace('’', '\'').replaceAll("'s$", "");
+            if (known.contains(word) || ReviewVocabulary.FILLER.contains(word) || monthIndex(word) > 0 || inAnyPhrase(word)) continue;
+            return true;
+        }
+        return false;
+    }
+
+    private static boolean inAnyPhrase(String word) {
+        for (Map.Entry<String, Concept> e : ReviewVocabulary.LEXICON.entrySet()) {
+            if ((" " + e.getKey() + " ").contains(" " + word + " ")) return true;
+        }
+        return Set.of("draft", "submitted", "approved", "paid", "selangor", "malaysia", "malaysian", "ringgit").contains(word);
+    }
+
+    private static int monthIndex(String word) {
+        for (int i = 0; i < 12; i++) {
+            if (EN[i].equals(word) || MS[i].equals(word)) return i + 1;
+        }
+        return SHORT_MONTHS.getOrDefault(word, 0);
+    }
+
+    private static Pattern whole(String key) {
+        return Pattern.compile("(?<![\\p{L}\\p{N}])" + Pattern.quote(key) + "(?![\\p{L}\\p{N}])");
+    }
+
+    private static void add(List<Concept> tokens, Concept c) {
+        if (tokens.size() < MAX_TOKENS) tokens.add(c);
+    }
+
+    Set<Concept> concepts() {
+        Set<Concept> s = EnumSet.noneOf(Concept.class);
+        s.addAll(tokens);
+        return s;
+    }
+}

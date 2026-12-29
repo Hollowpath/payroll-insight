@@ -1,0 +1,670 @@
+package com.portfolio.hrpayroll.payroll.review;
+
+import com.portfolio.hrpayroll.common.ApiExceptions.NotFoundException;
+import com.portfolio.hrpayroll.common.ApiExceptions.ValidationFailedException;
+import com.portfolio.hrpayroll.payroll.PayrollSettingsService;
+import com.portfolio.hrpayroll.payroll.review.ReviewAnalysis.Delta;
+import com.portfolio.hrpayroll.payroll.review.ReviewData.Employee;
+import com.portfolio.hrpayroll.payroll.review.ReviewData.Revision;
+import com.portfolio.hrpayroll.payroll.review.ReviewData.Run;
+import com.portfolio.hrpayroll.payroll.review.ReviewData.Side;
+import com.portfolio.hrpayroll.payroll.review.ReviewQuestion.Person;
+import com.portfolio.hrpayroll.payroll.review.ReviewViews.Choice;
+import com.portfolio.hrpayroll.payroll.review.ReviewViews.Clarification;
+import com.portfolio.hrpayroll.payroll.review.ReviewViews.CompareRequest;
+import com.portfolio.hrpayroll.payroll.review.ReviewViews.Comparison;
+import com.portfolio.hrpayroll.payroll.review.ReviewViews.Focus;
+import com.portfolio.hrpayroll.payroll.review.ReviewViews.FollowUp;
+import com.portfolio.hrpayroll.payroll.review.ReviewViews.ReviewAnswer;
+import com.portfolio.hrpayroll.payroll.review.ReviewViews.ReviewMemory;
+import com.portfolio.hrpayroll.payroll.review.ReviewViews.ReviewOptions;
+import com.portfolio.hrpayroll.payroll.review.ReviewViews.ReviewRequest;
+import com.portfolio.hrpayroll.payroll.review.ReviewViews.ReviewSide;
+import com.portfolio.hrpayroll.payroll.review.ReviewViews.Suggestions;
+import com.portfolio.hrpayroll.payroll.review.ReviewVocabulary.Check;
+import com.portfolio.hrpayroll.payroll.review.ReviewVocabulary.Concept;
+import com.portfolio.hrpayroll.payroll.review.ReviewVocabulary.Intent;
+import com.portfolio.hrpayroll.payroll.review.ReviewVocabulary.NextStep;
+import java.math.BigDecimal;
+import java.time.YearMonth;
+import java.time.format.DateTimeParseException;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import org.springframework.stereotype.Service;
+
+/**
+ * Question to answer: read locally, resolve and authorize the records on the server, optionally let a planner choose among
+ * fixed checks, then compute from the saved revisions. No method here writes anything, and no database transaction is open
+ * while a planner is called (each read is its own short read-only one; revisions are immutable).
+ */
+@Service
+class ReviewService {
+    static final int MAX_QUESTION = 500;
+    private static final int YEAR = PayrollSettingsService.PAYROLL_YEAR;
+    static final String MODE_AI = "AI-assisted planning — a model chose which checks to list first and what to look at next. It received only coded "
+            + "topic words, no names, amounts or question text. The server computed every figure and wrote every word.";
+    static final String MODE_AI_READ = "AI-assisted planning — the wording was ambiguous to the built-in rules, so a model chose how to read it and "
+            + "which checks to list first. It received only coded topic words. The server computed every figure and wrote every word.";
+    static final String MODE_OFFLINE = "No AI model was used. Built-in rules chose the checks; the server computed every figure and wrote every word.";
+    static final String MODE_FALLBACK = "No AI model output was used: AI planning was unavailable or its reply was rejected. Built-in rules chose the "
+            + "checks; the server computed every figure and wrote every word.";
+
+    private static final Map<String, String> MODE_MALAY = Map.of(
+            MODE_AI, "Perancangan berbantukan AI — model memilih semakan yang disenaraikan dahulu dan perkara yang dilihat seterusnya. Ia hanya "
+                    + "menerima kod topik, tanpa nama, amaun atau teks soalan. Pelayan mengira setiap angka dan menulis setiap perkataan.",
+            MODE_AI_READ, "Perancangan berbantukan AI — ayat soalan tidak jelas kepada peraturan terbina, maka model memilih cara membacanya dan "
+                    + "semakan yang disenaraikan dahulu. Ia hanya menerima kod topik. Pelayan mengira setiap angka dan menulis setiap perkataan.",
+            MODE_OFFLINE, "Tiada model AI digunakan. Peraturan terbina memilih semakan; pelayan mengira setiap angka dan menulis setiap perkataan.",
+            MODE_FALLBACK, "Tiada output model AI digunakan: perancangan AI tidak tersedia atau balasannya ditolak. Peraturan terbina memilih "
+                    + "semakan; pelayan mengira setiap angka dan menulis setiap perkataan.");
+
+    private final ReviewData data;
+    private final ReviewPlanning planning;
+
+    ReviewService(ReviewData data, ReviewPlanning planning) {
+        this.data = data;
+        this.planning = planning;
+    }
+
+    // ---- options
+
+    ReviewOptions options(String monthText) {
+        List<Run> runs = data.runs();
+        Run run = run(runs, monthText);
+        List<Revision> revisions = data.revisions(run.id());
+        Integer displayed = revisions.stream().filter(r -> r.id().equals(run.displayedRevision())).map(Revision::revisionNo).findFirst().orElse(null);
+        ReviewSide previous = null;
+        Run paid = previousPaid(runs, run.month());
+        if (paid != null) {
+            previous = data.revisions(paid.id()).stream().filter(r -> r.id().equals(paid.approvedRevision())).findFirst()
+                    .map(r -> new ReviewSide(paid.month().toString(), r.revisionNo(), paid.status())).orElse(null);
+        }
+        return new ReviewOptions(run.month().toString(), run.status(), displayed, revisions.stream().map(Revision::revisionNo).toList(), previous,
+                new Suggestions(List.of("Why did net payroll change compared with the previous month?", "Who contributed most to this change?",
+                        "Why did deductions change when gross pay stayed the same?", "Show what changed compared with the previous revision."),
+                        List.of("Kenapa jumlah gaji bersih berubah berbanding bulan sebelumnya?", "Siapa yang paling banyak menyumbang kepada perubahan ini?",
+                                "Kenapa potongan berubah walaupun gaji kasar sama?", "Tunjukkan perbezaan dengan semakan sebelumnya.")));
+    }
+
+    private static Run run(List<Run> runs, String monthText) {
+        YearMonth month = month(monthText);
+        if (month == null) throw new ValidationFailedException("month", "Use the form YYYY-MM for payroll year " + YEAR + ".");
+        return runs.stream().filter(r -> r.month().equals(month)).findFirst()
+                .orElseThrow(() -> new NotFoundException("There is no payroll run for " + month + "."));
+    }
+
+    private static YearMonth month(String text) {
+        if (text == null || text.length() != 7) return null;
+        try {
+            YearMonth m = YearMonth.parse(text);
+            return m.getYear() == YEAR ? m : null;
+        } catch (DateTimeParseException e) {
+            return null;
+        }
+    }
+
+    private static Run previousPaid(List<Run> runs, YearMonth month) {
+        Run found = null;
+        for (Run r : runs) {
+            if (r.month().isBefore(month) && r.status().equals("PAID") && r.approvedRevision() != null) found = r;   // runs are in month order
+        }
+        return found;
+    }
+
+    // ---- the answer
+
+    /** The client's memory after validation: enums, a payroll month, small numbers and an id, or nothing. */
+    private record Memory(String kind, YearMonth baseMonth, Integer baseRevisionNo, UUID focus, Intent intent, List<Check> topics) {}
+
+    private static Memory memory(ReviewMemory c) {
+        if (c == null) return null;
+        String kind = c.comparisonKind() != null && List.of("PREVIOUS_PAID", "REVISION", "MONTH").contains(c.comparisonKind())
+                ? c.comparisonKind() : null;
+        UUID focus = null;
+        if (c.focusEmployeeId() != null && c.focusEmployeeId().length() == 36) {
+            try {
+                focus = UUID.fromString(c.focusEmployeeId());
+            } catch (IllegalArgumentException e) {
+                focus = null;
+            }
+        }
+        return new Memory(kind, month(c.baseMonth()), c.baseRevisionNo(), focus, ReviewVocabulary.parse(Intent.class, c.intent()),
+                ReviewVocabulary.parseAll(Check.class, c.topics()));
+    }
+
+    /** Thrown to end early with a clarification or an unavailable answer. Nothing has been written, so nothing to undo. */
+    private static final class Stop extends RuntimeException {
+        final transient ReviewAnswer answer;
+
+        Stop(ReviewAnswer answer) {
+            super(null, null, false, false);
+            this.answer = answer;
+        }
+    }
+
+    ReviewAnswer answer(String monthText, ReviewRequest request) {
+        String question = request == null || request.question() == null ? "" : request.question().strip();
+        if (question.isEmpty() || question.length() > MAX_QUESTION) {
+            throw new ValidationFailedException("question", "Ask a question of at most " + MAX_QUESTION + " characters.");
+        }
+        if (request.language() != null && !List.of("en", "ms").contains(request.language())) {
+            throw new ValidationFailedException("language", "Use en or ms.");
+        }
+        CompareRequest compare = request.compare();
+        if (compare != null && (compare.kind() == null || !List.of("PREVIOUS_PAID", "REVISION", "MONTH").contains(compare.kind()))) {
+            throw new ValidationFailedException("compare.kind", "Use PREVIOUS_PAID, REVISION or MONTH.");
+        }
+        List<Run> runs = data.runs();
+        Run run = run(runs, monthText);
+        List<Revision> revisions = data.revisions(run.id());
+        Revision selectedRevision = revisions.stream().filter(r -> request.revisionNo() == null
+                ? r.id().equals(run.displayedRevision()) : r.revisionNo() == request.revisionNo()).findFirst().orElse(null);
+        if (selectedRevision == null && request.revisionNo() != null) {
+            throw new NotFoundException("Revision " + request.revisionNo() + " does not exist for " + run.month() + ".");
+        }
+        try {
+            return inItsLanguage(investigate(request, question, runs, run, revisions, selectedRevision));
+        } catch (Stop stop) {
+            return inItsLanguage(stop.answer);
+        }
+    }
+
+    private static ReviewAnswer inItsLanguage(ReviewAnswer a) {
+        if (!a.language().equals("ms")) return a;
+        return new ReviewAnswer(a.status(), a.mode(), MODE_MALAY.getOrDefault(a.modeLabel(), a.modeLabel()), a.language(), a.comparison(),
+                a.focus(), a.headline(), a.findings(), a.reconciliation(), a.contributors(), a.unavailable(), a.clarification(),
+                a.followUps(), a.context());
+    }
+
+    private ReviewAnswer investigate(ReviewRequest request, String question, List<Run> runs, Run run, List<Revision> revisions,
+                                     Revision selectedRevision) {
+        Memory memory = memory(request.context());
+        ReviewQuestion first = ReviewQuestion.read(question, List.of(), YEAR);
+        boolean ms = request.language() != null ? request.language().equals("ms") : first.malay();
+        if (selectedRevision == null) {
+            throw stop(unavailable(ms, ms ? "Larian ini tiada semakan yang dipaparkan untuk disemak." : "This run has no displayed revision to review yet."));
+        }
+        Side selected = data.load(run, selectedRevision);
+        ReviewQuestion q = ReviewQuestion.read(question, people(selected, null), YEAR);
+        if (q.hostile() || !relevant(q, memory)) {
+            throw stop(unsupported(ms));
+        }
+
+        // ---- which two saved revisions
+        String kind;
+        YearMonth namedMonth = q.months().stream().filter(m -> !m.equals(run.month())).findFirst().orElse(null);
+        CompareRequest asked = request.compare();
+        if (q.has(Concept.PREVIOUS_REVISION, Concept.REVISION_REF) || !q.revisionNos().isEmpty()) kind = "REVISION";
+        else if (namedMonth != null) kind = "MONTH";
+        else if (q.has(Concept.PREVIOUS_MONTH)) kind = "PREVIOUS_PAID";
+        else if (q.has(Concept.PREVIOUS_ONE)) {
+            if (memory == null || !"REVISION".equals(memory.kind())) throw stop(whichPrevious(ms, memory));
+            kind = "REVISION";
+        } else if (asked != null) kind = asked.kind();
+        else if (memory != null && memory.kind() != null) kind = memory.kind();
+        else kind = "PREVIOUS_PAID";
+
+        List<String> notes = new ArrayList<>();
+        Run baseRun = run;
+        Revision baseRevision;
+        if (kind.equals("REVISION")) {
+            Integer wanted = null;
+            if (q.revisionNos().size() == 2) {
+                int hi = Math.max(q.revisionNos().get(0), q.revisionNos().get(1));
+                wanted = Math.min(q.revisionNos().get(0), q.revisionNos().get(1));
+                selectedRevision = revision(revisions, hi, ms);
+                selected = data.load(run, selectedRevision);
+            } else if (q.revisionNos().size() == 1) {
+                int n = q.revisionNos().get(0);
+                if (n > selectedRevision.revisionNo()) {
+                    wanted = selectedRevision.revisionNo();
+                    selectedRevision = revision(revisions, n, ms);
+                    selected = data.load(run, selectedRevision);
+                } else if (n < selectedRevision.revisionNo()) {
+                    wanted = n;
+                }
+            } else if (q.has(Concept.PREVIOUS_ONE) && memory != null && memory.baseRevisionNo() != null) {
+                int before = memory.baseRevisionNo();
+                wanted = revisions.stream().map(Revision::revisionNo).filter(n -> n < before).reduce((a, b) -> b).orElse(0);
+            } else if (q.has(Concept.PREVIOUS_REVISION)) {
+                wanted = null;
+            } else if (asked != null && "REVISION".equals(asked.kind())) {
+                wanted = asked.revisionNo();
+            } else if (memory != null && "REVISION".equals(memory.kind())) {
+                wanted = memory.baseRevisionNo();
+            }
+            int current = selectedRevision.revisionNo();
+            if (wanted == null) wanted = revisions.stream().map(Revision::revisionNo).filter(n -> n < current).reduce((a, b) -> b).orElse(0);
+            if (wanted >= current || wanted < 1) {
+                throw stop(unavailable(ms, ms ? "Tiada semakan yang lebih awal daripada semakan " + current + " untuk dibandingkan."
+                        : "There is no revision earlier than revision " + current + " to compare with."));
+            }
+            baseRevision = revision(revisions, wanted, ms);
+        } else {
+            if (kind.equals("MONTH")) {
+                YearMonth wanted = namedMonth != null ? namedMonth
+                        : asked != null && "MONTH".equals(asked.kind()) ? month(asked.month()) : memory == null ? null : memory.baseMonth();
+                if (wanted == null || wanted.equals(run.month())) {
+                    throw stop(unavailable(ms, ms ? "Namakan bulan lain dalam tahun gaji ini untuk dibandingkan." : "Name another month of this payroll year to compare with."));
+                }
+                baseRun = runs.stream().filter(r -> r.month().equals(wanted)).findFirst().orElse(null);
+            } else {
+                baseRun = previousPaid(runs, run.month());
+                if (baseRun != null && !baseRun.month().equals(run.month().minusMonths(1))) {
+                    notes.add((ms ? "Ini bukan bulan sejurus sebelumnya; ia bulan Dibayar terkini sebelum " : "This is not the immediately preceding month; it is the latest Paid month before ")
+                            + ReviewAnalysis.monthName(run.month(), ms) + ".");
+                }
+            }
+            UUID baseId = baseRun == null ? null : kind.equals("MONTH") ? baseRun.displayedRevision() : baseRun.approvedRevision();
+            baseRevision = baseId == null ? null
+                    : data.revisions(baseRun.id()).stream().filter(r -> r.id().equals(baseId)).findFirst().orElse(null);
+            if (baseRevision == null) {
+                throw stop(unavailable(ms, kind.equals("MONTH")
+                        ? (ms ? "Bulan yang dinamakan tiada semakan gaji yang disimpan." : "The named month has no saved payroll revision.")
+                        : (ms ? "Tiada bulan terdahulu yang Dibayar untuk dibandingkan." : "There is no earlier Paid month to compare with.")));
+            }
+        }
+        Side base = data.load(baseRun, baseRevision);
+        boolean displayed = selectedRevision.id().equals(run.displayedRevision());
+        ReviewAnalysis analysis = new ReviewAnalysis(base, selected, ms, displayed);
+        List<Person> people = people(selected, base);
+        q = ReviewQuestion.read(question, people, YEAR);
+
+        // ---- the intent the rules can tell, then who it is about
+        Ruled ruled = rules(q, memory);
+        Subject subject = subject(q, memory, ruled.intent(), analysis, people, ms);
+        UUID focusId = subject.id();
+        Intent intent = adjust(ruled.intent(), focusId);
+        if (subject.officer()) {
+            notes.add(ms ? "Pegawai Gaji dikenal pasti melalui peranan akaun semasa, bukan daripada semakan yang disimpan."
+                    : "The Payroll Officer is identified by the current account role, not by the saved revision.");
+        }
+
+        // ---- the optional planner: it sees enum names and booleans only
+        ReviewPlanning.Outcome outcome = planning.ask(planning.payload(ms, q.tokens(), memory == null ? null : memory.intent(),
+                memory == null ? List.of() : memory.topics(), memory != null && memory.focus() != null && analysis.delta(memory.focus()) != null));
+        ReviewPlanning.Plan model = outcome.plan();
+        String mode = outcome.attempted() ? "FALLBACK" : "OFFLINE";
+        String modeLabel = outcome.attempted() ? MODE_FALLBACK : MODE_OFFLINE;
+        boolean modelRead = false;
+        if (model != null) {
+            boolean acceptable = compatible(model.intent(), focusId) || (!ruled.sure() && model.intent() == Intent.CLARIFY);
+            if (ruled.sure() || acceptable) {
+                mode = "AI_PLANNED";
+                if (!ruled.sure() && model.intent() != Intent.CLARIFY) {
+                    modelRead = model.intent() != intent;
+                    intent = model.intent();
+                }
+                modeLabel = modelRead ? MODE_AI_READ : MODE_AI;
+            } else {
+                model = null;
+            }
+        }
+        if (intent == null) {
+            throw stop(clarifyIntent(ms, mode, modeLabel));
+        }
+
+        // ---- checks: the plan orders them; what the question named is always included
+        List<Check> named = namedChecks(q);
+        var checks = new LinkedHashSet<Check>();
+        ReviewPlanning.Plan fallback = ReviewPlanning.rules(intent);
+        if (model != null) {
+            checks.addAll(model.checks());
+            checks.addAll(named);
+            if (intent == Intent.SHOW_EVIDENCE) checks.add(Check.STATUTORY_ROWS);
+            if (intent == Intent.MISSING_EMPLOYEES || intent == Intent.BLOCKED_EMPLOYEES) checks.addAll(fallback.checks());
+        } else {
+            checks.addAll(named);
+            checks.addAll(fallback.checks());
+        }
+        List<NextStep> next = model != null && !model.next().isEmpty() ? model.next() : fallback.next();
+
+        // ---- compose
+        Delta focus = focusId == null ? null : analysis.delta(focusId);
+        Delta shown = focus;
+        if (shown == null && intent == Intent.TOP_CONTRIBUTOR && analysis.largest().size() == 1) shown = analysis.largest().get(0);
+        if (!selected.status().equals("PAID")) notes.add(notPaid(analysis, selected, ms));
+        if (!base.status().equals("PAID") && !base.month().equals(selected.month())) notes.add(notPaid(analysis, base, ms));
+        if (!displayed || base.month().equals(selected.month())) {
+            notes.add(ms ? "Halaman butiran pekerja hanya memaparkan semakan yang dipaparkan oleh larian."
+                    : "Employee detail pages show only the revision the run displays.");
+        }
+        String label = analysis.side(selected) + (ms ? " berbanding " : " compared with ") + analysis.side(base)
+                + (kind.equals("PREVIOUS_PAID") ? (ms ? ", bulan Dibayar sebelumnya" : ", the previous Paid month")
+                : kind.equals("REVISION") ? (ms ? ", semakan yang lebih awal" : ", an earlier revision") : (ms ? ", bulan yang dinamakan" : ", the named month"));
+        Comparison comparison = new Comparison(kind, side(selected), side(base), label, notes);
+        List<String> unavailable = new ArrayList<>(analysis.limits());
+        if (analysis.people.stream().anyMatch(Delta::blocked)) {
+            unavailable.add(ms ? "Tiada amaun disimpan bagi keputusan yang disekat, jadi tiada perubahan boleh dikira untuknya."
+                    : "No amounts are saved for a blocked result, so no change can be calculated for it.");
+        }
+        ReviewMemory context = new ReviewMemory(kind, base.month().toString(), base.revisionNo(), selected.revisionNo(),
+                shown == null ? null : shown.who().id().toString(), intent.name(), checks.stream().map(Check::name).toList());
+        return new ReviewAnswer("ANSWERED", mode, modeLabel, ms ? "ms" : "en", comparison,
+                shown == null ? null : new Focus(shown.who().id().toString(), shown.who().employeeNo(), shown.who().fullName()),
+                headline(analysis, intent, q, focus, List.copyOf(checks)), analysis.findings(focus, intent, List.copyOf(checks)),
+                analysis.reconciliation(focus), analysis.contributors(focus), unavailable, null,
+                followUps(next, ms, shown != null, selected.revisionNo() > 1), context);
+    }
+
+    private static String notPaid(ReviewAnalysis a, Side s, boolean ms) {
+        return ReviewAnalysis.monthName(s.month(), ms) + (ms ? " berstatus " + a.status(s.status()) + ", belum Dibayar: angkanya boleh berubah."
+                : " is " + a.status(s.status()) + ", not Paid: its figures may change.");
+    }
+
+    private static ReviewSide side(Side s) {
+        return new ReviewSide(s.month().toString(), s.revisionNo(), s.status());
+    }
+
+    private Revision revision(List<Revision> revisions, int no, boolean ms) {
+        return revisions.stream().filter(r -> r.revisionNo() == no).findFirst().orElseThrow(() -> stop(unavailable(ms,
+                ms ? "Semakan yang diminta tidak wujud bagi larian ini." : "The requested revision does not exist for this run.")));
+    }
+
+    private static List<Person> people(Side selected, Side base) {
+        Map<UUID, Person> out = new LinkedHashMap<>();
+        for (Side s : base == null ? List.of(selected) : List.of(selected, base)) {
+            for (Employee e : s.employees().values()) out.putIfAbsent(e.id(), new Person(e.id(), e.employeeNo(), e.fullName()));
+        }
+        return List.copyOf(out.values());
+    }
+
+    private static boolean relevant(ReviewQuestion q, Memory memory) {
+        if (!q.named().isEmpty() || !q.ambiguous().isEmpty()) return true;
+        if (q.has(Concept.NET, Concept.GROSS, Concept.BASIC, Concept.PAY, Concept.SALARY, Concept.DEDUCTION, Concept.PCB, Concept.EPF,
+                Concept.SOCSO, Concept.EIS, Concept.SKBBK, Concept.OVERTIME, Concept.LEAVE, Concept.UNPAID_LEAVE, Concept.PAYROLL,
+                Concept.EMPLOYEE, Concept.OFFICER, Concept.EVIDENCE, Concept.REVISION_REF, Concept.PREVIOUS_REVISION, Concept.PREVIOUS_MONTH,
+                Concept.BLOCKED, Concept.RECONCILE, Concept.MISSING, Concept.CONTRIBUTE, Concept.CHANGE, Concept.COMPARE, Concept.PRONOUN_REF,
+                Concept.PREVIOUS_ONE)) {
+            return true;
+        }
+        return memory != null && q.has(Concept.WHAT_ABOUT, Concept.MOST, Concept.SHOW, Concept.WHY, Concept.HOW_MUCH, Concept.EXPLAIN);
+    }
+
+    /** {@code sure} means the question's own words decide it; otherwise a planner may read it differently. */
+    private record Ruled(Intent intent, boolean sure) {}
+
+    private static Ruled sure(Intent i) {
+        return new Ruled(i, true);
+    }
+
+    private static Ruled rules(ReviewQuestion q, Memory memory) {
+        boolean net = q.has(Concept.NET);
+        boolean factor = q.has(Concept.SALARY, Concept.BASIC, Concept.OVERTIME, Concept.LEAVE, Concept.UNPAID_LEAVE);
+        if (q.has(Concept.BLOCKED) || (q.has(Concept.RECONCILE) && q.has(Concept.NOT))) return sure(Intent.BLOCKED_EMPLOYEES);
+        if (q.has(Concept.MISSING)) return sure(Intent.MISSING_EMPLOYEES);
+        if (q.has(Concept.EVIDENCE)) return sure(Intent.SHOW_EVIDENCE);
+        if ((q.has(Concept.WHO) && q.has(Concept.MOST, Concept.CONTRIBUTE, Concept.CHANGE, Concept.INCREASE, Concept.DECREASE))
+                || q.has(Concept.CONTRIBUTE) || (q.has(Concept.MOST) && q.has(Concept.EMPLOYEE))) return sure(Intent.TOP_CONTRIBUTOR);
+        if (q.has(Concept.DEDUCTION, Concept.PCB, Concept.EPF, Concept.SOCSO, Concept.EIS, Concept.SKBBK)) return sure(Intent.DEDUCTION_CHANGE);
+        if (factor && (!net || q.has(Concept.EXPLAIN, Concept.HOW_MUCH, Concept.OVERTIME, Concept.LEAVE, Concept.SALARY))) return sure(Intent.FACTOR_CHECK);
+        boolean revision = q.has(Concept.PREVIOUS_REVISION, Concept.REVISION_REF);
+        boolean moved = q.has(Concept.WHY, Concept.CHANGE, Concept.INCREASE, Concept.DECREASE, Concept.COMPARE, Concept.HOW_MUCH);
+        if (revision && !net) return sure(Intent.REVISION_DIFFERENCE);
+        if (q.has(Concept.NET, Concept.GROSS, Concept.PAY, Concept.PAYROLL) && moved) return sure(Intent.NET_CHANGE_CAUSE);
+        boolean followUp = q.has(Concept.WHAT_ABOUT, Concept.PRONOUN_REF, Concept.OFFICER, Concept.PREVIOUS_ONE, Concept.PREVIOUS_MONTH,
+                Concept.EMPLOYEE_REF, Concept.MONTH_REF);
+        if (followUp && memory != null && memory.intent() != null && memory.intent() != Intent.CLARIFY) return new Ruled(memory.intent(), false);
+        if (q.has(Concept.EMPLOYEE_REF, Concept.OFFICER)) return new Ruled(Intent.EMPLOYEE_NET_CHANGE, false);
+        if (q.has(Concept.PREVIOUS_MONTH, Concept.MONTH_REF) && q.has(Concept.CHANGE, Concept.COMPARE)) return new Ruled(Intent.NET_CHANGE_CAUSE, false);
+        return new Ruled(null, false);
+    }
+
+    private static boolean aggregateIntent(Intent i) {
+        return i == Intent.TOP_CONTRIBUTOR || i == Intent.MISSING_EMPLOYEES || i == Intent.BLOCKED_EMPLOYEES;
+    }
+
+    private static Intent adjust(Intent intent, UUID focus) {
+        if (focus != null && intent == Intent.NET_CHANGE_CAUSE) return Intent.EMPLOYEE_NET_CHANGE;
+        if (focus == null && intent == Intent.EMPLOYEE_NET_CHANGE) return Intent.NET_CHANGE_CAUSE;
+        return intent;
+    }
+
+    private static boolean compatible(Intent intent, UUID focus) {
+        if (intent == Intent.CLARIFY) return false;
+        if (focus == null) return intent != Intent.EMPLOYEE_NET_CHANGE;
+        return intent != Intent.NET_CHANGE_CAUSE && !aggregateIntent(intent);
+    }
+
+    private record Subject(UUID id, boolean officer) {}
+
+    /** The one employee a question is about, or nobody. A reference is only ever accepted from the two compared revisions. */
+    private Subject subject(ReviewQuestion q, Memory memory, Intent intent, ReviewAnalysis analysis, List<Person> people, boolean ms) {
+        Subject nobody = new Subject(null, false);
+        if (q.unknownPerson()) {
+            throw stop(whichPerson(ms, people, ms ? "Saya tidak dapat memadankan orang itu dengan sesiapa dalam semakan yang dibandingkan. Siapa yang anda maksudkan?"
+                    : "I could not match that person to anyone in the compared revisions. Who do you mean?", memory));
+        }
+        var named = new LinkedHashSet<>(q.named());
+        boolean officer = false;
+        if (q.has(Concept.OFFICER)) {
+            UUID id = data.officerEmployeeId().orElse(null);
+            if (id == null || analysis.delta(id) == null) {
+                throw stop(unavailable(ms, ms ? "Pegawai Gaji tiada dalam semakan yang dibandingkan." : "The Payroll Officer is not in the compared revisions."));
+            }
+            named.add(id);
+            officer = true;
+        }
+        if (named.size() > 1 || (named.isEmpty() && !q.ambiguous().isEmpty())) {
+            var ids = named.isEmpty() ? q.ambiguous() : named;
+            throw stop(whichPerson(ms, people.stream().filter(p -> ids.contains(p.id())).toList(),
+                    ms ? "Lebih daripada seorang sepadan. Siapa yang anda maksudkan?" : "More than one person matches. Who do you mean?", memory));
+        }
+        if (named.size() == 1) return new Subject(named.iterator().next(), officer);
+
+        boolean pronoun = q.has(Concept.PRONOUN_REF);
+        boolean aggregate = q.has(Concept.TOTAL, Concept.PAYROLL, Concept.WHO, Concept.MOST) || aggregateIntent(intent);
+        boolean carries = memory != null && memory.focus() != null && !aggregate && intent != null
+                && (intent != Intent.REVISION_DIFFERENCE);
+        if (!pronoun && !carries) return nobody;
+        if (memory == null || memory.focus() == null) {
+            throw stop(whichPerson(ms, people, ms ? "Pekerja yang mana?" : "Which employee do you mean?", memory));
+        }
+        if (analysis.delta(memory.focus()) == null) {
+            // The same answer whether or not such an employee exists.
+            throw stop(unavailable(ms, ms ? "Rujukan pekerja itu bukan sebahagian daripada perbandingan ini."
+                    : "That employee reference is not part of this comparison."));
+        }
+        return new Subject(memory.focus(), false);
+    }
+
+    private static List<Check> namedChecks(ReviewQuestion q) {
+        List<Check> out = new ArrayList<>();
+        for (Concept c : q.tokens()) {
+            Check check = switch (c) {
+                case SALARY, BASIC -> Check.SALARY;
+                case OVERTIME -> Check.OVERTIME;
+                case LEAVE, UNPAID_LEAVE -> Check.LEAVE;
+                case DEDUCTION, EPF, SOCSO, SKBBK, EIS -> Check.DEDUCTIONS;
+                case PCB -> Check.PCB_INPUTS;
+                default -> null;
+            };
+            if (check != null && !out.contains(check)) out.add(check);
+        }
+        return out;
+    }
+
+    // ---- headline
+
+    private String headline(ReviewAnalysis a, Intent intent, ReviewQuestion q, Delta focus, List<Check> checks) {
+        BigDecimal net = a.changeOf(focus, "net");
+        String who = focus == null ? a.t("Company net pay", "Gaji bersih syarikat") : focus.who().fullName() + a.t(": net pay", ": gaji bersih");
+        if (focus != null && !focus.comparable()) {
+            return focus.who().fullName() + a.t(" cannot be compared: a saved amount is missing on one side (absent or blocked).",
+                    " tidak boleh dibandingkan: amaun yang disimpan tiada pada satu pihak (tiada atau disekat).");
+        }
+        String moved = who + " " + a.moved(net) + ".";
+        return switch (intent) {
+            case TOP_CONTRIBUTOR -> {
+                List<Delta> top = a.largest();
+                if (top.isEmpty()) yield a.t("No employee moved company net pay.", "Tiada pekerja mengubah gaji bersih syarikat.");
+                String names = String.join(", ", top.stream().map(d -> d.who().fullName() + " (" + d.who().employeeNo() + ", "
+                        + ReviewAnalysis.change(d.effect("net")) + ")").toList());
+                yield a.t(top.size() == 1 ? "Largest contributor: " : "Equal largest contributors: ", "Penyumbang terbesar: ") + names + ". " + moved;
+            }
+            case DEDUCTION_CHANGE -> {
+                String s = (focus == null ? a.t("Company total deductions", "Jumlah potongan syarikat")
+                        : focus.who().fullName() + a.t(": total deductions", ": jumlah potongan")) + " " + a.moved(a.changeOf(focus, "totalDeductions")) + ".";
+                if (focus != null) {
+                    yield s + (focus.effect("gross").signum() == 0 ? a.t(" Gross pay was unchanged.", " Gaji kasar tidak berubah.")
+                            : a.t(" Gross pay changed too: ", " Gaji kasar turut berubah: ") + ReviewAnalysis.change(focus.effect("gross")) + ".");
+                }
+                List<String> flat = a.people.stream().filter(d -> d.comparable() && d.effect("gross").signum() == 0 && d.effect("totalDeductions").signum() != 0)
+                        .limit(ReviewAnalysis.MAX_PEOPLE_PER_CHECK)
+                        .map(d -> d.who().fullName() + " (" + ReviewAnalysis.change(d.effect("totalDeductions")) + ")").toList();
+                if (q.has(Concept.UNCHANGED) && a.changeOf(null, "gross").signum() != 0) {
+                    s += a.t(" Company gross pay was not the same: it changed by ", " Gaji kasar syarikat tidak sama: ia berubah sebanyak ")
+                            + ReviewAnalysis.change(a.changeOf(null, "gross")) + ".";
+                }
+                yield s + (flat.isEmpty() ? a.t(" No compared employee has changed deductions with unchanged gross pay.",
+                        " Tiada pekerja yang potongannya berubah dengan gaji kasar yang sama.")
+                        : a.t(" Deductions changed with unchanged gross pay for: ", " Potongan berubah walaupun gaji kasar sama bagi: ") + String.join(", ", flat) + ".");
+            }
+            case FACTOR_CHECK -> {
+                List<String> parts = new ArrayList<>();
+                for (Check c : namedChecks(q).isEmpty() ? checks : namedChecks(q)) {
+                    if (c == Check.SALARY) parts.add(a.label("basic") + " " + ReviewAnalysis.change(a.changeOf(focus, "basic")));
+                    if (c == Check.OVERTIME) parts.add(a.label("overtime") + " " + ReviewAnalysis.change(a.changeOf(focus, "overtime")));
+                    if (c == Check.DEDUCTIONS) parts.add(a.label("totalDeductions") + " " + ReviewAnalysis.change(a.changeOf(focus, "totalDeductions")));
+                    if (c == Check.PCB_INPUTS) parts.add("PCB " + ReviewAnalysis.change(a.changeOf(focus, "pcb")));
+                    if (c == Check.LEAVE) {
+                        boolean unpaid = (focus == null ? a.people : List.of(focus)).stream().filter(Delta::comparable)
+                                .anyMatch(d -> !String.valueOf(ReviewAnalysis.at(d.before(), "dayCounts", "approvedUnpaidWorkingDays"))
+                                        .equals(String.valueOf(ReviewAnalysis.at(d.after(), "dayCounts", "approvedUnpaidWorkingDays"))));
+                        parts.add(unpaid ? a.t("unpaid leave days differ and reduce basic pay", "hari cuti tanpa gaji berbeza dan mengurangkan gaji pokok")
+                                : a.t("leave: no difference in unpaid days, so leave did not change pay", "cuti: tiada perbezaan hari tanpa gaji, jadi cuti tidak mengubah bayaran"));
+                    }
+                }
+                yield String.join("; ", parts) + ". " + moved;
+            }
+            case MISSING_EMPLOYEES -> {
+                long sel = a.people.stream().filter(d -> d.presence().equals("ONLY_SELECTED")).count();
+                long base = a.people.stream().filter(d -> d.presence().equals("ONLY_BASE")).count();
+                yield sel + base == 0 ? a.t("Nobody is missing from either side of the comparison.", "Tiada sesiapa yang tiada pada mana-mana pihak perbandingan.")
+                        : a.t(sel + " only in the selected side and " + base + " only in the comparison side.",
+                        sel + " hanya pada pihak dipilih dan " + base + " hanya pada pihak perbandingan.");
+            }
+            case BLOCKED_EMPLOYEES -> {
+                long blocked = a.people.stream().filter(Delta::blocked).count();
+                var r = a.reconciliation(null);
+                yield a.t(blocked + " employee(s) have a blocked result. The saved company totals " + (r.reconciles() ? "reconcile" : "do NOT reconcile")
+                                + " (residual " + r.residual() + ").",
+                        blocked + " pekerja mempunyai keputusan disekat. Jumlah syarikat yang disimpan " + (r.reconciles() ? "selaras" : "TIDAK selaras")
+                                + " (baki " + r.residual() + ").");
+            }
+            case SHOW_EVIDENCE -> a.t("The saved records behind this comparison are listed below with links. ",
+                    "Rekod yang disimpan bagi perbandingan ini disenaraikan di bawah berserta pautan. ") + moved;
+            case REVISION_DIFFERENCE -> {
+                long differ = a.people.stream().filter(d -> !d.comparable() || d.effect("net").signum() != 0 || d.effect("gross").signum() != 0
+                        || d.effect("totalDeductions").signum() != 0).count();
+                yield moved + a.t(" " + differ + " employee(s) have different saved results.", " " + differ + " pekerja mempunyai keputusan yang berbeza.");
+            }
+            default -> {
+                // The first check in the plan that actually moved money leads the sentence.
+                String lead = "";
+                for (Check c : checks) {
+                    String key = c == Check.SALARY ? "basic" : c == Check.OVERTIME ? "overtime" : c == Check.DEDUCTIONS ? "totalDeductions" : null;
+                    if (key != null && a.changeOf(focus, key).signum() != 0) {
+                        lead = " " + a.label(key) + ": " + ReviewAnalysis.change(a.changeOf(focus, key)) + ".";
+                        break;
+                    }
+                }
+                if (focus == null && a.largest().size() == 1) {
+                    lead += a.t(" Largest contributor: ", " Penyumbang terbesar: ") + a.largest().get(0).who().fullName() + " ("
+                            + ReviewAnalysis.change(a.largest().get(0).effect("net")) + ").";
+                }
+                yield moved + lead;
+            }
+        };
+    }
+
+    // ---- follow-ups and early answers
+
+    private static List<FollowUp> followUps(List<NextStep> next, boolean ms, boolean focus, boolean earlierRevision) {
+        List<FollowUp> out = new ArrayList<>();
+        for (NextStep step : next) {
+            if (step == NextStep.THAT_EMPLOYEE && !focus) continue;
+            if (step == NextStep.PREVIOUS_REVISION && !earlierRevision) continue;
+            String question = question(step, ms);
+            out.add(new FollowUp(question, question));
+        }
+        return out;
+    }
+
+    static String question(NextStep step, boolean ms) {
+        return switch (step) {
+            case TOP_CONTRIBUTOR -> ms ? "Siapa yang paling banyak menyumbang kepada perubahan ini?" : "Who contributed most to this change?";
+            case THAT_EMPLOYEE -> ms ? "Kenapa gaji bersih pekerja itu berubah?" : "Why did that employee's net pay change?";
+            case OVERTIME -> ms ? "Bagaimana pula dengan kerja lebih masa?" : "What about overtime?";
+            case LEAVE -> ms ? "Bagaimana pula dengan cuti?" : "What about leave?";
+            case DEDUCTIONS -> ms ? "Kenapa potongan berubah?" : "Why did deductions change?";
+            case EVIDENCE -> ms ? "Tunjukkan bukti." : "Show the evidence.";
+            case MISSING -> ms ? "Siapa yang tiada dalam mana-mana perbandingan?" : "Who is missing from either comparison?";
+            case BLOCKED -> ms ? "Keputusan mana yang disekat atau tidak boleh diselaraskan?" : "Which results are blocked or cannot be reconciled?";
+            case PREVIOUS_REVISION -> ms ? "Tunjukkan perbezaan dengan semakan sebelumnya." : "Show what changed compared with the previous revision.";
+            case PREVIOUS_MONTH -> ms ? "Kenapa jumlah gaji bersih berubah berbanding bulan sebelumnya?"
+                    : "Why did net payroll change compared with the previous month?";
+        };
+    }
+
+    private static Stop stop(ReviewAnswer answer) {
+        return new Stop(answer);
+    }
+
+    private static ReviewAnswer early(String status, String mode, String modeLabel, boolean ms, String headline, Clarification clarification,
+                                      List<FollowUp> followUps) {
+        return new ReviewAnswer(status, mode, modeLabel, ms ? "ms" : "en", null, null, headline, List.of(), null, List.of(), List.of(),
+                clarification, followUps, null);
+    }
+
+    private static ReviewAnswer unavailable(boolean ms, String why) {
+        return early("UNAVAILABLE", "OFFLINE", MODE_OFFLINE, ms, why, null, followUps(List.of(NextStep.PREVIOUS_MONTH), ms, false, false));
+    }
+
+    private static ReviewAnswer unsupported(boolean ms) {
+        return early("UNSUPPORTED_QUESTION", "OFFLINE", MODE_OFFLINE, ms, ms
+                        ? "Saya hanya boleh menyiasat perubahan dalam gaji yang disimpan (baca sahaja): gaji bersih, potongan, kerja lebih masa, cuti, penyumbang dan bukti."
+                        : "I can only investigate changes in saved payroll, read-only: net pay, deductions, overtime, leave, contributors and evidence.",
+                null, followUps(List.of(NextStep.PREVIOUS_MONTH, NextStep.TOP_CONTRIBUTOR, NextStep.DEDUCTIONS), ms, false, false));
+    }
+
+    private static ReviewMemory memoryFor(Memory memory, String kind, UUID focus) {
+        String k = kind != null ? kind : memory == null || memory.kind() == null ? "PREVIOUS_PAID" : memory.kind();
+        return new ReviewMemory(k, memory == null || memory.baseMonth() == null ? null : memory.baseMonth().toString(),
+                memory == null || kind != null ? null : memory.baseRevisionNo(), null,
+                focus == null ? null : focus.toString(), null, List.of());
+    }
+
+    private static ReviewAnswer whichPerson(boolean ms, List<Person> people, String ask, Memory memory) {
+        List<Choice> choices = new ArrayList<>();
+        for (Person p : people.stream().limit(6).toList()) {
+            choices.add(new Choice(p.fullName() + " (" + p.employeeNo() + ")", question(NextStep.THAT_EMPLOYEE, ms), memoryFor(memory, null, p.id())));
+        }
+        choices.add(new Choice(ms ? "Seluruh syarikat" : "The whole company", question(NextStep.PREVIOUS_MONTH, ms), null));
+        return early("NEEDS_CLARIFICATION", "OFFLINE", MODE_OFFLINE, ms, ask, new Clarification(ask, choices), List.of());
+    }
+
+    private static ReviewAnswer whichPrevious(boolean ms, Memory memory) {
+        String ask = ms ? "Yang sebelumnya yang mana?" : "Which previous one do you mean?";
+        UUID focus = memory == null ? null : memory.focus();
+        List<Choice> choices = List.of(
+                new Choice(ms ? "Bulan Dibayar sebelumnya" : "The previous Paid month", question(NextStep.PREVIOUS_MONTH, ms),
+                        memoryFor(memory, "PREVIOUS_PAID", focus)),
+                new Choice(ms ? "Semakan sebelumnya bagi larian ini" : "The previous revision of this run", question(NextStep.PREVIOUS_REVISION, ms),
+                        memoryFor(memory, "REVISION", focus)));
+        return early("NEEDS_CLARIFICATION", "OFFLINE", MODE_OFFLINE, ms, ask, new Clarification(ask, choices), List.of());
+    }
+
+    private static ReviewAnswer clarifyIntent(boolean ms, String mode, String modeLabel) {
+        String ask = ms ? "Apa yang anda mahu saya periksa?" : "What would you like me to check?";
+        List<Choice> choices = new ArrayList<>();
+        for (NextStep s : List.of(NextStep.PREVIOUS_MONTH, NextStep.TOP_CONTRIBUTOR, NextStep.DEDUCTIONS, NextStep.PREVIOUS_REVISION)) {
+            choices.add(new Choice(question(s, ms), question(s, ms), null));
+        }
+        return early("NEEDS_CLARIFICATION", mode, modeLabel, ms, ask, new Clarification(ask, choices), List.of());
+    }
+}

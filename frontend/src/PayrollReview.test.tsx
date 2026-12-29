@@ -1,0 +1,296 @@
+import { screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { setAccessToken } from './api';
+import { admin, count, employee, loginAs, mockApi, officer, only, open, signIn, start, type Handler, type Reply } from './test-harness';
+import type { ReviewAnswer, ReviewMemory, ReviewOptions, ReviewRequest } from './types';
+
+beforeEach(() => setAccessToken(null));
+afterEach(() => vi.unstubAllGlobals());
+
+const PATH = '/api/payroll/runs/2026-02/review';
+const POST = `POST ${PATH}`;
+const ALPHA = '3f2c1a9e-1111-4222-8333-444455556666';
+
+const options = (over: Partial<ReviewOptions> = {}): ReviewOptions => ({
+  wageMonth: '2026-02', runStatus: 'DRAFT', displayedRevisionNo: 2, revisionNos: [1, 2],
+  previousPaid: { wageMonth: '2026-01', revisionNo: 3, status: 'PAID' },
+  suggestions: { en: ['Why did net pay change?'], ms: ['Mengapa gaji bersih berubah?'] }, ...over,
+});
+
+const memory = (over: Partial<ReviewMemory> = {}): ReviewMemory => ({
+  comparisonKind: 'PREVIOUS_PAID', baseMonth: '2026-01', baseRevisionNo: 3, selectedRevisionNo: 2, focusEmployeeId: null, intent: 'NET_CHANGE', topics: ['net'], ...over,
+});
+
+const answer = (over: Partial<ReviewAnswer> = {}): ReviewAnswer => ({
+  status: 'ANSWERED', mode: 'OFFLINE', modeLabel: 'Offline analysis (no AI model)', language: 'en',
+  comparison: {
+    kind: 'PREVIOUS_PAID', selected: { wageMonth: '2026-02', revisionNo: 2, status: 'DRAFT' }, base: { wageMonth: '2026-01', revisionNo: 3, status: 'PAID' },
+    label: 'February 2026 compared with Paid January 2026', notes: ['February is not Paid yet.'],
+  },
+  focus: null, headline: 'Net pay rose by RM 100.00',
+  findings: [{
+    id: 'f1', title: 'Overtime was added', detail: 'Alpha has overtime in February.', basis: 'PERSISTED',
+    evidence: [{ label: 'Alpha February breakdown', href: `/payroll/2026-02/employees/${ALPHA}` }],
+  }, { id: 'f2', title: 'Likely cause', detail: 'The overtime probably explains it.', basis: 'INFERRED', evidence: [] }],
+  reconciliation: {
+    title: 'Net pay reconciliation', residual: '0.00', reconciles: true,
+    rows: [{ key: 'netPay', label: 'Net pay', base: '10500.00', selected: '10600.00', change: '+100.00' }, { key: 'x', label: 'Other', base: null, selected: null, change: null }],
+  },
+  contributors: [{
+    employeeId: ALPHA, employeeNo: 'EMP-0001', fullName: 'Synthetic Alpha', presence: 'BOTH', state: 'Included',
+    grossChange: '+120.00', deductionChange: '+20.00', netChange: '+100.00', href: `/payroll/2026-02/employees/${ALPHA}`,
+  }],
+  unavailable: ['Why the overtime was worked is not recorded.'],
+  clarification: null,
+  followUps: [{ label: 'Show deductions', question: 'What happened to deductions?' }],
+  context: memory(), ...over,
+});
+
+const ok = (body: ReviewAnswer): Reply => ({ status: 200, body });
+
+function routes(reply: Handler = () => ok(answer()), who = admin, opts: ReviewOptions = options()) {
+  return mockApi({
+    'POST /api/auth/login': loginAs(who),
+    [`GET ${PATH}`]: () => ({ status: 200, body: opts }),
+    [POST]: reply,
+  });
+}
+
+async function openReview(path = '/payroll/2026-02/review') {
+  const user = start(path);
+  await signIn(user);
+  return user;
+}
+
+const sent = (calls: ReturnType<typeof mockApi>, i: number) => JSON.parse(only(calls, POST)[i].body!) as ReviewRequest;
+const ready = () => screen.findByLabelText('Your question');
+const headline = (name = 'Net pay rose by RM 100.00') => screen.findByRole('heading', { level: 2, name });
+
+/** A reply the test releases when it chooses. */
+function held() {
+  let release!: (r: Reply) => void;
+  const promise = new Promise<Reply>((resolve) => { release = resolve; });
+  return { promise, release };
+}
+
+describe('AI Payroll Review', () => {
+  it('shows the month, revision, run status, comparison and suggestions, with a way back to the run', async () => {
+    routes(undefined, officer);
+    await openReview();
+    await ready();
+    expect(screen.getByRole('link', { name: /Back to February 2026 run/ })).toHaveAttribute('href', '/payroll/2026-02');
+    expect(screen.getByLabelText('Revision')).toHaveValue('2');
+    expect(screen.getByLabelText('Compare with')).toHaveDisplayValue('Previous Paid month: January 2026, revision 3');
+    expect(screen.getByText(/Run status:/)).toHaveTextContent('February 2026');
+    expect(screen.getByRole('button', { name: 'Why did net pay change?' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Your question')).toHaveAttribute('maxlength', '500');
+    expect(screen.queryByRole('button', { name: 'Start new investigation' })).not.toBeInTheDocument();
+  });
+
+  it('explains when nothing is available to compare with', async () => {
+    routes(undefined, admin, options({ previousPaid: null, displayedRevisionNo: 1, revisionNos: [1] }));
+    await openReview();
+    await ready();
+    expect(screen.getByText(/No comparison is available/)).toBeInTheDocument();
+    expect(screen.getByLabelText('Compare with')).toBeDisabled();
+  });
+
+  it('asks a typed question and shows headline, comparison, mode, contributors, reconciliation and evidence, with focus on the headline', async () => {
+    const calls = routes();
+    const user = await openReview();
+    await user.type(await ready(), 'Why did net pay change?{Enter}');
+    const h = await headline();
+    expect(h).toHaveFocus();
+    expect(sent(calls, 0)).toEqual({ question: 'Why did net pay change?', language: 'en', revisionNo: 2, compare: null, context: null });
+    const article = h.closest('article')!;
+    expect(within(article).getByText('Offline analysis (no AI model)')).toBeInTheDocument();
+    expect(within(article).getByText(/February 2026 compared with Paid January 2026/)).toBeInTheDocument();
+    expect(within(article).getByText('February is not Paid yet.')).toBeInTheDocument();
+    expect(within(article).getByRole('link', { name: 'EMP-0001 Synthetic Alpha' })).toHaveAttribute('href', `/payroll/2026-02/employees/${ALPHA}`);
+    expect(within(article).getByRole('link', { name: 'Alpha February breakdown' })).toHaveAttribute('href', `/payroll/2026-02/employees/${ALPHA}`);
+    expect(within(article).getByText('Saved record')).toBeInTheDocument();
+    expect(within(article).getByText('Inference')).toBeInTheDocument();
+    expect(within(article).getByText('Still needs investigation')).toBeInTheDocument();
+    expect(within(article).getByText('Why the overtime was worked is not recorded.')).toBeInTheDocument();
+    expect(within(article).getByText('Reconciles')).toBeInTheDocument();
+    const summary = within(article).getByText('Numerical reconciliation');
+    const details = summary.closest('details')!;
+    expect(details.open).toBe(false);
+    await user.click(summary);
+    expect(details.open).toBe(true);
+    expect(within(details).getByText('RM 10600.00')).toBeInTheDocument();
+    expect(within(details).getAllByText('Not available')).toHaveLength(3);
+  });
+
+  it('sends the context with a follow-up, keeps earlier turns collapsed, and clears it with a new investigation', async () => {
+    let n = 0;
+    const calls = routes(() => ok(answer(++n === 1 ? {} : { headline: `Answer ${n}` })));
+    const user = await openReview();
+    await user.click(await screen.findByRole('button', { name: 'Why did net pay change?' }));
+    await user.click(await screen.findByRole('button', { name: 'Show deductions' }));
+    await headline('Answer 2');
+    expect(sent(calls, 1)).toMatchObject({ question: 'What happened to deductions?', context: memory() });
+    const earlier = screen.getByRole('heading', { name: 'Earlier in this investigation' }).closest('section')!;
+    expect(earlier.querySelector('details')!.open).toBe(false);
+    expect(within(earlier).getByText('Why did net pay change?')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Start new investigation' }));
+    expect(screen.queryByRole('article')).not.toBeInTheDocument();
+    await user.type(screen.getByLabelText('Your question'), 'Again{Enter}');
+    await headline('Answer 3');
+    expect(sent(calls, 2).context).toBeNull();
+  });
+
+  it('offers clarification choices as buttons that send their own question and context', async () => {
+    const chosen = memory({ comparisonKind: 'REVISION', baseMonth: null, baseRevisionNo: 1 });
+    let n = 0;
+    const calls = routes(() => ok(++n === 1 ? answer({
+      status: 'NEEDS_CLARIFICATION', headline: 'Which comparison do you mean?', comparison: null, reconciliation: null, contributors: [], findings: [], unavailable: [], followUps: [],
+      clarification: { question: 'Compare with what?', choices: [{ label: 'Revision 1', question: 'Compare with revision 1', context: chosen }] },
+    }) : answer()));
+    const user = await openReview();
+    await user.type(await ready(), 'What changed?{Enter}');
+    await user.click(await screen.findByRole('button', { name: 'Revision 1' }));
+    await headline();
+    expect(sent(calls, 1)).toMatchObject({ question: 'Compare with revision 1', context: chosen, compare: null });
+  });
+
+  it('states an unavailable answer and what is still unknown', async () => {
+    routes(() => ok(answer({
+      status: 'UNAVAILABLE', headline: 'There is nothing to compare with', comparison: null, reconciliation: null, contributors: [], findings: [], followUps: [], context: null,
+      unavailable: ['No previous Paid month is saved.'],
+    })));
+    const user = await openReview();
+    await user.type(await ready(), 'What changed?{Enter}');
+    const article = (await headline('There is nothing to compare with')).closest('article')!;
+    expect(within(article).getByText('Not available')).toBeInTheDocument();
+    expect(within(article).getByText('No previous Paid month is saved.')).toBeInTheDocument();
+  });
+
+  it('can cancel a request, and ignores the response that arrives afterwards', async () => {
+    const first = held();
+    routes(() => first.promise);
+    const user = await openReview();
+    await user.type(await ready(), 'Slow question{Enter}');
+    await user.click(await screen.findByRole('button', { name: 'Cancel' }));
+    expect(screen.getByText('Request cancelled.')).toBeInTheDocument();
+    expect(screen.getByLabelText('Your question')).toHaveValue('Slow question');
+    first.release(ok(answer()));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(screen.queryByRole('article')).not.toBeInTheDocument();
+  });
+
+  it('passes an abort signal to the request and aborts it on Cancel', async () => {
+    let signal: AbortSignal | null | undefined;
+    routes((init) => { signal = init?.signal; return held().promise; });
+    const user = await openReview();
+    await user.type(await ready(), 'Slow{Enter}');
+    await waitFor(() => expect(signal).toBeDefined());
+    expect(signal!.aborted).toBe(false);
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(signal!.aborted).toBe(true);
+  });
+
+  it('offers Retry after a failure, sending the same question', async () => {
+    let n = 0;
+    const calls = routes(() => (++n === 1 ? { status: 500, body: { title: 'Error', detail: 'The review could not be prepared.' } } : ok(answer())));
+    const user = await openReview();
+    await user.type(await ready(), 'What changed?{Enter}');
+    expect(await screen.findByRole('alert')).toHaveTextContent('The review could not be prepared.');
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    await headline();
+    expect(sent(calls, 1)).toEqual(sent(calls, 0));
+  });
+
+  it('keeps only the newest answer when an older request finishes late', async () => {
+    const first = held();
+    let n = 0;
+    routes(() => (++n === 1 ? first.promise : ok(answer({ headline: 'Newer answer' }))));
+    const user = await openReview();
+    await user.type(await ready(), 'First{Enter}');
+    await screen.findByRole('button', { name: 'Cancel' });
+    await user.type(screen.getByLabelText('Your question'), 'Second{Enter}');
+    await headline('Newer answer');
+    first.release(ok(answer({ headline: 'Older answer' })));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(screen.queryByText('Older answer')).not.toBeInTheDocument();
+    expect(screen.getAllByRole('article')).toHaveLength(1);
+  });
+
+  it('clears the transcript and context when the revision or comparison changes, and sends the explicit comparison', async () => {
+    const calls = routes();
+    const user = await openReview();
+    await user.type(await ready(), 'One{Enter}');
+    await headline();
+    await user.selectOptions(screen.getByLabelText('Compare with'), '1');
+    expect(screen.queryByRole('article')).not.toBeInTheDocument();
+    await user.type(screen.getByLabelText('Your question'), 'Two{Enter}');
+    await headline();
+    expect(sent(calls, 1)).toMatchObject({ compare: { kind: 'REVISION', revisionNo: 1 }, context: null });
+    await user.selectOptions(screen.getByLabelText('Revision'), '1');
+    expect(screen.queryByRole('article')).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Compare with')).toHaveValue('default');
+    await user.type(screen.getByLabelText('Your question'), 'Three{Enter}');
+    await headline();
+    expect(sent(calls, 2)).toMatchObject({ revisionNo: 1, compare: null, context: null });
+  });
+
+  it('clears everything when the month changes, without writing to browser storage or the URL', async () => {
+    const setItem = vi.spyOn(Storage.prototype, 'setItem');
+    mockApi({
+      'POST /api/auth/login': loginAs(admin),
+      [`GET ${PATH}`]: () => ({ status: 200, body: options() }),
+      'GET /api/payroll/runs/2026-03/review': () => ({ status: 200, body: options({ wageMonth: '2026-03' }) }),
+      [POST]: () => ok(answer()),
+    });
+    const user = await openReview();
+    await user.type(await ready(), 'One{Enter}');
+    await headline();
+    await open('/payroll/2026-03/review');
+    await screen.findByRole('link', { name: /Back to March 2026 run/ });
+    await ready();
+    expect(screen.queryByRole('article')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Start new investigation' })).not.toBeInTheDocument();
+    expect(setItem).not.toHaveBeenCalled();
+    setItem.mockRestore();
+  });
+
+  it('starts from nothing for the next person who signs in', async () => {
+    let who = admin;
+    mockApi({
+      'POST /api/auth/login': (init) => loginAs(who)(init),
+      [`GET ${PATH}`]: () => ({ status: 200, body: options() }),
+      [POST]: () => ok(answer()),
+    });
+    const user = await openReview();
+    await user.type(await ready(), 'One{Enter}');
+    await headline();
+    await user.click(screen.getByRole('button', { name: new RegExp(admin.displayName) }));
+    await user.click(screen.getByRole('button', { name: /Sign out/ }));
+    who = officer;
+    await signIn(user);
+    await ready();
+    expect(screen.queryByRole('article')).not.toBeInTheDocument();
+    expect(screen.queryByText('You asked: One')).not.toBeInTheDocument();
+  });
+
+  it('refuses an employee and calls no review endpoint', async () => {
+    const calls = routes(undefined, employee);
+    await openReview();
+    expect(await screen.findByRole('heading', { name: 'Access denied' })).toBeInTheDocument();
+    expect(count(calls, `GET ${PATH}`)).toBe(0);
+  });
+
+  it('asks in Malay and shows the answer headings in Malay', async () => {
+    const calls = routes(() => ok(answer({ language: 'ms', headline: 'Gaji bersih naik RM 100.00', modeLabel: 'Analisis luar talian' })));
+    const user = await openReview();
+    await ready();
+    await user.click(screen.getByRole('button', { name: 'Bahasa Melayu' }));
+    await user.click(screen.getByRole('button', { name: 'Mengapa gaji bersih berubah?' }));
+    const article = (await headline('Gaji bersih naik RM 100.00')).closest('article')!;
+    expect(sent(calls, 0).language).toBe('ms');
+    expect(article).toHaveAttribute('lang', 'ms');
+    for (const name of ['Siapa yang menyumbang', 'Penemuan', 'Penyesuaian', 'Masih perlu disiasat', 'Soalan susulan']) {
+      expect(within(article).getByRole('heading', { name })).toBeInTheDocument();
+    }
+  });
+});
