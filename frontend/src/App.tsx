@@ -30,6 +30,8 @@ import { PayslipExplanationPage } from './pages/PayslipExplanationPage';
 import { PayslipsPage } from './pages/PayslipsPage';
 import { PayrollChangePage } from './pages/PayrollChangePage';
 import { PayrollRunPage } from './pages/PayrollRunPage';
+import { CalculatorPage } from './pages/CalculatorPage';
+import { PayrollReviewPage } from './pages/PayrollReviewPage';
 import { SubstituteDaysPage } from './pages/SubstituteDaysPage';
 import { ApprovalsCountProvider, useApprovalsCount } from './approvalsCount';
 import type { Role, SystemInfo } from './types';
@@ -47,6 +49,7 @@ function navFor(role: Role): { to: string; label: string }[] {
         { to: '/substitute-days', label: 'Substitute days' },
         { to: '/allocations', label: 'Leave entitlements' },
         { to: '/calendar', label: 'Holidays' },
+        { to: '/calculator', label: 'Calculator' },
       ];
     case 'PAYROLL_OFFICER':
       return [
@@ -57,6 +60,7 @@ function navFor(role: Role): { to: string; label: string }[] {
         { to: '/substitute-days', label: 'Substitute days' },
         { to: '/overtime', label: 'Overtime' },
         { to: '/payslips', label: 'Payslips' },
+        { to: '/calculator', label: 'Calculator' },
       ];
     case 'EMPLOYEE':
       return [
@@ -64,6 +68,7 @@ function navFor(role: Role): { to: string; label: string }[] {
         { to: '/substitute-days', label: 'Substitute days' },
         { to: '/overtime', label: 'Overtime' },
         { to: '/payslips', label: 'Payslips' },
+        { to: '/calculator', label: 'Calculator' },
       ];
   }
 }
@@ -123,9 +128,9 @@ function Shell() {
   const header = useRef<HTMLElement>(null);
   const { pathname } = useLocation();
   useEffect(() => setMenuOpen(false), [pathname]);
-  // The navigation collapses behind the Menu button when its items would not fit: the Administrator has eight, the Payroll Officer seven, the Employee four.
+  // The navigation collapses behind the Menu button when its items would not fit: the Administrator has nine, the Payroll Officer eight, the Employee five.
   const role = user?.role;
-  const compact = useMediaQuery(`(width < ${role === 'ADMIN' ? 64 : role === 'PAYROLL_OFFICER' ? 52 : 40}rem)`);
+  const compact = useMediaQuery(`(width < ${role === 'ADMIN' ? 72 : role === 'PAYROLL_OFFICER' ? 60 : 46}rem)`);
   const closeMenu = useCallback(() => setMenuOpen(false), []);
   useCloseOnOtherOverlay('menu', closeMenu);
   useEffect(() => {
@@ -258,10 +263,12 @@ export function App() {
         <Route path="/payroll/:month/employees/:id" element={<OnlyFor roles={['ADMIN', 'PAYROLL_OFFICER']}><PayrollEmployeePage /></OnlyFor>} />
         <Route path="/company/payroll" element={<OnlyFor roles={['ADMIN']}><CompanyPayrollPage /></OnlyFor>} />
         <Route path="/payroll/:month/changes/:comparisonMonth" element={<OnlyFor roles={['ADMIN', 'PAYROLL_OFFICER']}><PayrollChangePage /></OnlyFor>} />
+        <Route path="/payroll/:month/review" element={<OnlyFor roles={['ADMIN', 'PAYROLL_OFFICER']}><PayrollReviewPage /></OnlyFor>} />
         <Route path="/payroll/:month" element={<OnlyFor roles={['ADMIN', 'PAYROLL_OFFICER']}><PayrollRunPage /></OnlyFor>} />
         <Route path="/payslips" element={<OnlyFor roles={['EMPLOYEE', 'PAYROLL_OFFICER']}><PayslipsPage /></OnlyFor>} />
         <Route path="/payslips/:runId/explanation" element={<OnlyFor roles={['EMPLOYEE', 'PAYROLL_OFFICER']}><PayslipExplanationPage /></OnlyFor>} />
         <Route path="/payslips/:runId/compare/:comparisonRunId" element={<OnlyFor roles={['EMPLOYEE', 'PAYROLL_OFFICER']}><PayslipChangePage /></OnlyFor>} />
+        <Route path="/calculator" element={<CalculatorPage />} />
         <Route path="/substitute-days" element={<SubstituteDaysPage />} />
         <Route path="/calendar" element={<OnlyFor roles={['ADMIN']}><CompanyCalendarPage /></OnlyFor>} />
         <Route path="/allocations" element={<OnlyFor roles={['ADMIN']}><AllocationsPage /></OnlyFor>} />

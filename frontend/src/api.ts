@@ -51,6 +51,12 @@ import type {
   PayrollRunList,
   PayrollDeclaration,
   SelfProfileView,
+  CalculatorComparison,
+  CalculatorDefaults,
+  CalculatorScenario,
+  ReviewAnswer,
+  ReviewOptions,
+  ReviewRequest,
 } from './types';
 
 import { ApiError, background, idempotent, json, request, requestBlob, setAccessToken, setUnauthorizedHandler } from './http';
@@ -242,4 +248,15 @@ export const api = {
   declareForfeiturePolicy: (applies: boolean) =>
     request<ForfeiturePolicy>('/payroll/forfeiture-policy', { method: 'POST', ...json({ applies }) }),
   glossaryStatus: () => request<GlossaryStatus>('/payroll/glossary-status'),
+
+  // Payroll Calculator: a simulation; neither call writes anything.
+  calculatorDefaults: (month: string, signal?: AbortSignal) =>
+    request<CalculatorDefaults>(`/calculator/defaults?month=${encodeURIComponent(month)}`, { signal }),
+  calculatorCompare: (baseline: CalculatorScenario, scenario: CalculatorScenario, signal?: AbortSignal) =>
+    request<CalculatorComparison>('/calculator/compare', { method: 'POST', ...json({ baseline, scenario }), signal }),
+
+  // AI Payroll Review (Admin and Payroll Officer): read-only.
+  reviewOptions: (month: string, signal?: AbortSignal) => request<ReviewOptions>(`/payroll/runs/${month}/review`, { signal }),
+  askReview: (month: string, body: ReviewRequest, signal?: AbortSignal) =>
+    request<ReviewAnswer>(`/payroll/runs/${month}/review`, { method: 'POST', ...json(body), signal }),
 };
