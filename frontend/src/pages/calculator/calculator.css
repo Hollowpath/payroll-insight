@@ -1,0 +1,21 @@
+/* Payroll calculator layout only; colours and controls come from the shared tokens in styles.css. */
+@layer components {
+.calc-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4) var(--space-5); align-items: start; }
+.calc-layout > * { min-width: 0; margin: 0; }
+@media (min-width: 62rem) { .calc-layout { grid-template-columns: minmax(0, 22rem) minmax(0, 1fr); } }
+.calc-layout fieldset { min-width: 0; padding: var(--space-2) var(--space-3); margin: var(--space-3) 0; }
+.calc-layout input:not([type='checkbox']), .calc-layout select { max-width: 100%; }
+.calc-layout input[aria-invalid='true'], .calc-layout select[aria-invalid='true'] { border-color: var(--bad-line); border-width: 2px; }
+.calc-group { border-bottom: 1px solid var(--rule-soft); }
+.calc-group > summary { cursor: pointer; min-height: var(--touch); padding: var(--space-2) 0; font-weight: 600; }
+.calc-add { margin-bottom: var(--space-2); }
+.calc-change { font-weight: 700; }
+.calc-change-up { color: var(--ok-ink); }
+.calc-change-down { color: var(--bad-ink); }
+.figure-hero .value.calc-change-up { color: var(--ok-ink); }
+.figure-hero .value.calc-change-down { color: var(--bad-ink); }
+.figure-hero .value { overflow-wrap: anywhere; }
+.calc-stale { opacity: 0.65; }
+.calc-provenance { list-style: none; margin: 0; padding: 0; }
+.calc-provenance li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-3); padding: var(--space-2) 0; border-bottom: 1px solid var(--rule-soft); }
+}

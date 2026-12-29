@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Bars3Icon, XMarkIcon } from '@heroicons/react/24/outline';
 import { Link, NavLink, Navigate, Outlet, Route, Routes, useLocation } from 'react-router-dom';
 import { api } from './api';
 import { useAuth } from './auth';
 import { SessionWarningBanner } from './SessionWarning';
-import { roleLabel } from './components';
+import { Loading, roleLabel } from './components';
 import { EmployeeDetailPage } from './pages/EmployeeDetailPage';
 import { EmployeeCreatePage, EmployeeEditPage } from './pages/EmployeeFormPage';
 import { EmployeeListPage } from './pages/EmployeeListPage';
@@ -30,11 +30,13 @@ import { PayslipExplanationPage } from './pages/PayslipExplanationPage';
 import { PayslipsPage } from './pages/PayslipsPage';
 import { PayrollChangePage } from './pages/PayrollChangePage';
 import { PayrollRunPage } from './pages/PayrollRunPage';
-import { CalculatorPage } from './pages/CalculatorPage';
-import { PayrollReviewPage } from './pages/PayrollReviewPage';
 import { SubstituteDaysPage } from './pages/SubstituteDaysPage';
 import { ApprovalsCountProvider, useApprovalsCount } from './approvalsCount';
 import type { Role, SystemInfo } from './types';
+
+// Loaded when first opened, which keeps the main bundle under the build's size warning.
+const CalculatorPage = lazy(() => import('./pages/CalculatorPage').then((m) => ({ default: m.CalculatorPage })));
+const PayrollReviewPage = lazy(() => import('./pages/PayrollReviewPage').then((m) => ({ default: m.PayrollReviewPage })));
 
 /** Navigation lists only screens that exist and work for the role. */
 function navFor(role: Role): { to: string; label: string }[] {
@@ -244,6 +246,7 @@ function Landing() {
 
 export function App() {
   return (
+    <Suspense fallback={<Loading label="Loading the page…" />}>
     <Routes>
       <Route path="/login" element={<LoginPage />} />
       <Route path="/signin/not-authorized" element={<SignInRefused kind="not-authorized" />} />
@@ -275,5 +278,6 @@ export function App() {
         <Route path="*" element={<section className="state state-empty"><h1>Page not found</h1><p>The page you asked for does not exist or has moved.</p><Link to="/" className="button">Go to my home page</Link></section>} />
       </Route>
     </Routes>
+    </Suspense>
   );
 }
