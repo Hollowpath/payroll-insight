@@ -140,6 +140,25 @@ class PayrollReviewWeekIT extends PayrollReviewTestBase {
         assertThat(day.get("comparison").isNull()).isTrue();
     }
 
+    /** No May run is saved here, so the reply is read as a date and answered as one that no saved revision covers. */
+    @Test
+    void aReplyThatIsOnlyADateInMayIsReadAsADate() throws Exception {
+        threeRevisions();
+        JsonNode first = ask("2026-02", "Compare revision 3 with revision 1");
+        JsonNode active = ask("2026-02", "Why did Test Employee A's net pay change?", first.get("context")).get("context");
+        for (String[] talk : new String[][] {{"en", "What about overtime last week?", "9 May", "No saved payroll revision covers May 2026."},
+                {"ms", "Bagaimana dengan kerja lebih masa minggu lepas?", "9 Mei",
+                        "Tiada semakan gaji yang disimpan meliputi Mei 2026."}}) {
+            String language = talk[0];
+            JsonNode week = askIn(language, "2026-02", talk[1], active);
+            assertSamePairAndEmployee(week.get("context"), active, talk[1]);
+            JsonNode day = askIn(language, "2026-02", talk[2], week.get("context"));
+            assertThat(day.get("status").asText()).as(day.toString()).isEqualTo("UNAVAILABLE");
+            assertThat(day.get("headline").asText()).isEqualTo(talk[3]);
+            assertThat(day.get("comparison").isNull()).isTrue();
+        }
+    }
+
     /** Revision 3 is displayed. Revision 2 against 1 changes only the Officer's salary; Employee A has no February overtime. */
     @Test
     void aTypedRevisionComparisonBesideTwoDatesIsKeptByEveryChoice() throws Exception {

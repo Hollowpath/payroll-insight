@@ -79,7 +79,8 @@ A date in a question (`2026-01-14`, `14/01/2026`, `14 January`, `14hb Januari`) 
 - With no comparison to make (a first run), a day answer still keeps the chosen employee, who is checked against the saved revision on every turn.
 
 Limits: date reading is rule-based, and wording outside what it recognises may get month figures. A count beside a date can be read as a day ("February 30 and 45 minutes" is refused as not a real date). One impossible day in a list ("28 and 29 February") refuses the whole list.
-If a comparison named beside a date needs clarifying itself (for example "2 versus 1"), its choices do not keep the date, which has to be asked again. In English, "9 May" is not read as a date on its own; write "on 9 May", "9th May" or "9 May 2026".
+If a comparison named beside a date needs clarifying itself (for example "2 versus 1"), its choices do not keep the date, which has to be asked again.
+"May" is also an English word, so it is read more strictly than other months. A reply that is only a May date, such as "9 May", "May 9", "9 and 10 May", "9 May and 10 May", "What about 9 May?" or "9 May please", is read (this is not yet released). With other words or punctuation, such as "(9 May)" or "Badrul, 9 May", the date may be missed, and in a conversation the answer may then show month figures. Inside a longer question, write "on 9 May" or "on May 9"; "9th May" and "9 May 2026" are also read.
 The weekend and "recently" rules go by wording, so a general question can be asked for a date, and a question about one weekend can be taken as a rule question.
 A request for a date may show the retained employee although the question was about everyone, if it does not say so in words the review recognises, and the date reply then answers for that employee.
 

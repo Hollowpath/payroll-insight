@@ -69,6 +69,15 @@ record ReviewDates(String text, List<LocalDate> days, boolean invalid, boolean v
             + "\\.?\\s+)$");
     private static final Pattern AFTER_REVISION_WORD = Pattern.compile("(?:revisions?|semakan|rev|version|versi)\\.?\\s*#?\\s*$");
     private static final Pattern BEFORE_MAY_DATE = Pattern.compile("\\b(?:on|for|from|pada|tarikh|and|dan)\\s+$");
+    /** A reply that is only a date in May, such as "9 May" or "May 9 and 10?": nothing else can be meant by "may" there. */
+    private static final String MAY_DAYS = "(?:(?:" + DAY_LIST + "|" + LIST_DAY + ")(?:\\s+of)?\\s+may\\b\\.?|"
+            + "may\\b\\.?\\s+(?:" + DAY_LIST + "|" + LIST_DAY + "))";
+    private static final Pattern ONLY_A_MAY_DATE = Pattern.compile("\\s*(?:(?:and\\s+)?(?:what|how)\\s+about\\s+|and\\s+|"
+            + "(?:dan\\s+)?bagaimana\\s+(?:pula\\s+)?(?:dengan\\s+)?|dan\\s+)?" + MAY_DAYS
+            + "(?:" + JOIN + "(?:" + MAY_DAYS + "|" + LIST_DAY + "))*(?:,?\\s+20\\d\\d)?(?:\\s+(?:please|pls|lah))?\\s*[.?!',]*\\s*");
+    /** "9 May and 10 May": the second is read because of its "and", so the first must be too, or it is dropped. */
+    private static final Pattern DAY_MAY_TWICE = Pattern.compile("\\b(\\d{1,2}) may(\\s+(?:and|or|dan|atau)\\s+)(\\d{1,2}) may\\b");
+    private static final Pattern MAY_DAY_TWICE = Pattern.compile("\\bmay (\\d{1,2})(\\s+(?:and|or|dan|atau)\\s+)may (\\d{1,2})\\b");
     private static final Pattern AFTER_A_NUMBER_AND = Pattern.compile("\\d\\s+(?:and|dan)\\s+$");
     private static final Pattern RANGE = Pattern.compile("(?<!revision )(?<!semakan )\\b\\d{1,2}(?:st|nd|rd|th|hb)?\\s*(?:-|–|to|hingga)\\s*qdate|"
             + "qdate\\s*(?:-|–|to|until|till|hingga|sampai)\\s*qdate|\\bbetween\\s+\\d{1,2}(?:st|nd|rd|th)?\\s+and\\s+qdate");
@@ -150,19 +159,20 @@ record ReviewDates(String text, List<LocalDate> days, boolean invalid, boolean v
     static ReviewDates find(String lower, int year) {
         var days = new LinkedHashSet<LocalDate>();
         boolean[] invalid = {false};
+        boolean onlyMay = ONLY_A_MAY_DATE.matcher(lower).matches();
         String numbered = NUMBERED_WEEK.matcher(lower).replaceAll(m -> m.group(1).equals("week") ? "that week" : "minggu itu");
-        String text = replace(spellOut(AFTER_REVISIONS.matcher(joined(numbered)).replaceAll("$1 ;")), ISO, (before, m) -> day(m.group(1), m.group(2), m.group(3), year), days, invalid);
+        String text = replace(spellOut(AFTER_REVISIONS.matcher(joined(MAY_DAY_TWICE.matcher(DAY_MAY_TWICE.matcher(numbered).replaceAll("$1th may$2$3th may")).replaceAll("$1th may$2$3th may"))).replaceAll("$1 ;"), onlyMay), ISO, (before, m) -> day(m.group(1), m.group(2), m.group(3), year), days, invalid);
         text = replace(text, NUMERIC, (before, m) -> day(m.group(4), m.group(3), m.group(1), year), days, invalid);
         text = replace(text, SHORT, (before, m) -> day(null, m.group(2), m.group(1), year), days, invalid);
         text = replace(text, DAY_MONTH, (before, m) -> {
             if (AFTER_REVISION_WORD.matcher(before).find()) return null;
             // "2 may differ" is not a date.
-            if (m.group(3).equals("may") && m.group(2) == null && m.group(4) == null
+            if (!onlyMay && m.group(3).equals("may") && m.group(2) == null && m.group(4) == null
                     && (!BEFORE_MAY_DATE.matcher(before).find() || AFTER_A_NUMBER_AND.matcher(before).find())) return null;
             return day(m.group(4), String.valueOf(monthNumber(m.group(3))), m.group(1), year);
         }, days, invalid);
         text = replace(text, MONTH_DAY, (before, m) -> {
-            if (m.group(1).equals("may") && !BEFORE_MAY_DATE.matcher(before).find()) return null;
+            if (!onlyMay && m.group(1).equals("may") && !BEFORE_MAY_DATE.matcher(before).find()) return null;
             return day(m.group(3), String.valueOf(monthNumber(m.group(1))), m.group(2), year);
         }, days, invalid);
         boolean weekOfDate = WEEK_OF_DATE.matcher(text).find();
@@ -184,7 +194,7 @@ record ReviewDates(String text, List<LocalDate> days, boolean invalid, boolean v
     }
 
     /** Gives each day of "9 and 10 February" or "February 9 and 10" its own month and year, so that none is dropped. */
-    private static String spellOut(String text) {
+    private static String spellOut(String text, boolean onlyMay) {
         String dayFirst = spellOut(text, DAYS_THEN_MONTH, m -> {
             // "1 and 2 may differ" is not a list of dates.
             boolean may = m.group(2).strip().equals("may");
@@ -194,7 +204,7 @@ record ReviewDates(String text, List<LocalDate> days, boolean invalid, boolean v
             return ONE_DAY.matcher(m.group(1)).replaceAll(d -> (may ? d.group().replaceAll("\\D", "") + "th" : d.group()) + m.group(2));
         });
         return spellOut(dayFirst, MONTH_THEN_DAYS, m -> {
-            if (m.group(2).equals("may") && !BEFORE_MAY_DATE.matcher(dayFirst.substring(0, m.start())).find()) return null;
+            if (!onlyMay && m.group(2).equals("may") && !BEFORE_MAY_DATE.matcher(dayFirst.substring(0, m.start())).find()) return null;
             String year = m.group(5) == null ? "" : m.group(5);
             return ONE_DAY.matcher(m.group(3)).replaceAll(d -> m.group(1) + " " + d.group() + year);
         });

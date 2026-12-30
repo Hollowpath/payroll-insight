@@ -125,6 +125,55 @@ class ReviewWeekTest {
     }
 
     @Test
+    void aReplyThatIsOnlyADateInMayGivesThatDayAndKeepsTheEmployeeAndComparison() {
+        addMay();
+        ReviewMemory before = ask("Why did Badrul's net pay change compared with revision 1?", null).context();
+        ReviewAnswer prompt = ask("What about overtime last week?", before);
+        asksForADate(prompt, "prompt");
+        for (String reply : new String[] {"9 May", "9 May.", "9 May?", "May 9", "9 may 2026", "9 Mei"}) {
+            // The screen sends its language; a bare "9 Mei" has no word that says Malay.
+            ReviewAnswer day = service.answer("2026-02", new ReviewRequest(reply, reply.contains("Mei") ? "ms" : null,
+                    prompt.context().selectedRevisionNo(), null, prompt.context()));
+            assertThat(day.status()).as(reply + " -> " + day.headline()).isEqualTo("ANSWERED");
+            assertThat(day.headline()).as(reply).contains("Badrul Test", reply.contains("Mei") ? "9 Mei 2026" : "9 May 2026");
+            assertThat(day.comparison()).as(reply).isNull();
+            assertThat(day.focus().employeeId()).as(reply).isEqualTo(second.toString());
+            assertThat(day.context().focusEmployeeId()).as(reply).isEqualTo(second.toString());
+            assertThat(day.context().comparisonKind()).as(reply).isEqualTo("REVISION");
+            assertThat(day.context().baseMonth()).as(reply).isEqualTo(prompt.context().baseMonth());
+            assertThat(day.context().baseRevisionNo()).as(reply).isEqualTo(1);
+            assertThat(day.context().selectedRevisionNo()).as(reply).isEqualTo(2);
+        }
+    }
+
+    @Test
+    void aMayReplyOnAFirstRunWithNoComparisonKeepsTheEmployee() {
+        addMay();
+        ReviewAnswer prompt = service.answer("2026-01", new ReviewRequest("Did Badrul work overtime last week?", null, null, null, null));
+        asksForADate(prompt, "prompt");
+        assertThat(prompt.context().comparisonKind()).isNull();
+
+        ReviewAnswer day = service.answer("2026-01",
+                new ReviewRequest("9 May", null, prompt.context().selectedRevisionNo(), null, prompt.context()));
+        assertThat(day.status()).as(day.headline()).isEqualTo("ANSWERED");
+        assertThat(day.headline()).contains("Badrul Test", "9 May 2026");
+        assertThat(day.comparison()).isNull();
+        assertThat(day.context().comparisonKind()).isNull();
+        assertThat(day.context().baseMonth()).isNull();
+        assertThat(day.context().focusEmployeeId()).isEqualTo(second.toString());
+    }
+
+    /** A third saved run, so that a day in May has records. */
+    private void addMay() {
+        List<Run> runs = new java.util.ArrayList<>(data.runs());
+        Revision may = new Revision(UUID.randomUUID(), 1);
+        Run run = new Run(UUID.randomUUID(), YearMonth.of(2026, 5), "DRAFT", null, may.id());
+        runs.add(run);
+        when(data.runs()).thenReturn(runs);
+        when(data.revisions(run.id())).thenReturn(List.of(may));
+    }
+
+    @Test
     void aFirstQuestionKeepsThePersonComparisonAndDropdownChoiceItNames() {
         ReviewAnswer named = ask("Did Badrul work overtime last week?", null);
         assertThat(named.context().focusEmployeeId()).isEqualTo(second.toString());

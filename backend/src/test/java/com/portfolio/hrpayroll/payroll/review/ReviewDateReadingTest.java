@@ -175,6 +175,28 @@ class ReviewDateReadingTest {
     }
 
     @Test
+    void aReplyThatIsOnlyADateInMayNeedsNoWordBeforeIt() {
+        java.time.LocalDate ninth = java.time.LocalDate.of(2026, 5, 9);
+        for (String q : new String[] {"9 May", "9 May.", "9 May?", " 9 may! ", "May 9", "May 9.", "May 9?", "9 may 2026", "May 9, 2026",
+                "9 of May", "9 Mei"}) {
+            ReviewQuestion read = read(q);
+            assertThat(read.dates().days()).as(q).containsExactly(ninth);
+            assertThat(read.dates().invalid()).as(q).isFalse();
+            assertThat(read.months()).as(q).isEmpty();
+            assertThat(read.revisionNos()).as(q).isEmpty();
+        }
+        for (String q : new String[] {"9 and 10 May", "9 and 10 May?", "May 9 and 10", "May 9 and 10."}) {
+            assertThat(read(q).dates().days()).as(q).containsExactly(ninth, java.time.LocalDate.of(2026, 5, 10));
+            assertThat(read(q).months()).as(q).isEmpty();
+        }
+        assertThat(read("May 32").dates().invalid()).isTrue();
+        for (String q : new String[] {"2 may differ", "Revisions 1 and 2 may differ", "1 and 2 may differ", "May I see the pay?",
+                "Revision 2 may 3 times differ"}) {
+            assertThat(read(q).dates().any()).as(q).isFalse();
+        }
+    }
+
+    @Test
     void anImpossibleDayInASharedMonthIsInvalid() {
         for (String q : new String[] {"Overtime on 30 and 31 February?", "Overtime on 28 and 30 February?", "Overtime on February 28 and 30?"}) {
             assertThat(read(q).dates().invalid()).as(q).isTrue();
@@ -277,6 +299,20 @@ class ReviewDateReadingTest {
                 "compare revision 2 with 1 and 9 and 10 february'", "compare revisions 1 and 2 and 9 and 10 february'",
                 "bandingkan semakan 2 dengan 1, 9 dan 10 februari'"}) {
             assertThat(ReviewDates.find(q, 2026).days()).as(q).containsExactlyInAnyOrder(LocalDate.of(2026, 2, 9), LocalDate.of(2026, 2, 10));
+        }
+    }
+
+    @Test
+    void repeatedAndAskedAboutMayDatesKeepEveryDay() {
+        for (String q : new String[] {"9 may and 10 may", "9 may and 10", "may 9 and may 10", "9 may or 10 may", "9 may atau 10 may",
+                "overtime on 9 may or 10 may'", "did he work 9 may and 10 may'", "did he work may 9 and may 10'"}) {
+            assertThat(ReviewDates.find(q, 2026).days()).as(q).containsExactlyInAnyOrder(LocalDate.of(2026, 5, 9), LocalDate.of(2026, 5, 10));
+        }
+        for (String q : new String[] {"what about 9 may'", "and may 9'", "how about may 9th'", "9 may please", "9 may lah", "bagaimana dengan 9 may'"}) {
+            assertThat(ReviewDates.find(q, 2026).days()).as(q).containsExactly(LocalDate.of(2026, 5, 9));
+        }
+        for (String q : new String[] {"what about may'", "what about revision 2 may'", "2 may differ", "what about 2 may differ'"}) {
+            assertThat(ReviewDates.find(q, 2026).days()).as(q).isEmpty();
         }
     }
 }
