@@ -56,7 +56,7 @@ public class CalculatorService {
             "Only the supported profile can be calculated: a Malaysian citizen below 60 with one employer; monthly tax "
                     + "deduction only for a single resident with no dependants and no other tax items.",
             "The year-to-date figures are used as entered.",
-            "One occupational classification applies to the whole month.",
+            "Overtime eligibility uses the salary and occupational classification in effect on each work date.",
             "Leave balances, leave and overtime approval, calendar completion and payment timing are not checked.");
 
     private static final Pattern DECISION_REFERENCE = Pattern.compile("\\s*\\((?:blocked earlier by )?D-\\d+(?:, D-\\d+)*\\)");
@@ -102,9 +102,17 @@ public class CalculatorService {
                 .filter(s -> s == atStart || s.effectiveFrom().isAfter(first))
                 .map(s -> new CalculatorScenario.Salary(s.effectiveFrom().toString(), money(s.monthlyBasic())))
                 .toList();
-        String classification = jdbc.sql("select classification from employee_classification where employee_id = :e "
-                        + "and effective_from <= :d order by effective_from desc limit 1")
-                .param("e", employeeId).param("d", last).query(String.class).optional().orElse(null);
+        // As for salaries: the classification in effect when the month starts, plus any later one.
+        List<CalculatorScenario.Classification> declared = jdbc.sql("select effective_from, classification "
+                        + "from employee_classification where employee_id = :e and effective_from <= :d order by effective_from")
+                .param("e", employeeId).param("d", last)
+                .query((rs, n) -> new CalculatorScenario.Classification(rs.getObject(1, LocalDate.class).toString(), rs.getString(2)))
+                .list();
+        String before = first.toString();
+        CalculatorScenario.Classification classificationAtStart = declared.stream()
+                .filter(c -> c.effectiveFrom().compareTo(before) <= 0).reduce((a, b) -> b).orElse(null);
+        List<CalculatorScenario.Classification> classifications = declared.stream()
+                .filter(c -> c == classificationAtStart || c.effectiveFrom().compareTo(before) > 0).toList();
         List<CalculatorScenario.Leave> leave = in.approvedLeave().stream()
                 .map(l -> new CalculatorScenario.Leave(l.kind().name(),
                         (l.start().isBefore(first) ? first : l.start()).toString(),
@@ -117,7 +125,7 @@ public class CalculatorService {
         YearToDate ytd = in.yearToDate();
         CalculatorScenario scenario = new CalculatorScenario(month.toString(), in.dateOfBirth().toString(),
                 in.joinDate().toString(), in.lastWorkingDay() == null ? null : in.lastWorkingDay().toString(), salaries,
-                classification, strings(in.companyHolidays()), strings(in.unclassifiedHolidayDates()),
+                classifications, strings(in.companyHolidays()), strings(in.unclassifiedHolidayDates()),
                 strings(in.substituteDates()), leave, overtime, history(in.act4History()), history(in.act800History()),
                 new CalculatorScenario.Tax(profile.residency().name(), profile.marital().name(), profile.dependants().name(),
                         profile.outOfProfileItemsDeclaredNone()),
@@ -130,10 +138,10 @@ public class CalculatorService {
         provenance.add(from("lastWorkingDay", "Last working day", "PERSONAL", null));
         provenance.add(from("salaries", "Monthly basic salary", salaries.isEmpty() ? "UNAVAILABLE" : "PERSONAL",
                 salaries.isEmpty() ? "No salary is in effect in this month." : null));
-        provenance.add(classification == null
-                ? from("classification", "Occupational classification", "UNAVAILABLE",
+        provenance.add(classifications.isEmpty()
+                ? from("classifications", "Occupational classification", "UNAVAILABLE",
                         "Not declared, so overtime cannot be calculated.")
-                : from("classification", "Occupational classification", "PERSONAL", null));
+                : from("classifications", "Occupational classification", "PERSONAL", null));
         calendarProvenance(provenance);
         provenance.add(from("substituteDates", "Substitute holidays", "PERSONAL", null));
         provenance.add(from("leave", "Approved leave", "PERSONAL", null));
@@ -166,7 +174,8 @@ public class CalculatorService {
                     return null;
                 }).list();
         CalculatorScenario scenario = new CalculatorScenario(month.toString(), "1992-01-15", "2025-01-06", null,
-                List.of(new CalculatorScenario.Salary("2025-01-06", "3500.00")), "STANDARD_NON_MANUAL",
+                List.of(new CalculatorScenario.Salary("2025-01-06", "3500.00")),
+                List.of(new CalculatorScenario.Classification("2025-01-06", "STANDARD_NON_MANUAL")),
                 strings(holidays), strings(unclassified), List.of(), List.of(), List.of(),
                 new CalculatorScenario.History("NO_PRIOR", null), new CalculatorScenario.History("NO_PRIOR", null),
                 new CalculatorScenario.Tax("RESIDENT", "SINGLE", "NONE", true),
@@ -177,7 +186,7 @@ public class CalculatorService {
         fields.put("joinDate", "Join date");
         fields.put("lastWorkingDay", "Last working day");
         fields.put("salaries", "Monthly basic salary");
-        fields.put("classification", "Occupational classification");
+        fields.put("classifications", "Occupational classification");
         fields.put("substituteDates", "Substitute holidays");
         fields.put("leave", "Leave");
         fields.put("overtime", "Overtime");
@@ -255,9 +264,11 @@ public class CalculatorService {
                         + ", so overtime on that date cannot be valued."));
                 continue;
             }
-            if (p.classification() == null) {
-                reasons.add(new Reason("OVERTIME", "Overtime needs a declared occupational classification."));
-            } else if (!OvertimeSupportRule.supported(p.classification(), salary)) {
+            var classification = OvertimeSupportRule.effective(p.classifications(), o.workDate()); // and the classification
+            if (classification == null) {
+                reasons.add(new Reason("OVERTIME", "No occupational classification is declared for " + o.workDate()
+                        + ", so overtime on that date cannot be valued."));
+            } else if (!OvertimeSupportRule.supported(classification, salary)) {
                 reasons.add(new Reason("OVERTIME", "Overtime is only supported for standard non-manual employees earning "
                         + "up to RM" + OvertimeSupportRule.SALARY_THRESHOLD.toPlainString() + " a month (" + o.workDate()
                         + ")."));

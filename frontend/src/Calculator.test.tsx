@@ -12,7 +12,7 @@ const month = defaultMonth(new Date());
 
 const scenario = (salary = '4000.00'): CalculatorScenario => ({
   month, dateOfBirth: '1995-05-15', joinDate: '2025-03-03', lastWorkingDay: null,
-  salaries: [{ effectiveFrom: '2025-03-03', monthlyBasic: salary }], classification: 'STANDARD_NON_MANUAL',
+  salaries: [{ effectiveFrom: '2025-03-03', monthlyBasic: salary }], classifications: [{ effectiveFrom: '2025-03-03', classification: 'STANDARD_NON_MANUAL' }],
   companyHolidays: [], unclassifiedHolidayDates: [], substituteDates: [], leave: [], overtime: [],
   act4History: { type: 'NO_PRIOR', date: null }, act800History: { type: 'UNKNOWN', date: null },
   tax: { residency: 'RESIDENT', marital: 'SINGLE', dependants: 'NONE', noOtherItems: true },
@@ -137,6 +137,23 @@ describe('payroll calculator', () => {
       const sent = JSON.parse(only(calls, COMPARE).at(-1)!.body!) as { scenario: CalculatorScenario };
       expect(sent.scenario.overtime).toEqual([{ workDate: `${month}-01`, minutes: 60 }]);
       expect(sent.scenario.leave).toEqual([{ kind: 'UNPAID', start: `${month}-01`, end: `${month}-01` }]);
+    });
+  });
+
+  it('shows each dated classification and sends an added change', async () => {
+    const { calls, user } = await visit();
+    await settled();
+    await user.click(screen.getByText('Employment and salary dates'));
+    expect(screen.getByLabelText('Classification effective from')).toHaveValue('2025-03-03');
+    await user.click(screen.getByRole('button', { name: 'Add classification change' }));
+    await user.selectOptions(screen.getAllByLabelText('Occupational classification')[1], 'MANUAL_LABOUR');
+    await waitFor(() => {
+      const sent = JSON.parse(only(calls, COMPARE).at(-1)!.body!) as { baseline: CalculatorScenario; scenario: CalculatorScenario };
+      expect(sent.scenario.classifications).toEqual([
+        { effectiveFrom: '2025-03-03', classification: 'STANDARD_NON_MANUAL' },
+        { effectiveFrom: `${month}-15`, classification: 'MANUAL_LABOUR' },
+      ]);
+      expect(sent.baseline.classifications).toHaveLength(1);
     });
   });
 

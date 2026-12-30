@@ -770,7 +770,7 @@ export interface CalculatorScenario {
   joinDate: string;
   lastWorkingDay: string | null;
   salaries: { effectiveFrom: string; monthlyBasic: string }[];
-  classification: string | null;
+  classifications: { effectiveFrom: string; classification: string }[];
   companyHolidays: string[];
   unclassifiedHolidayDates: string[];
   substituteDates: string[];

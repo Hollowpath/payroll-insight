@@ -14,7 +14,7 @@ public record CalculatorScenario(
         String joinDate,
         String lastWorkingDay,
         List<Salary> salaries,
-        String classification,
+        List<Classification> classifications,
         List<String> companyHolidays,
         List<String> unclassifiedHolidayDates,
         List<String> substituteDates,
@@ -26,6 +26,9 @@ public record CalculatorScenario(
         YearToDateInput yearToDate) {
 
     public record Salary(String effectiveFrom, String monthlyBasic) {}
+
+    /** An occupational classification and the date it takes effect; an empty list means none is declared. */
+    public record Classification(String effectiveFrom, String classification) {}
 
     public record Leave(String kind, String start, String end) {}
 

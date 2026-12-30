@@ -67,6 +67,9 @@ function Choice({ path, label, errors, value, options, onValue }: {
   );
 }
 
+const CLASSIFICATIONS: [string, string][] = [['STANDARD_NON_MANUAL', 'Standard non-manual'], ['MANUAL_LABOUR', 'Manual labour'],
+  ['VEHICLE_OPERATOR', 'Vehicle operator'], ['MANUAL_LABOUR_SUPERVISOR', 'Manual-labour supervisor'], ['DOMESTIC_EMPLOYEE', 'Domestic employee']];
+
 const replaceAt = <T,>(list: T[], i: number, item: T) => list.map((x, j) => (j === i ? item : x));
 const removeAt = <T,>(list: T[], i: number) => list.filter((_, j) => j !== i);
 
@@ -192,16 +195,30 @@ export function AdvancedInputs({ draft, errors, onChange }: Props) {
   return (
     <>
       <h3>More inputs</h3>
-      <Group title="Employment and salary dates" paths={['dateOfBirth', 'joinDate', 'lastWorkingDay', 'classification', 'salaries']} errors={errors}
+      <Group title="Employment and salary dates" paths={['dateOfBirth', 'joinDate', 'lastWorkingDay', 'classifications', 'salaries']} errors={errors}
         shownAbove={`salaries[${currentSalaryIndex(draft.salaries)}].monthlyBasic`}>
         <Text path="dateOfBirth" label="Date of birth" type="date" errors={errors} value={draft.dateOfBirth} onValue={(dateOfBirth) => onChange({ ...draft, dateOfBirth })} />
         <Text path="joinDate" label="Join date" type="date" errors={errors} value={draft.joinDate} onValue={(joinDate) => onChange({ ...draft, joinDate })} />
         <Text path="lastWorkingDay" label="Last working day (optional)" type="date" errors={errors} value={draft.lastWorkingDay ?? ''}
           onValue={(v) => onChange({ ...draft, lastWorkingDay: v || null })} />
-        <Choice path="classification" label="Occupational classification" errors={errors} value={draft.classification ?? ''}
-          options={[['', 'Not declared'], ['STANDARD_NON_MANUAL', 'Standard non-manual'], ['MANUAL_LABOUR', 'Manual labour'], ['VEHICLE_OPERATOR', 'Vehicle operator'],
-            ['MANUAL_LABOUR_SUPERVISOR', 'Manual-labour supervisor'], ['DOMESTIC_EMPLOYEE', 'Domestic employee']]}
-          onValue={(v) => onChange({ ...draft, classification: v || null })} />
+        {draft.classifications.length === 0 && <p className="muted">No occupational classification declared, so overtime cannot be calculated.</p>}
+        {draft.classifications.map((entry, i) => {
+          const set = (patch: Partial<typeof entry>) => onChange({ ...draft, classifications: replaceAt(draft.classifications, i, { ...entry, ...patch }) });
+          return (
+            <fieldset key={i}>
+              <legend>Classification entry {i + 1}</legend>
+              <Text path={`classifications[${i}].effectiveFrom`} label="Classification effective from" type="date" errors={errors} value={entry.effectiveFrom}
+                onValue={(effectiveFrom) => set({ effectiveFrom })} />
+              <Choice path={`classifications[${i}].classification`} label="Occupational classification" errors={errors} value={entry.classification}
+                options={CLASSIFICATIONS} onValue={(classification) => set({ classification })} />
+              <RemoveButton what={`classification entry ${i + 1}`} onClick={() => onChange({ ...draft, classifications: removeAt(draft.classifications, i) })} />
+            </fieldset>
+          );
+        })}
+        <AddButton onClick={() => onChange({ ...draft, classifications: [...draft.classifications,
+          { effectiveFrom: draft.classifications.length === 0 ? draft.joinDate : `${draft.month}-15`, classification: 'STANDARD_NON_MANUAL' }] })}>
+          {draft.classifications.length === 0 ? 'Add classification' : 'Add classification change'}
+        </AddButton>
         {draft.salaries.map((salary, i) => {
           const set = (patch: Partial<typeof salary>) => onChange({ ...draft, salaries: replaceAt(draft.salaries, i, { ...salary, ...patch }) });
           return (

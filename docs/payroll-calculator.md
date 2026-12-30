@@ -18,6 +18,7 @@ The API has no employee parameter: personal values are only ever read for the em
 `POST /api/calculator/compare` validates a baseline and a scenario, then runs both through `EmployeeMonthCalculator`, the same class the payroll run uses. There is no second set of statutory formulas, and the browser does no money arithmetic: amounts and differences arrive as decimal strings.
 
 - The response lists differences (scenario minus baseline) in a fixed order.
+- Overtime is checked and valued with the salary and occupational classification in effect on each work date, as approval does. The scenario shows every dated entry, and they can be edited.
 - A scenario outside the supported payroll profile returns `200` with the reasons and no amounts, as a run would block that employee.
 - Invalid input returns `400` with a message against each field.
 - Inputs are bounded (for example 24 salary lines, 40 leave entries, 31 overtime lines, two decimal places for money).

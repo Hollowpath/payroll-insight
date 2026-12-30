@@ -46,6 +46,7 @@ class CalculatorCompareTest {
     static final class S {
         String month = "2026-01", dob = "1992-04-20", join = "2025-03-03", last = null, classification = "STANDARD_NON_MANUAL";
         List<CalculatorScenario.Salary> salaries = List.of(new CalculatorScenario.Salary("2025-03-03", "4000.00"));
+        CalculatorScenario.Classification laterClassification;
         List<String> holidays = List.of(), unclassified = List.of(), subs = List.of();
         List<CalculatorScenario.Leave> leave = List.of();
         List<CalculatorScenario.Overtime> overtime = List.of();
@@ -71,9 +72,23 @@ class CalculatorCompareTest {
         }
 
         CalculatorScenario build() {
-            return new CalculatorScenario(month, dob, join, last, salaries, classification, holidays, unclassified, subs,
+            List<CalculatorScenario.Classification> declared = new ArrayList<>();
+            if (classification != null) declared.add(new CalculatorScenario.Classification(join, classification));
+            if (laterClassification != null) declared.add(laterClassification);
+            return new CalculatorScenario(month, dob, join, last, salaries, declared, holidays, unclassified, subs,
                     leave, overtime, act4, act800, tax, ytd);
         }
+    }
+
+    @Test
+    void overtimeEligibilityFollowsTheClassificationOnEachWorkDate() {
+        S changed = new S().overtime("2026-01-14", "90");
+        changed.laterClassification = new CalculatorScenario.Classification("2026-01-19", "MANUAL_LABOUR");
+        // Before the change the month is the same as one with no change at all.
+        assertThat(run(changed).netPay()).isEqualTo(run(new S().overtime("2026-01-14", "90")).netPay()).isNotNull();
+        changed.overtime("2026-01-19", "90");
+        assertThat(run(changed).status()).isEqualTo("UNSUPPORTED");
+        assertThat(run(changed).reasons().toString()).contains("2026-01-19");
     }
 
     static Result run(S s) {
@@ -376,7 +391,7 @@ class CalculatorCompareTest {
         e.act4 = new CalculatorScenario.History(null, null);
         e.join = "1990-01-01";
         e.leave("SICK", "2026-01-05", "2026-01-05");
-        assertThat(invalid(e)).containsKeys("scenario.classification", "scenario.tax.residency", "scenario.tax.noOtherItems",
+        assertThat(invalid(e)).containsKeys("scenario.classifications[0].classification", "scenario.tax.residency", "scenario.tax.noOtherItems",
                 "scenario.act4History.type", "scenario.joinDate", "scenario.leave[0].kind");
         S left = new S();
         left.last = "2025-01-01";

@@ -36,6 +36,7 @@ export function missingInputs(d: Draft): string[] {
     need(s.monthlyBasic, `basic salary (salary entry ${i + 1})`);
     need(s.effectiveFrom, `effective date (salary entry ${i + 1})`);
   });
+  d.classifications.forEach((c, i) => need(c.effectiveFrom, `effective date (classification ${i + 1})`));
   need(d.dateOfBirth, 'date of birth');
   need(d.joinDate, 'join date');
   d.overtime.forEach((line, i) => {
@@ -60,10 +61,11 @@ export function missingInputs(d: Draft): string[] {
 /** Every input path on the form, so that a server error for a path with no input of its own is still shown. */
 export function fieldPaths(d: Draft): Set<string> {
   const paths = [
-    'month', 'dateOfBirth', 'joinDate', 'lastWorkingDay', 'classification', 'act4History.type', 'act800History.type',
+    'month', 'dateOfBirth', 'joinDate', 'lastWorkingDay', 'act4History.type', 'act800History.type',
     'tax.residency', 'tax.marital', 'tax.dependants', 'tax.noOtherItems', 'yearToDate.gross', 'yearToDate.epf', 'yearToDate.pcb',
   ];
   d.salaries.forEach((_, i) => paths.push(`salaries[${i}].monthlyBasic`, `salaries[${i}].effectiveFrom`));
+  d.classifications.forEach((_, i) => paths.push(`classifications[${i}].effectiveFrom`, `classifications[${i}].classification`));
   d.overtime.forEach((_, i) => paths.push(`overtime[${i}].workDate`, `overtime[${i}].minutes`));
   d.leave.forEach((_, i) => paths.push(`leave[${i}].kind`, `leave[${i}].start`, `leave[${i}].end`));
   (['companyHolidays', 'unclassifiedHolidayDates', 'substituteDates'] as const).forEach((key) => d[key].forEach((_, i) => paths.push(`${key}[${i}]`)));

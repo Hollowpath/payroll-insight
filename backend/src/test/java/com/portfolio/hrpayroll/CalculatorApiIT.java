@@ -61,7 +61,7 @@ class CalculatorApiIT extends PayrollLifecycleTestBase {
         assertThat(a.get("source").asText()).isEqualTo("PERSONAL");
         assertThat(salary(a)).isEqualTo("4000.00");
         assertThat(a.at("/scenario/overtime").size()).isZero();
-        assertThat(a.at("/scenario/classification").asText()).isEqualTo("STANDARD_NON_MANUAL");
+        assertThat(a.at("/scenario/classifications/0/classification").asText()).isEqualTo("STANDARD_NON_MANUAL");
         assertThat(a.at("/scenario/lastWorkingDay").isNull()).isTrue();
         assertThat(source(a, "companyHolidays")).isEqualTo("COMPANY");
         assertThat(source(a, "salaries")).isEqualTo("PERSONAL");
@@ -97,6 +97,28 @@ class CalculatorApiIT extends PayrollLifecycleTestBase {
         OWNER_JDBC.execute("SET session_replication_role = replica; DELETE FROM salary_version WHERE employee_id = '"
                 + acc.employeeAId() + "'; SET session_replication_role = origin");
         assertThat(defaults(employee, "2026-03").get("source").asText()).isEqualTo("SYNTHETIC");
+    }
+
+    @Test
+    void overtimeApprovedBeforeAMidMonthClassificationChangeStillMatchesPayroll() throws Exception {
+        approvedOvertime(acc.employeeAId(), "2026-01-08", 90);
+        OWNER_JDBC.update("INSERT INTO employee_classification (id, employee_id, effective_from, classification, reason, created_at, "
+                + "created_by) VALUES (gen_random_uuid(), ?, '2026-01-19', 'MANUAL_LABOUR', 'r', now(), ?)", acc.employeeAId(), adminId);
+        JsonNode d = defaults(employee, "2026-01");
+        JsonNode r = result(employee, d.get("scenario"));
+        assertThat(r.get("status").asText()).as(r.toString()).isEqualTo("SUPPORTED");
+
+        prepare("2026-01", "2026-01-30", 201);
+        calculate("2026-01", 201);
+        Map<String, Object> saved = OWNER_JDBC.queryForMap("select net_pay::text n, overtime_pay::text o "
+                + "from payroll_employee_result where employee_id = ?", acc.employeeAId());
+        assertThat(r.get("netPay").asText()).isEqualTo(saved.get("n"));
+        assertThat(r.at("/earnings/1/amount").asText()).isEqualTo(saved.get("o")).isNotEqualTo("0.00");
+
+        // The same hours after the change are not supported.
+        ObjectNode later = (ObjectNode) d.get("scenario").deepCopy();
+        ((ObjectNode) later.at("/overtime/0")).put("workDate", "2026-01-22");
+        assertThat(result(employee, later).get("status").asText()).isEqualTo("UNSUPPORTED");
     }
 
     @Test

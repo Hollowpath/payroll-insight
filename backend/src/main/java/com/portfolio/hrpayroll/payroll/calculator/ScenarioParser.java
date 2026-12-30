@@ -3,6 +3,7 @@ package com.portfolio.hrpayroll.payroll.calculator;
 import com.portfolio.hrpayroll.employee.OccupationalClassification;
 import com.portfolio.hrpayroll.leave.LeaveCalendar;
 import com.portfolio.hrpayroll.overtime.OvertimePolicy;
+import com.portfolio.hrpayroll.overtime.OvertimeSupportRule.Dated;
 import com.portfolio.hrpayroll.payroll.PayrollSettingsService;
 import com.portfolio.hrpayroll.payroll.calc.ContributionHistory;
 import com.portfolio.hrpayroll.payroll.calc.PcbCalculator;
@@ -46,7 +47,7 @@ final class ScenarioParser {
             LocalDate joinDate,
             LocalDate lastWorkingDay,
             List<SalaryFact> salaries,
-            OccupationalClassification classification,
+            List<Dated<OccupationalClassification>> classifications,
             TreeSet<LocalDate> companyHolidays,
             TreeSet<LocalDate> unclassifiedHolidayDates,
             TreeSet<LocalDate> substituteDates,
@@ -111,10 +112,7 @@ final class ScenarioParser {
         if (join != null && last != null && last.isBefore(join)) {
             error("lastWorkingDay", "The last working day cannot be before the join date.");
         }
-        OccupationalClassification classification = null;
-        if (s.classification() != null) {
-            classification = choice(OccupationalClassification.class, s.classification(), "classification");
-        }
+        List<Dated<OccupationalClassification>> classifications = classifications(s.classifications());
         List<SalaryFact> salaries = salaries(s.salaries());
         TreeSet<LocalDate> holidays = dates(s.companyHolidays(), "companyHolidays", MAX_HOLIDAYS);
         TreeSet<LocalDate> unclassified = dates(s.unclassifiedHolidayDates(), "unclassifiedHolidayDates", MAX_HOLIDAYS);
@@ -145,7 +143,7 @@ final class ScenarioParser {
         if (!errors.isEmpty()) {
             return null;
         }
-        return new Parsed(month, dob, join, last, salaries, classification, holidays, unclassified, substitutes, leave,
+        return new Parsed(month, dob, join, last, salaries, classifications, holidays, unclassified, substitutes, leave,
                 overtime, act4, act800, tax, ytd);
     }
 
@@ -217,6 +215,27 @@ final class ScenarioParser {
         for (LocalDate d : dateList(in, field, max)) {
             if (d != null) {
                 out.add(d);
+            }
+        }
+        return out;
+    }
+
+    private List<Dated<OccupationalClassification>> classifications(List<CalculatorScenario.Classification> in) {
+        List<CalculatorScenario.Classification> items = bounded(in, "classifications", MAX_SALARIES);
+        List<Dated<OccupationalClassification>> out = new ArrayList<>();
+        Set<LocalDate> seen = new HashSet<>();
+        for (int i = 0; i < items.size(); i++) {
+            String at = "classifications[" + i + "]";
+            if (items.get(i) == null) {
+                error(at, "This entry is empty.");
+                continue;
+            }
+            LocalDate from = date(items.get(i).effectiveFrom(), at + ".effectiveFrom", true);
+            var value = choice(OccupationalClassification.class, items.get(i).classification(), at + ".classification");
+            if (from != null && !seen.add(from)) {
+                error(at + ".effectiveFrom", "Another classification already takes effect on this date.");
+            } else if (from != null && value != null) {
+                out.add(new Dated<>(from, value));
             }
         }
         return out;
