@@ -16,6 +16,7 @@ beforeEach(() => {
   Object.assign(sessionTiming, { pollMs: 25, warnMs: 5 * 60_000, reportMs: 40 });
 });
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   setHostedMode(false);
   setAccessToken(null);
@@ -45,6 +46,20 @@ function open() {
   return userEvent.setup();
 }
 
+/**
+ * Stops the clock the throttle reads (Date only; timeouts and intervals keep running), so how long a test really takes cannot move it
+ * into another reporting window. Returns a function that sets the clock to the given milliseconds after the freeze.
+ */
+function freezeClock() {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  const start = Date.now();
+  return (ms: number) => vi.setSystemTime(start + ms);
+}
+
+const reports = (calls: ReturnType<typeof mockApi>) => calls.filter((c) => c.key === 'POST /api/auth/activity').length;
+const polls = (calls: ReturnType<typeof mockApi>) => calls.filter((c) => c.key === 'GET /api/auth/session').length;
+const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
 const base = { 'GET /api/auth/mode': hostedMode, 'GET /api/auth/me': () => ({ status: 200, body: admin }) };
 
 describe('the warnings before a session ends', () => {
@@ -70,6 +85,7 @@ describe('the warnings before a session ends', () => {
   });
 
   it('warns before the inactivity end, and Stay signed in records activity and clears the warning', async () => {
+    freezeClock();                                                        // the click is not reported as pointer use: only the button can post
     let stayed = false;
     const calls = mockApi({
       ...base,
@@ -101,6 +117,7 @@ describe('the warnings before a session ends', () => {
   });
 
   it('shows the earliest end when both are near (inactivity in two minutes, the absolute limit in four), keeps Stay signed in and names both', async () => {
+    freezeClock();
     let stayed = false;
     mockApi({
       ...base,
@@ -116,8 +133,8 @@ describe('the warnings before a session ends', () => {
     expect(screen.getByRole('button', { name: 'Stay signed in' })).toBeInTheDocument();
     // Having stayed, only the absolute limit is left, and it is explained as the one that cannot be extended.
     await user.click(screen.getByRole('button', { name: 'Stay signed in' }));
-    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(/maximum length/i));
-    expect(screen.queryByRole('button', { name: 'Stay signed in' })).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Stay signed in' })).not.toBeInTheDocument());
+    expect(screen.getByRole('alert')).toHaveTextContent(/maximum length/i);
   });
 
   it('shows the absolute warning first when it is the earlier end', async () => {
@@ -136,24 +153,37 @@ describe('the warnings before a session ends', () => {
   });
 
   it("reports the person's own keyboard use, so a long form with no requests is not idle", async () => {
+    const at = freezeClock();
     const calls = mockApi({ ...base, 'GET /api/auth/session': timing(25, 400), 'POST /api/auth/activity': timing(30, 400) });
     const user = open();
     await screen.findByRole('navigation', { name: 'Main' });
-    await new Promise((r) => setTimeout(r, 60));                       // past the first throttle window
-    await user.keyboard('abc');
-    await waitFor(() => expect(calls.filter((c) => c.key === 'POST /api/auth/activity').length).toBe(1));   // one report for the burst
+    await waitFor(() => expect(polls(calls)).toBeGreaterThan(0));      // the watch has started, and with it the first window
+    at(40);                                                            // past the first throttle window
+    await user.keyboard('a');
+    await waitFor(() => expect(reports(calls)).toBe(1));
+    await pause(60);                                                   // real time beyond reportMs, and the first report has been answered
+    at(79);                                                            // one millisecond short of the next window
+    await user.keyboard('bc');
+    await pause(60);
+    expect(reports(calls)).toBe(1);                                    // one report for the burst
+    at(80);                                                            // the window has passed
+    await user.keyboard('d');
+    await waitFor(() => expect(reports(calls)).toBe(2));
   });
 
   it('never replays old keyboard activity later: input inside the throttle window is dropped, not queued', async () => {
     Object.assign(sessionTiming, { reportMs: 200 });
+    const at = freezeClock();
     const calls = mockApi({ ...base, 'GET /api/auth/session': timing(25, 400), 'POST /api/auth/activity': timing(30, 400) });
     const user = open();
     await screen.findByRole('navigation', { name: 'Main' });
+    await waitFor(() => expect(polls(calls)).toBeGreaterThan(0));
     await user.keyboard('abc');                                        // inside the first window: dropped
-    await new Promise((r) => setTimeout(r, 450));                      // the window passes with several polls and no input
-    expect(calls.some((c) => c.key === 'POST /api/auth/activity')).toBe(false);
+    at(450);
+    await pause(450);                                                  // the window passes with several polls and no input
+    expect(reports(calls)).toBe(0);
     await user.keyboard('d');                                          // fresh input is reported
-    await waitFor(() => expect(calls.filter((c) => c.key === 'POST /api/auth/activity').length).toBe(1));
+    await waitFor(() => expect(reports(calls)).toBe(1));
   });
 
   it('ignores a slower, older timing answer that arrives after a newer one, and starts no poll while one is pending', async () => {
