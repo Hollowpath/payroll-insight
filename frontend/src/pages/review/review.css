@@ -1,0 +1,17 @@
+@layer components {
+  .review-page { overflow-wrap: anywhere; }
+  .review-scope { display: grid; gap: 0 var(--space-5); grid-template-columns: repeat(auto-fit, minmax(min(16rem, 100%), 1fr)); }
+  .review-scope select { max-width: 100%; }
+  .review-label { font-weight: 600; }
+  .review-page textarea { max-width: 40rem; min-height: 5.5rem; resize: vertical; }
+  .review-suggestions { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--space-2); }
+  .review-suggestions .button, .review-answer .actions .button { max-width: 100%; white-space: normal; text-align: left; }
+  .review-pending { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
+  .review-pending .state { flex: 1 1 14rem; margin: 0; }
+  .review-badges { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+  .review-badges .badge { white-space: normal; }
+  .review-answer .review-headline { font-size: 1.5rem; margin: 0 0 var(--space-3); max-width: 40ch; }
+  .review-finding-title { margin: 0 0 var(--space-1); font-size: 1rem; text-transform: none; letter-spacing: 0; color: var(--ink); }
+  .review-evidence { list-style: none; padding: 0; }
+  .review-asked { margin-top: var(--space-4); }
+}

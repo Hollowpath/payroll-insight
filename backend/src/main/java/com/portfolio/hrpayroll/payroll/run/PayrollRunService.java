@@ -292,6 +292,31 @@ public class PayrollRunService {
                 ra.payloadChecksum().equals(rb.payloadChecksum()), out);
     }
 
+    // ---- year-to-date for simulations
+
+    /** {@code value} is null when it cannot be determined; {@code unavailable} then says why. */
+    public record PaidYearToDate(YearToDate value, String unavailable) {}
+
+    /**
+     * One employee's Y, K and X before {@code month} from the Paid prior months, exactly as a calculation reads them, for
+     * read-only simulation: a month that is not Paid is reported as unavailable instead of refusing.
+     */
+    @Transactional(readOnly = true)
+    public PaidYearToDate paidYearToDate(UUID employeeId, YearMonth month) {
+        List<Prior> priors;
+        try {
+            priors = priorRevisions(month);
+        } catch (ConflictException e) { // caught inside this method, so the transaction is not marked rollback-only
+            return new PaidYearToDate(null, "An earlier 2026 payroll month has not been paid yet");
+        }
+        LocalDate[] employment = jdbc.sql("select join_date, last_working_day from employee where id = :e")
+                .param("e", employeeId)
+                .query((rs, n) -> new LocalDate[] {rs.getObject(1, LocalDate.class), rs.getObject(2, LocalDate.class)})
+                .single();
+        Ytd ytd = yearToDate(employeeId, employment[0], employment[1], priors);
+        return new PaidYearToDate(ytd.value(), ytd.unavailable());
+    }
+
     // ---- internals
 
     record RunRow(UUID id, String status, LocalDate intendedPaymentDate, long version) {}

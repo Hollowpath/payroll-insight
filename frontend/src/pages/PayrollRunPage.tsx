@@ -250,6 +250,15 @@ export function PayrollRunPage() {
             {calc.uncertain && <p role="status" className="muted">{UNCERTAIN_NOTE}</p>}
           </section>
 
+          {run && run.displayedRevisionNo !== null && (
+            <section className="card" aria-labelledby="review-entry-h">
+              <h2 id="review-entry-h">AI Payroll Review</h2>
+              <p className="muted">Ask why pay changed, who contributed and what the saved evidence shows. Read-only.</p>
+              <div className="actions">
+                <Link className="button" to={`/payroll/${month}/review`}>Investigate this run</Link>
+              </div>
+            </section>
+          )}
           {run && <CompanyChangeChooser month={month} />}
 
           {run?.status === 'BLOCKED_UNSUPPORTED' && <BlockedPanel run={run} />}

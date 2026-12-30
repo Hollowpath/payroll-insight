@@ -85,6 +85,12 @@ app:
       confirmed: ${APP_HOSTED_OPERATOR_CONFIRMED:false}
 
 hrpayroll:
+  review:
+    planner:
+      # AI Payroll Review: let the configured Bedrock client choose among allowlisted checks. OFF by default. It also needs
+      # hrpayroll.explanation.bedrock.enabled=true; without both, the deterministic offline planner answers.
+      enabled: false
+      daily-call-cap: 50
   explanation:
     worker:
       # The "Explain my pay" worker. OFF by default. Jobs are accepted only when this AND the Bedrock provider below are enabled;

@@ -762,3 +762,149 @@ export interface EmailChange {
   canConfirm: boolean;
   canCancel: boolean;
 }
+
+// ---- Payroll Calculator (docs/payroll-calculator.md). Money is a decimal string; the browser never does money arithmetic.
+export interface CalculatorScenario {
+  month: string;
+  dateOfBirth: string;
+  joinDate: string;
+  lastWorkingDay: string | null;
+  salaries: { effectiveFrom: string; monthlyBasic: string }[];
+  classifications: { effectiveFrom: string; classification: string }[];
+  companyHolidays: string[];
+  unclassifiedHolidayDates: string[];
+  substituteDates: string[];
+  leave: { kind: 'ANNUAL' | 'UNPAID'; start: string; end: string }[];
+  overtime: { workDate: string; minutes: number }[];
+  act4History: CalculatorHistory;
+  act800History: CalculatorHistory;
+  tax: { residency: string; marital: string; dependants: string; noOtherItems: boolean };
+  yearToDate: { gross: string; epf: string; pcb: string };
+}
+export interface CalculatorHistory {
+  type: 'UNKNOWN' | 'NO_PRIOR' | 'FIRST_ON';
+  date: string | null;
+}
+export type CalculatorSource = 'PERSONAL' | 'COMPANY' | 'SYNTHETIC' | 'UNAVAILABLE';
+export interface CalculatorDefaults {
+  source: 'PERSONAL' | 'SYNTHETIC';
+  scenario: CalculatorScenario;
+  provenance: { field: string; label: string; source: CalculatorSource; note: string | null }[];
+  notes: string[];
+}
+export interface CalculatorLine {
+  key: string;
+  label: string;
+  amount: string;
+}
+export interface CalculatorResult {
+  status: 'SUPPORTED' | 'UNSUPPORTED';
+  reasons: { component: string; message: string }[];
+  earnings: CalculatorLine[];
+  gross: string | null;
+  deductions: CalculatorLine[];
+  totalDeductions: string | null;
+  netPay: string | null;
+  employer: CalculatorLine[];
+  employerContributions: string | null;
+  totalEmployerCost: string | null;
+  basis: {
+    calendarDaysInMonth: number | null;
+    eligibleCalendarDays: number | null;
+    scheduledWorkingDays: number | null;
+    paidWorkingDays: number | null;
+    annualLeaveDays: number | null;
+    unpaidWorkingDays: number | null;
+    overtimeMinutes: number | null;
+    rules: { scheme: string; ruleId: string }[];
+    assumptions: string[];
+  };
+}
+export interface CalculatorDifference {
+  key: string;
+  label: string;
+  group: 'EARNING' | 'DEDUCTION' | 'EMPLOYER' | 'TOTAL';
+  baseline: string | null;
+  scenario: string | null;
+  change: string | null;
+}
+export interface CalculatorComparison {
+  baseline: CalculatorResult;
+  scenario: CalculatorResult;
+  differences: CalculatorDifference[];
+}
+
+// ---- AI Payroll Review (docs/ai-payroll-review.md). The server resolves and authorizes every reference again on each request.
+export type ReviewLanguage = 'en' | 'ms';
+export type ReviewComparisonKind = 'PREVIOUS_PAID' | 'REVISION' | 'MONTH';
+export interface ReviewSide {
+  wageMonth: string;
+  revisionNo: number;
+  status: string;
+}
+export interface ReviewOptions {
+  wageMonth: string;
+  runStatus: string;
+  displayedRevisionNo: number | null;
+  revisionNos: number[];
+  previousPaid: ReviewSide | null;
+  suggestions: { en: string[]; ms: string[] };
+}
+export interface ReviewMemory {
+  comparisonKind: ReviewComparisonKind;
+  baseMonth: string | null;
+  baseRevisionNo: number | null;
+  selectedRevisionNo: number | null;
+  focusEmployeeId: string | null;
+  intent: string | null;
+  topics: string[];
+}
+export interface ReviewRequest {
+  question: string;
+  language?: ReviewLanguage;
+  revisionNo?: number | null;
+  compare?: { kind: ReviewComparisonKind; month?: string | null; revisionNo?: number | null } | null;
+  context?: ReviewMemory | null;
+}
+export interface ReviewEvidenceLink {
+  label: string;
+  href: string;
+}
+export interface ReviewFinding {
+  id: string;
+  title: string;
+  detail: string;
+  basis: 'PERSISTED' | 'DERIVED' | 'INFERRED' | 'UNAVAILABLE';
+  evidence: ReviewEvidenceLink[];
+}
+export interface ReviewAnswer {
+  status: 'ANSWERED' | 'NEEDS_CLARIFICATION' | 'UNAVAILABLE' | 'UNSUPPORTED_QUESTION';
+  mode: 'AI_PLANNED' | 'OFFLINE' | 'FALLBACK';
+  modeLabel: string;
+  language: ReviewLanguage;
+  comparison: { kind: ReviewComparisonKind; selected: ReviewSide; base: ReviewSide; label: string; notes: string[] } | null;
+  focus: { employeeId: string; employeeNo: string; fullName: string } | null;
+  headline: string;
+  findings: ReviewFinding[];
+  reconciliation: {
+    title: string;
+    rows: { key: string; label: string; base: string | null; selected: string | null; change: string | null }[];
+    residual: string;
+    reconciles: boolean;
+  } | null;
+  contributors: {
+    employeeId: string;
+    employeeNo: string;
+    fullName: string;
+    presence: 'BOTH' | 'ONLY_SELECTED' | 'ONLY_BASE';
+    state: string;
+    grossChange: string | null;
+    deductionChange: string | null;
+    netChange: string | null;
+    href: string;
+  }[];
+  unavailable: string[];
+  clarification: { question: string; choices: { label: string; question: string; context: ReviewMemory | null }[] } | null;
+  followUps: { label: string; question: string }[];
+  context: ReviewMemory | null;
+}

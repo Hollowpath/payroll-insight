@@ -235,7 +235,7 @@ describe('role-appropriate navigation', () => {
     });
     await signIn();
     const nav = await screen.findByRole('navigation', { name: 'Main' });
-    expect(within(nav).getAllByRole('link').map((l) => l.textContent)).toEqual(['My leave', 'Substitute days', 'Overtime', 'Payslips']); // Step 14 added Substitute days, Step 15 Payslips; the profile is in the account menu
+    expect(within(nav).getAllByRole('link').map((l) => l.textContent)).toEqual(['My leave', 'Substitute days', 'Overtime', 'Payslips', 'Calculator']); // Step 14 added Substitute days, Step 15 Payslips, then the Calculator; the profile is in the account menu
     expect(await screen.findByRole('heading', { name: 'My profile' })).toBeInTheDocument();
     expect(await screen.findByText('********0002')).toBeInTheDocument();
     expect(screen.getByText(/profiles cannot be edited here/)).toBeInTheDocument();

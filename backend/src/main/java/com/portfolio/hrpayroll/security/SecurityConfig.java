@@ -127,7 +127,12 @@ class SecurityConfig {
                                 "/api/payroll/runs/*/send-back", "/api/payroll/runs/*/approve", "/api/payroll/runs/*/reopen",
                                 "/api/payroll/runs/*/record-payment")
                         .hasRole("ADMIN")
+                        // AI Payroll Review: read-only investigation for the Admin and the Payroll Officer (POST carries the question).
+                        .requestMatchers(HttpMethod.GET, "/api/payroll/runs/*/review").hasAnyRole("ADMIN", "PAYROLL_OFFICER")
+                        .requestMatchers(HttpMethod.POST, "/api/payroll/runs/*/review").hasAnyRole("ADMIN", "PAYROLL_OFFICER")
                         .requestMatchers("/api/payroll/**").hasRole("ADMIN")
+                        // Payroll Calculator: a read-only simulation for every signed-in role.
+                        .requestMatchers("/api/calculator/**").hasAnyRole("ADMIN", "PAYROLL_OFFICER", "EMPLOYEE")
                         .anyRequest().authenticated();
     }
 }

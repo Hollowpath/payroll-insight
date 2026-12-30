@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Bars3Icon, XMarkIcon } from '@heroicons/react/24/outline';
 import { Link, NavLink, Navigate, Outlet, Route, Routes, useLocation } from 'react-router-dom';
 import { api } from './api';
 import { useAuth } from './auth';
 import { SessionWarningBanner } from './SessionWarning';
-import { roleLabel } from './components';
+import { Loading, roleLabel } from './components';
 import { EmployeeDetailPage } from './pages/EmployeeDetailPage';
 import { EmployeeCreatePage, EmployeeEditPage } from './pages/EmployeeFormPage';
 import { EmployeeListPage } from './pages/EmployeeListPage';
@@ -34,6 +34,10 @@ import { SubstituteDaysPage } from './pages/SubstituteDaysPage';
 import { ApprovalsCountProvider, useApprovalsCount } from './approvalsCount';
 import type { Role, SystemInfo } from './types';
 
+// Loaded when first opened, which keeps the main bundle under the build's size warning.
+const CalculatorPage = lazy(() => import('./pages/CalculatorPage').then((m) => ({ default: m.CalculatorPage })));
+const PayrollReviewPage = lazy(() => import('./pages/PayrollReviewPage').then((m) => ({ default: m.PayrollReviewPage })));
+
 /** Navigation lists only screens that exist and work for the role. */
 function navFor(role: Role): { to: string; label: string }[] {
   switch (role) {
@@ -47,6 +51,7 @@ function navFor(role: Role): { to: string; label: string }[] {
         { to: '/substitute-days', label: 'Substitute days' },
         { to: '/allocations', label: 'Leave entitlements' },
         { to: '/calendar', label: 'Holidays' },
+        { to: '/calculator', label: 'Calculator' },
       ];
     case 'PAYROLL_OFFICER':
       return [
@@ -57,6 +62,7 @@ function navFor(role: Role): { to: string; label: string }[] {
         { to: '/substitute-days', label: 'Substitute days' },
         { to: '/overtime', label: 'Overtime' },
         { to: '/payslips', label: 'Payslips' },
+        { to: '/calculator', label: 'Calculator' },
       ];
     case 'EMPLOYEE':
       return [
@@ -64,6 +70,7 @@ function navFor(role: Role): { to: string; label: string }[] {
         { to: '/substitute-days', label: 'Substitute days' },
         { to: '/overtime', label: 'Overtime' },
         { to: '/payslips', label: 'Payslips' },
+        { to: '/calculator', label: 'Calculator' },
       ];
   }
 }
@@ -123,9 +130,9 @@ function Shell() {
   const header = useRef<HTMLElement>(null);
   const { pathname } = useLocation();
   useEffect(() => setMenuOpen(false), [pathname]);
-  // The navigation collapses behind the Menu button when its items would not fit: the Administrator has eight, the Payroll Officer seven, the Employee four.
+  // The navigation collapses behind the Menu button when its items would not fit: the Administrator has nine, the Payroll Officer eight, the Employee five.
   const role = user?.role;
-  const compact = useMediaQuery(`(width < ${role === 'ADMIN' ? 64 : role === 'PAYROLL_OFFICER' ? 52 : 40}rem)`);
+  const compact = useMediaQuery(`(width < ${role === 'ADMIN' ? 72 : role === 'PAYROLL_OFFICER' ? 60 : 46}rem)`);
   const closeMenu = useCallback(() => setMenuOpen(false), []);
   useCloseOnOtherOverlay('menu', closeMenu);
   useEffect(() => {
@@ -239,6 +246,7 @@ function Landing() {
 
 export function App() {
   return (
+    <Suspense fallback={<Loading label="Loading the page…" />}>
     <Routes>
       <Route path="/login" element={<LoginPage />} />
       <Route path="/signin/not-authorized" element={<SignInRefused kind="not-authorized" />} />
@@ -258,15 +266,18 @@ export function App() {
         <Route path="/payroll/:month/employees/:id" element={<OnlyFor roles={['ADMIN', 'PAYROLL_OFFICER']}><PayrollEmployeePage /></OnlyFor>} />
         <Route path="/company/payroll" element={<OnlyFor roles={['ADMIN']}><CompanyPayrollPage /></OnlyFor>} />
         <Route path="/payroll/:month/changes/:comparisonMonth" element={<OnlyFor roles={['ADMIN', 'PAYROLL_OFFICER']}><PayrollChangePage /></OnlyFor>} />
+        <Route path="/payroll/:month/review" element={<OnlyFor roles={['ADMIN', 'PAYROLL_OFFICER']}><PayrollReviewPage /></OnlyFor>} />
         <Route path="/payroll/:month" element={<OnlyFor roles={['ADMIN', 'PAYROLL_OFFICER']}><PayrollRunPage /></OnlyFor>} />
         <Route path="/payslips" element={<OnlyFor roles={['EMPLOYEE', 'PAYROLL_OFFICER']}><PayslipsPage /></OnlyFor>} />
         <Route path="/payslips/:runId/explanation" element={<OnlyFor roles={['EMPLOYEE', 'PAYROLL_OFFICER']}><PayslipExplanationPage /></OnlyFor>} />
         <Route path="/payslips/:runId/compare/:comparisonRunId" element={<OnlyFor roles={['EMPLOYEE', 'PAYROLL_OFFICER']}><PayslipChangePage /></OnlyFor>} />
+        <Route path="/calculator" element={<CalculatorPage />} />
         <Route path="/substitute-days" element={<SubstituteDaysPage />} />
         <Route path="/calendar" element={<OnlyFor roles={['ADMIN']}><CompanyCalendarPage /></OnlyFor>} />
         <Route path="/allocations" element={<OnlyFor roles={['ADMIN']}><AllocationsPage /></OnlyFor>} />
         <Route path="*" element={<section className="state state-empty"><h1>Page not found</h1><p>The page you asked for does not exist or has moved.</p><Link to="/" className="button">Go to my home page</Link></section>} />
       </Route>
     </Routes>
+    </Suspense>
   );
 }
