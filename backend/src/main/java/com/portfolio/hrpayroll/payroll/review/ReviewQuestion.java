@@ -93,7 +93,7 @@ record ReviewQuestion(List<Concept> tokens, List<UUID> named, Set<UUID> ambiguou
             "against", "compare", "bulan");
     private static final Set<String> MALAY_MARKERS = Set.of("kenapa", "mengapa", "siapa", "berapa", "bagaimana", "tunjukkan", "gaji",
             "potongan", "pekerja", "bulan", "semakan", "cuti", "pula", "adakah", "perbezaan", "berbanding", "sebelumnya", "jumlah",
-            "bukti", "jelaskan", "lebih", "apa");
+            "bukti", "jelaskan", "lebih", "apa", "minggu");
 
     static ReviewQuestion read(String question, List<Person> people, int year) {
         String lower = question.toLowerCase(Locale.ROOT).replace('’', '\'');
@@ -249,7 +249,8 @@ record ReviewQuestion(List<Concept> tokens, List<UUID> named, Set<UUID> ambiguou
             String raw = m.group();
             if (sentenceStart || raw.length() < 3 || !Character.isUpperCase(raw.charAt(0)) || !Character.isLowerCase(raw.charAt(1))) continue;
             String word = raw.toLowerCase(Locale.ROOT).replace('’', '\'').replaceAll("'s$", "");
-            if (known.contains(word) || ReviewVocabulary.FILLER.contains(word) || monthIndex(word) > 0 || inAnyPhrase(word)) continue;
+            // "Minggu" is Sunday or a week, never a name.
+            if (word.equals("minggu") || known.contains(word) || ReviewVocabulary.FILLER.contains(word) || monthIndex(word) > 0 || inAnyPhrase(word)) continue;
             return true;
         }
         return false;

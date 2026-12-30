@@ -851,7 +851,7 @@ export interface ReviewOptions {
   suggestions: { en: string[]; ms: string[] };
 }
 export interface ReviewMemory {
-  comparisonKind: ReviewComparisonKind;
+  comparisonKind: ReviewComparisonKind | null; // null: the conversation has a revision but nothing to compare it with
   baseMonth: string | null;
   baseRevisionNo: number | null;
   selectedRevisionNo: number | null;
