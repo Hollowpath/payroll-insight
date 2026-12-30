@@ -1,7 +1,14 @@
 @layer components {
   .review-page { overflow-wrap: anywhere; }
-  .review-scope { display: grid; gap: 0 var(--space-5); grid-template-columns: repeat(auto-fit, minmax(min(16rem, 100%), 1fr)); }
+  /* A closed select cannot wrap its text, so the comparison gets the widest field. */
+  .review-scope { display: flex; flex-wrap: wrap; gap: 0 var(--space-5); }
+  .review-scope > .field { flex: 1 1 21rem; }
+  .review-scope > .field:has(#review-compare) { flex: 2 1 min(29rem, 100%); }
+  .review-scope > .field:has(.segmented) { flex: 0 1 auto; }
   .review-scope select { max-width: 100%; }
+  /* The field is a column that stretches its children: the toggle stays as wide as its two buttons. Below 40rem it fills the row instead. */
+  @media (min-width: 40.01rem) { .review-scope .segmented { align-self: flex-start; } }
+  @media (max-width: 40rem) { .review-scope > .field:has(.segmented) { flex-basis: 100%; } }
   .review-label { font-weight: 600; }
   .review-page textarea { max-width: 40rem; min-height: 5.5rem; resize: vertical; }
   .review-suggestions { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--space-2); }
@@ -14,4 +21,12 @@
   .review-finding-title { margin: 0 0 var(--space-1); font-size: 1rem; text-transform: none; letter-spacing: 0; color: var(--ink); }
   .review-evidence { list-style: none; padding: 0; }
   .review-asked { margin-top: var(--space-4); }
+  /* The page breaks anywhere for long identifiers; in a table that lets a column shrink to a few letters and split words. A wide table scrolls instead. */
+  .review-page .table { overflow-wrap: break-word; }
+  .review-page .table thead th.num { white-space: normal; }
+  /* "Dalam kedua-duanya" would otherwise break at its hyphen. */
+  @media (min-width: 40.01rem) { .review-page .table td:nth-child(2) { white-space: nowrap; } }
+  /* A closed select cannot wrap: end a long option with an ellipsis, and write it out below only where it can be cut. */
+  .review-scope select { text-overflow: ellipsis; }
+  @media (min-width: 40.01rem) { .review-scope #review-compare-full { display: none; } }
 }

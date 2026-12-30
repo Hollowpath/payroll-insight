@@ -47,14 +47,15 @@ export function Loading({ label = 'Loading…' }: { label?: string }) {
   );
 }
 
-export function ErrorState({ error, onRetry }: { error: unknown; onRetry?: () => void }) {
-  const message = error instanceof ApiError ? error.message : 'Something went wrong.';
+/** `words` is for a screen in another language; an {@link ApiError}'s own message is English and is marked as such there. */
+export function ErrorState({ error, onRetry, words }: { error: unknown; onRetry?: () => void; words?: { retry: string; fallback: string } }) {
+  const message = error instanceof ApiError ? error.message : words?.fallback ?? 'Something went wrong.';
   return (
     <div role="alert" className="state state-error">
-      <p>{message}</p>
+      <p lang={words && error instanceof ApiError ? 'en' : undefined}>{message}</p>
       {onRetry && (
         <button type="button" className="button" onClick={onRetry}>
-          Try again
+          {words?.retry ?? 'Try again'}
         </button>
       )}
     </div>
@@ -240,7 +241,10 @@ export function Dialog({ title, onClose, children, role = 'dialog', describedBy 
  * keyboard-reachable, named region (arrow keys scroll it) and show a hint plus edge shadows, so a table that fits adds no tab stop and no hint.
  * The name is the table's own (aria-label, aria-labelledby or caption).
  */
-export function TableRegion({ children }: { children: ReactNode }) {
+export function TableRegion({ children, words }: {
+  children: ReactNode;
+  words?: { name: string; scrolls: string; hint: string };
+}) {
   const box = useRef<HTMLDivElement>(null);
   const hintId = useId();
   const [name, setName] = useState<string | null>(null);   // set only while the table overflows
@@ -254,7 +258,7 @@ export function TableRegion({ children }: { children: ReactNode }) {
       const text = table?.getAttribute('aria-label') ?? (labelledBy ? document.getElementById(labelledBy)?.textContent : null) ?? table?.querySelector('caption')?.textContent;
       // a table with no name of its own is named after the heading above it
       const heading = [...document.querySelectorAll('h1, h2, h3')].filter((h) => h.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING).pop()?.textContent;
-      setName(text?.trim() || heading?.trim() || 'Table');
+      setName(text?.trim() || heading?.trim() || '');
     };
     measure();
     if (typeof ResizeObserver === 'undefined') return undefined;
@@ -269,11 +273,11 @@ export function TableRegion({ children }: { children: ReactNode }) {
       <div
         ref={box}
         className="table-scroll"
-        {...(overflowing ? { role: 'region', 'aria-label': `${name}, scrolls sideways`, 'aria-describedby': hintId, tabIndex: 0 } : {})}
+        {...(overflowing ? { role: 'region', 'aria-label': `${name || (words?.name ?? 'Table')}, ${words?.scrolls ?? 'scrolls sideways'}`, 'aria-describedby': hintId, tabIndex: 0 } : {})}
       >
         {children}
       </div>
-      {overflowing && <p id={hintId} className="scroll-hint">This table is wider than the screen. Scroll sideways, or focus it and use the arrow keys, to see every column.</p>}
+      {overflowing && <p id={hintId} className="scroll-hint">{words?.hint ?? 'This table is wider than the screen. Scroll sideways, or focus it and use the arrow keys, to see every column.'}</p>}
     </div>
   );
 }

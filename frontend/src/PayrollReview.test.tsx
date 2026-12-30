@@ -237,7 +237,8 @@ describe('AI Payroll Review', () => {
   const three = () => options({ displayedRevisionNo: 3, revisionNos: [1, 2, 3] });
   const revisionPair = (selected: number, base: number) =>
     memory({ comparisonKind: 'REVISION', baseMonth: '2026-02', baseRevisionNo: base, selectedRevisionNo: selected });
-  const controls = () => [(screen.getByLabelText('Revision') as HTMLSelectElement).value, (screen.getByLabelText('Compare with') as HTMLSelectElement).value];
+  const controls = () => [screen.getByLabelText(/^(Revision|Semakan)$/) as HTMLSelectElement, screen.getByLabelText(/^(Compare with|Bandingkan dengan)$/) as HTMLSelectElement]
+    .map((s) => s.value);
 
   it('shows the pair the answer actually compared and repeats it on the next turn', async () => {
     const calls = routes(() => ok(answer({ context: revisionPair(2, 1) })), admin, three());
@@ -355,12 +356,12 @@ describe('AI Payroll Review', () => {
   });
   const WEEK = {
     en: {
-      toggle: 'English', about: 'About:', question: 'What about overtime last week?', reply: '10 February', badge: 'Needs clarification', comparedWith: 'Comparison:',
+      toggle: 'English', box: 'Your question', compare: 'Compare with', revision: 'Revision', earlier: 'Earlier in this investigation', about: 'About:', question: 'What about overtime last week?', reply: '10 February', badge: 'Needs clarification', comparedWith: 'Comparison:',
       ask: 'I can check one day at a time, not a week or several days. Which work date? Write the day and month.',
       day: 'Synthetic Alpha had no approved overtime on 10 February 2026.',
     },
     ms: {
-      toggle: 'Bahasa Melayu', about: 'Mengenai:', question: 'Bagaimana dengan kerja lebih masa minggu lepas?', reply: '10 Februari', badge: 'Perlu penjelasan', comparedWith: 'Perbandingan:',
+      toggle: 'Bahasa Melayu', box: 'Soalan anda', compare: 'Bandingkan dengan', revision: 'Semakan', earlier: 'Terdahulu dalam siasatan ini', about: 'Mengenai:', question: 'Bagaimana dengan kerja lebih masa minggu lepas?', reply: '10 Februari', badge: 'Perlu penjelasan', comparedWith: 'Perbandingan:',
       ask: 'Saya hanya boleh menyemak satu hari pada satu masa, bukan seminggu atau beberapa hari. Tarikh kerja yang mana? Tulis hari dan bulan.',
       day: 'Synthetic Alpha tiada kerja lebih masa yang diluluskan pada 10 Februari 2026.',
     },
@@ -407,18 +408,18 @@ describe('AI Payroll Review', () => {
     const user = await openReview();
     await ready();
     await user.click(screen.getByRole('button', { name: t.toggle }));
-    await user.selectOptions(screen.getByLabelText('Compare with'), '1');
-    await user.type(screen.getByLabelText('Your question'), `${t.question}{Enter}`);
+    await user.selectOptions(screen.getByLabelText(t.compare), '1');
+    await user.type(screen.getByLabelText(t.box), `${t.question}{Enter}`);
     expectAbout(await expectDateRequest(language), language, null);
     expect(sent(calls, 0)).toEqual({ question: t.question, language, revisionNo: 3, compare: { kind: 'REVISION', revisionNo: 1 }, context: null });
     expect(controls()).toEqual(['3', '1']);
 
-    await user.type(screen.getByLabelText('Your question'), `${t.reply}{Enter}`);
+    await user.type(screen.getByLabelText(t.box), `${t.reply}{Enter}`);
     expect(await headline(t.day)).toHaveFocus();
     expectAbout(await latestArticle(t.day), language, null);
     expect(sent(calls, 1)).toEqual({ question: t.reply, language, revisionNo: 3, compare: null, context: pair });
     expect(controls()).toEqual(['3', '1']);
-    const earlier = screen.getByRole('heading', { name: 'Earlier in this investigation' }).closest('section')!;
+    const earlier = screen.getByRole('heading', { name: t.earlier }).closest('section')!;
     expect(within(earlier).getByText(t.ask)).toBeInTheDocument();
   });
 
@@ -434,17 +435,17 @@ describe('AI Payroll Review', () => {
     const user = await openReview();
     await ready();
     await user.click(screen.getByRole('button', { name: t.toggle }));
-    await user.type(screen.getByLabelText('Your question'), 'Compare revision 2 with revision 1{Enter}');
+    await user.type(screen.getByLabelText(t.box), 'Compare revision 2 with revision 1{Enter}');
     await headline();
-    await user.type(screen.getByLabelText('Your question'), `${t.question}{Enter}`);
+    await user.type(screen.getByLabelText(t.box), `${t.question}{Enter}`);
     expectAbout(await expectDateRequest(language), language, ALPHA_FOCUS);
     expect(controls()).toEqual(['2', '1']);
-    await user.type(screen.getByLabelText('Your question'), `${t.reply}{Enter}`);
+    await user.type(screen.getByLabelText(t.box), `${t.reply}{Enter}`);
     expectAbout(await latestArticle(t.day), language, ALPHA_FOCUS);
     expect(sent(calls, 2)).toEqual({ question: t.reply, language, revisionNo: 2, compare: null, context: pair });
     expect(controls()).toEqual(['2', '1']);
     // The turn after the day answer still carries the same pair and employee.
-    await user.type(screen.getByLabelText('Your question'), 'Next{Enter}');
+    await user.type(screen.getByLabelText(t.box), 'Next{Enter}');
     await waitFor(() => expect(only(calls, POST)).toHaveLength(4));
     expect(sent(calls, 3)).toMatchObject({ revisionNo: 2, compare: null, context: pair });
   });
@@ -459,11 +460,11 @@ describe('AI Payroll Review', () => {
     const user = await openReview();
     await ready();
     await user.click(screen.getByRole('button', { name: t.toggle }));
-    await user.type(screen.getByLabelText('Your question'), `${t.question}{Enter}`);
+    await user.type(screen.getByLabelText(t.box), `${t.question}{Enter}`);
     expectAbout(await expectDateRequest(language), language, null);
     expect(controls()).toEqual(['1', 'default']);
-    expect(screen.getByLabelText('Compare with')).toBeDisabled();
-    await user.type(screen.getByLabelText('Your question'), `${t.reply}{Enter}`);
+    expect(screen.getByLabelText(t.compare)).toBeDisabled();
+    await user.type(screen.getByLabelText(t.box), `${t.reply}{Enter}`);
     await headline(t.day);
     expect(sent(calls, 1)).toEqual({ question: t.reply, language, revisionNo: 1, compare: null, context: none });
   });
@@ -484,7 +485,7 @@ describe('AI Payroll Review', () => {
     const user = await openReview();
     await ready();
     await user.click(screen.getByRole('button', { name: t.toggle }));
-    const askFor = async (text: string) => user.type(screen.getByLabelText('Your question'), `${text}{Enter}`);
+    const askFor = async (text: string) => user.type(screen.getByLabelText(t.box), `${text}{Enter}`);
 
     await askFor(t.question);
     expectAbout(await expectDateRequest(language), language, ALPHA_FOCUS);
@@ -502,4 +503,160 @@ describe('AI Payroll Review', () => {
     expectAbout(await latestArticle(t.day), language, null);
     expect(sent(calls, 5).context).toEqual(pairFor(null));
   });
+
+  const inMalay = async (user: Awaited<ReturnType<typeof openReview>>) => {
+    await ready();
+    await user.click(screen.getByRole('button', { name: 'Bahasa Melayu' }));
+  };
+
+  it('labels the whole page in Malay when Malay is selected, and in English again when switched back', async () => {
+    routes(undefined, admin, three());
+    const user = await openReview();
+    await inMalay(user);
+    const h1 = screen.getByRole('heading', { level: 1, name: 'Semakan Gaji AI' });
+    expect(h1.closest('section')).toHaveAttribute('lang', 'ms');
+    expect(screen.getByRole('link', { name: /Kembali ke larian Februari 2026/ })).toBeInTheDocument();
+    expect(screen.getByText(/Baca sahaja/)).toBeInTheDocument();
+    for (const name of ['Perkara yang disiasat', 'Tanya tentang larian ini']) expect(screen.getByRole('heading', { name })).toBeInTheDocument();
+    expect(screen.getByText(/Status larian:/)).toHaveTextContent('Februari 2026 · Status larian: Draf');
+    expect([...(screen.getByLabelText('Semakan') as HTMLSelectElement).options].map((o) => o.text))
+      .toEqual(['Semakan 1', 'Semakan 2', 'Semakan 3 (di halaman larian)']);
+    expect([...(screen.getByLabelText('Bandingkan dengan') as HTMLSelectElement).options].map((o) => o.text))
+      .toEqual(['Bulan Dibayar sebelumnya: Januari 2026, semakan 3', 'Semakan 1 bagi bulan ini', 'Semakan 2 bagi bulan ini']);
+    expect(screen.getByRole('group', { name: 'Bahasa jawapan' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'English' })).toHaveAttribute('lang', 'en');
+    expect(screen.getByRole('list', { name: 'Soalan cadangan' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Soalan anda')).toHaveAccessibleDescription('Enter untuk menghantar, Shift+Enter untuk baris baharu. 0/500 aksara.');
+    expect(screen.getByRole('button', { name: 'Tanya' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'English' }));
+    expect(screen.getByRole('heading', { level: 1, name: 'AI Payroll Review' }).closest('section')).toHaveAttribute('lang', 'en');
+    expect(screen.getByLabelText('Your question')).toBeInTheDocument();
+  });
+
+  it('says in Malay that there is nothing to compare with', async () => {
+    routes(undefined, admin, options({ previousPaid: null, displayedRevisionNo: 1, revisionNos: [1] }));
+    const user = await openReview();
+    await inMalay(user);
+    expect(screen.getByText(/Tiada perbandingan tersedia/)).toBeInTheDocument();
+    expect(screen.getByLabelText('Bandingkan dengan')).toHaveDisplayValue('Tiada bulan Dibayar sebelumnya');
+  });
+
+  it('keeps the transcript, progress, cancel and retry labels in Malay, with English server errors marked as English', async () => {
+    const slow = held();
+    let n = 0;
+    routes(() => {
+      n += 1;
+      if (n === 1) return slow.promise;
+      if (n === 2) return { status: 500, body: { title: 'Error', detail: 'The review could not be prepared.' } };
+      return ok(answer({ language: 'ms' }));
+    });
+    const user = await openReview();
+    await inMalay(user);
+    await user.type(screen.getByLabelText('Soalan anda'), 'Apa berubah?{Enter}');
+    expect(await screen.findByText('Sedang menyiasat: Apa berubah?')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Batal' }));
+    expect(screen.getByText('Permintaan dibatalkan.')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Tanya' }));
+    expect(await screen.findByText('The review could not be prepared.')).toHaveAttribute('lang', 'en');
+    await user.click(screen.getByRole('button', { name: 'Cuba lagi' }));
+    await headline();
+    expect(screen.getByText(/Anda bertanya:/)).toHaveTextContent('Anda bertanya: Apa berubah?');
+    await user.click(screen.getByRole('button', { name: 'Mengapa gaji bersih berubah?' }));
+    expect(await screen.findByRole('heading', { name: 'Terdahulu dalam siasatan ini' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Mulakan siasatan baharu' }));
+    expect(screen.queryByRole('article')).not.toBeInTheDocument();
+  });
+
+  it('translates the hint of a table that is wider than the screen', async () => {
+    const width = vi.spyOn(Element.prototype, 'scrollWidth', 'get').mockReturnValue(900);
+    routes(() => ok(answer({ language: 'ms' })));
+    const user = await openReview();
+    await inMalay(user);
+    await user.click(screen.getByRole('button', { name: 'Mengapa gaji bersih berubah?' }));
+    expect(await screen.findByRole('region', { name: 'Siapa yang menyumbang, boleh ditatal ke sisi' })).toHaveAccessibleDescription(/Jadual ini lebih lebar/);
+    width.mockRestore();
+  });
+
+  const COMPARISON = 'Revision 2 compared with revision 1';
+  const clarifying = () => answer({
+    status: 'NEEDS_CLARIFICATION', headline: 'Which first?', comparison: null, reconciliation: null, contributors: [], findings: [], unavailable: [], followUps: [],
+    clarification: { question: 'Which first?', choices: [{ label: COMPARISON, question: 'Why did net pay change?', context: revisionPair(2, 1) }] },
+  });
+
+  it('shows the choice that was selected in the transcript, while sending that choice\'s own question', async () => {
+    let n = 0;
+    const calls = routes(() => ok(++n === 1 ? clarifying() : answer({ headline: `Answer ${n}` })), admin, three());
+    const user = await openReview();
+    await user.type(await ready(), 'What changed?{Enter}');
+    await user.click(await screen.findByRole('button', { name: COMPARISON }));
+    await headline('Answer 2');
+    expect(sent(calls, 1)).toEqual({ question: 'Why did net pay change?', language: 'en', revisionNo: 2, compare: null, context: revisionPair(2, 1) });
+    expect(screen.getByText(/You asked:/)).toHaveTextContent(`You asked: ${COMPARISON}`);
+    await user.click(screen.getByRole('button', { name: 'Show deductions' }));
+    await headline('Answer 3');
+    const earlier = screen.getByRole('heading', { name: 'Earlier in this investigation' }).closest('section')!;
+    expect(within(earlier).getByText(COMPARISON, { selector: 'summary *' })).toBeInTheDocument();
+  });
+
+  it('shows a follow-up button\'s label when it differs from the question it sends', async () => {
+    const calls = routes();
+    const user = await openReview();
+    await user.click(await screen.findByRole('button', { name: 'Why did net pay change?' }));
+    await user.click(await screen.findByRole('button', { name: 'Show deductions' }));
+    await waitFor(() => expect(screen.getByText(/You asked:/)).toHaveTextContent('You asked: Show deductions'));
+    expect(sent(calls, 1).question).toBe('What happened to deductions?');
+  });
+
+  it('keeps the chosen label through cancel and retry, resends the same request, and puts nothing untyped in the box', async () => {
+    const slow = held();
+    let n = 0;
+    const calls = routes(() => {
+      n += 1;
+      if (n === 1) return ok(clarifying());
+      if (n === 2) return slow.promise;
+      if (n === 3) return { status: 500, body: { title: 'Error', detail: 'Failed.' } };
+      return ok(answer());
+    }, admin, three());
+    const user = await openReview();
+    await user.type(await ready(), 'What changed?{Enter}');
+    await user.click(await screen.findByRole('button', { name: COMPARISON }));
+    expect(await screen.findByText(`Investigating: ${COMPARISON}`)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.getByLabelText('Your question')).toHaveValue('');
+    await user.click(screen.getByRole('button', { name: COMPARISON }));
+    await user.click(await screen.findByRole('button', { name: 'Try again' }));
+    await headline();
+    expect(sent(calls, 3)).toEqual(sent(calls, 2));
+    expect(screen.getByText(/You asked:/)).toHaveTextContent(`You asked: ${COMPARISON}`);
+  });
+
+  /** A closed select cuts a long option off on a narrow screen, so the selected one is also written out under it. */
+  it('writes out the selected comparison in full under the select, in the page language, as its description', async () => {
+    routes(undefined, admin, three());
+    const user = await openReview();
+    await ready();
+    const select = screen.getByLabelText('Compare with');
+    expect(select).toHaveAttribute('id', 'review-compare');
+    const full = () => document.getElementById(select.getAttribute('aria-describedby') ?? '');
+    expect(select).toHaveAccessibleDescription('Previous Paid month: January 2026, revision 3');
+    expect(full()?.tagName).toBe('SMALL');
+    await user.selectOptions(select, '2');
+    expect(select).toHaveAccessibleDescription('Revision 2 of this month');
+    await user.click(screen.getByRole('button', { name: 'Bahasa Melayu' }));
+    expect(select).toHaveAccessibleDescription('Semakan 2 bagi bulan ini');
+    await user.selectOptions(select, 'default');
+    expect(select).toHaveAccessibleDescription('Bulan Dibayar sebelumnya: Januari 2026, semakan 3');
+  });
+
+  it('writes out a named month comparison and the lack of any comparison under the select', async () => {
+    routes(() => ok(answer({ context: memory({ comparisonKind: 'MONTH', baseMonth: '2026-03', baseRevisionNo: 1, selectedRevisionNo: 2 }) })),
+      admin, options({ previousPaid: null }));
+    const user = await openReview();
+    await ready();
+    expect(screen.getByLabelText('Compare with')).toHaveAccessibleDescription('No previous Paid month');
+    await user.type(screen.getByLabelText('Your question'), 'Compare with March{Enter}');
+    await headline();
+    expect(screen.getByLabelText('Compare with')).toHaveAccessibleDescription('March 2026, revision 1');
+  });
 });
+
