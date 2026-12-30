@@ -20,7 +20,7 @@ The offset is fixed once, at startup, and then advances with real time. It must 
 Past that date, the same method can reach later 2026 months, but this walkthrough and its expected figures were not validated for them: choose two consecutive months, keep the submission-window rule (the final scheduled working day from 18:00, closing at the start of the next month), and expect different totals. The 2026 profile is the only supported year, so no offset can reach 2027 payroll.
 
 ## 2. Start the backend with the demo settings and a business clock on 30 January 2026
-January's submission window opens at 18:00 Asia/Kuala_Lumpur on the final scheduled working day (Friday 30 January) and closes five hours later, so start the clock at 19:00 that day and work through January promptly. The offset is the number of seconds between that moment and now, written as a negative ISO-8601 duration.
+January's submission window opens at 18:00 Asia/Kuala_Lumpur on the final scheduled working day (Friday 30 January) and the payment window closes at 00:00 on 1 February, the start of the next month. Start the clock at 19:00 that day, which leaves 29 hours to take January to Paid. The offset is the number of seconds between that moment and now, written as a negative ISO-8601 duration.
 
 ```bash
 set -a; . ./.env; set +a
@@ -49,7 +49,7 @@ Start the frontend as in getting-started.md step 6. The base accounts are in `.l
 4. **Officer:** **Submit for approval.** **Admin:** **Approve** revision 1, then **Record payment** with actual payment date `2026-01-30`. January is Paid.
 
 ## 4. Move the clock to 27 February 2026 and take February to Paid
-1. Stop the backend and start it again with the same settings, using `-d '2026-02-27T19:00:00+08:00'` in the offset calculation. The database keeps everything, and the banner now says 2026-02-27.
+1. Stop the backend and start it again with the same settings, using `-d '2026-02-27T19:00:00+08:00'` in the offset calculation (February's window opens at 18:00 that day and closes at 00:00 on 1 March). The database keeps everything, and the banner now says 2026-02-27.
 2. **Admin:** open *Employees* → Synthetic Employee A → add a salary of RM 3,900.00 effective `2026-02-01` with a reason, **before** calculating (January's saved figures keep the earlier salary).
 3. Repeat steps 2 to 4 above for `2026-02` with intended and actual payment date `2026-02-27`.
 
