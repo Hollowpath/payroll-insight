@@ -77,7 +77,7 @@ class ReviewDayTargetsTest {
                 "Bandingkan semakan 2 dengan 1. Bagaimana dengan kerja lebih masa pada 10 Februari?"}) {
             ReviewAnswer a = ask(q, null);
             assertThat(a.status()).as(q).isEqualTo("NEEDS_CLARIFICATION");
-            assertThat(revisionPairs(a)).as(q).containsExactly("2 vs 1");
+            assertThat(revisionPairs(a)).as(q).containsExactly("2 vs 1", "2 vs 1");
             Choice choice = a.clarification().choices().get(0);
             ReviewAnswer chosen = ask(choice.question(), choice.context());
             assertThat(chosen.comparison().selected().revisionNo()).as(q).isEqualTo(2);

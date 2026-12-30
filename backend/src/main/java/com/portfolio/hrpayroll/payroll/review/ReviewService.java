@@ -815,23 +815,35 @@ class ReviewService {
         if (dates.week() && (dates.days().isEmpty() || dates.range())) {
             return week(request, q, memory, runs, run, revisions, selectedRevision, selected, active, ms);
         }
-        if (dates.range() || dates.days().size() != 1) {
+        boolean compares = namesComparison(q, run);
+        // A choice cannot carry somebody who cannot be told apart, so it would answer for everyone.
+        boolean unclear = q.unknownPerson() || !q.ambiguous().isEmpty();
+        if (dates.range() || dates.days().size() != 1 || compares && unclear) {
             String ask = dates.days().isEmpty() && !dates.range()
                     ? (ms ? "Tarikh yang mana? Tulis hari dan bulan." : "Which date? Write the day and month.")
                     : (ms ? "Saya boleh menyemak satu tarikh pada satu masa. Tarikh yang mana?" : "I can check one date at a time. Which date?");
             // With nothing to compare with, the dates are still offered: the revision and the employee stay.
             Pair held = pair != null ? pair : new Pair(null, null, null, selectedNo);
-            // A choice cannot carry somebody who cannot be told apart, so it would answer for everyone.
-            boolean who = dates.days().size() > 1 && (q.unknownPerson() || !q.ambiguous().isEmpty());
+            boolean who = unclear && (compares || dates.days().size() > 1);
             if (who) {
                 ask = ms ? "Saya tidak dapat mengenal pasti pekerja itu. Pekerja yang mana, dan tarikh yang mana? Namakan seorang dan satu tarikh."
                         : "I cannot tell who you mean. Which employee, and which date? Name one employee and one date.";
             }
-            List<Choice> choices = who || dates.days().size() < 2 ? List.of() : dates.days().stream().limit(4)
-                    .map(d -> new Choice(d.toString(), dayQuestion(d, aboutMoney(q), ms), keep(held, memory))).toList();
+            List<LocalDate> offered = who || dates.range() || dates.days().size() < 2 ? List.of() : dates.days().stream().limit(4).toList();
+            // A comparison the question names goes through the same target checks as any other: it is never dropped.
+            Resolved named = compares ? resolve(q, memory, request.compare(), runs, run, revisions, selectedRevision, selected, ms) : null;
+            if (named != null && !offered.isEmpty()) {
+                throw stop(dayOrComparison(q, memory, run, named, offered, held, ms));
+            }
+            // Without a date to choose, the reply is only a date, so the named pair has to travel with the prompt.
+            if (named != null) held = named.pair();
+            Pair keptPair = held;
+            List<Choice> choices = offered.stream()
+                    .map(d -> new Choice(d.toString(), dayQuestion(d, aboutMoney(q), ms), keep(keptPair, memory))).toList();
             ReviewAnswer which = early("NEEDS_CLARIFICATION", "OFFLINE", MODE_OFFLINE, ms, ask,
                     choices.isEmpty() ? null : new Clarification(ask, choices), List.of());
-            throw stop(besideTheEmployee(which, q, memory, held, active, selected, ms));
+            Side other = named != null ? named.base() : active == null ? selected : data.load(active.run(), active.revision());
+            throw stop(besideTheEmployee(which, q, memory, held, other, named != null ? named.selected() : selected, named != null, ms));
         }
         LocalDate date = dates.days().get(0);
         YearMonth month = YearMonth.from(date);
@@ -841,9 +853,9 @@ class ReviewService {
         }
         // A conversation without a comparison still has a revision and, once chosen, an employee.
         Pair kept = pair != null ? pair : new Pair(null, null, null, selectedNo);
-        if (namesComparison(q, run)) {
+        if (compares) {
             Resolved named = resolve(q, memory, request.compare(), runs, run, revisions, selectedRevision, selected, ms);
-            throw stop(dayOrComparison(q, memory, run, named, date, pair != null ? pair : kept, ms));
+            throw stop(dayOrComparison(q, memory, run, named, List.of(date), kept, ms));
         }
 
         // Which saved revisions hold that date: those of the pair that are in its month, else that month's displayed one.
@@ -966,18 +978,24 @@ class ReviewService {
     }
 
     /**
-     * "Which date?" keeps and names the employee the reply will be about: the one the question names, else the conversation's.
-     * A question about everyone, or about somebody who cannot be told apart, keeps nobody.
+     * The employee a date prompt or choice is about: the one the question names, else the conversation's. A question about
+     * everyone, or about somebody who cannot be told apart, keeps nobody.
      */
-    private ReviewAnswer besideTheEmployee(ReviewAnswer a, ReviewQuestion q, Memory memory, Pair pair, Active active, Side selected,
-                                           boolean ms) {
-        UUID remembered = memory == null ? null : memory.focus();
-        boolean nobody = aboutEveryone(q) || q.unknownPerson() || !q.ambiguous().isEmpty() || q.has(Concept.OFFICER)
-                || q.named().size() > 1;
-        UUID officer = q.named().isEmpty() && q.has(Concept.OFFICER) ? data.officerEmployeeId().orElse(null) : null;
-        UUID id = officer != null ? officer : q.named().size() == 1 ? q.named().get(0) : nobody ? null : remembered;
-        if (id == null && remembered == null) return a;
-        Side base = active == null ? selected : data.load(active.run(), active.revision());
+    private UUID askedAbout(ReviewQuestion q, Memory memory) {
+        if (q.named().size() == 1) return q.named().get(0);
+        if (q.named().isEmpty() && q.has(Concept.OFFICER)) return data.officerEmployeeId().orElse(null);
+        boolean nobody = aboutEveryone(q) || q.unknownPerson() || !q.ambiguous().isEmpty() || q.named().size() > 1;
+        return nobody || memory == null ? null : memory.focus();
+    }
+
+    /**
+     * "Which date?" keeps and names the employee the reply will be about. {@code newPair} says that the question named the pair,
+     * so the prompt has to carry it even when there is nobody to keep.
+     */
+    private ReviewAnswer besideTheEmployee(ReviewAnswer a, ReviewQuestion q, Memory memory, Pair pair, Side base, Side selected,
+                                           boolean newPair, boolean ms) {
+        UUID id = askedAbout(q, memory);
+        if (!newPair && id == null && (memory == null || memory.focus() == null)) return a;
         ReviewAnalysis analysis = new ReviewAnalysis(base, selected, ms, true);
         if (id != null && analysis.delta(id) == null) id = null;
         ReviewMemory context = pair.memory(id, memory == null ? null : memory.intent(), memory == null ? List.of() : memory.topics());
@@ -1012,22 +1030,38 @@ class ReviewService {
                 List.of(), new Clarification(a.clarification().question(), choices), List.of(), a.context());
     }
 
-    /** A date and a comparison in one question are two questions: offer each exactly. */
-    private ReviewAnswer dayOrComparison(ReviewQuestion q, Memory memory, Run run, Resolved named, LocalDate date, Pair kept,
+    /**
+     * Dates and a comparison in one question are different questions: offer the comparison and each date exactly. A revision
+     * comparison is also where a day's records are read from, so the dates keep the two named revisions; a comparison of whole
+     * months is only offered, and the dates keep {@code held}, the pair of the conversation.
+     */
+    private ReviewAnswer dayOrComparison(ReviewQuestion q, Memory memory, Run run, Resolved named, List<LocalDate> dates, Pair held,
                                          boolean ms) {
-        String ask = ms ? "Itu menamakan satu tarikh dan juga satu perbandingan. Rekod sehari dan perbandingan bulanan ialah soalan yang berbeza. Yang mana dahulu?"
-                : "That names a date and a comparison. A day's records and a month comparison are different questions. Which first?";
-        UUID focus = q.named().size() == 1 ? q.named().get(0) : memory == null ? null : memory.focus();
+        String ask = dates.size() == 1
+                ? (ms ? "Itu menamakan satu tarikh dan juga satu perbandingan. Rekod sehari dan perbandingan bulanan ialah soalan yang berbeza. Yang mana dahulu?"
+                        : "That names a date and a comparison. A day's records and a month comparison are different questions. Which first?")
+                : (ms ? "Itu menamakan satu perbandingan dan lebih daripada satu tarikh. Saya boleh menyemak satu tarikh pada satu masa. Yang mana dahulu?"
+                        : "That names a comparison and more than one date. I can check one date at a time. Which first?");
         Pair pair = named.pair();
-        String label = pair.kind().equals("REVISION")
+        boolean revisions = pair.kind().equals("REVISION");
+        String label = revisions
                 ? (ms ? "Semakan " + pair.selectedRevisionNo() + " berbanding semakan " : "Revision " + pair.selectedRevisionNo() + " compared with revision ")
                 + pair.baseRevisionNo()
                 : (ms ? "Bandingkan sebulan penuh: " : "Compare whole months: ") + ReviewAnalysis.monthName(run.month(), ms)
                 + (ms ? " berbanding " : " with ") + ReviewAnalysis.monthName(pair.baseMonth(), ms);
-        List<Choice> choices = List.of(
-                new Choice(label, neutral(ms), pair.memory(focus, null, List.of())),
-                new Choice((ms ? "Rekod pada " : "The records for ") + date, dayQuestion(date, aboutMoney(q), ms), keep(kept, memory)));
-        return early("NEEDS_CLARIFICATION", "OFFLINE", MODE_OFFLINE, ms, ask, new Clarification(ask, choices), List.of());
+        ReviewAnalysis analysis = new ReviewAnalysis(named.base(), named.selected(), ms, true);
+        UUID asked = askedAbout(q, memory);
+        UUID focus = asked != null && analysis.delta(asked) != null ? asked : null;
+        ReviewMemory records = (revisions ? pair : held).memory(focus, memory == null ? null : memory.intent(),
+                memory == null ? List.of() : memory.topics());
+        List<Choice> choices = new ArrayList<>();
+        choices.add(new Choice(label, neutral(ms), pair.memory(focus, null, List.of())));
+        for (LocalDate d : dates) {
+            choices.add(new Choice((ms ? "Rekod pada " : "The records for ") + d, dayQuestion(d, aboutMoney(q), ms), records));
+        }
+        // A date typed instead of chosen keeps the same pair and employee as the date choices.
+        return withFocus(early("NEEDS_CLARIFICATION", "OFFLINE", MODE_OFFLINE, ms, ask, new Clarification(ask, choices), List.of(), records),
+                analysis, focus);
     }
 
     // ---- comparison targets

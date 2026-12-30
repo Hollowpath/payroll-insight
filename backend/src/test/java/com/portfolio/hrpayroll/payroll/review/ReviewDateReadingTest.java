@@ -1,5 +1,6 @@
 package com.portfolio.hrpayroll.payroll.review;
 
+import java.time.LocalDate;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.time.YearMonth;
@@ -263,6 +264,19 @@ class ReviewDateReadingTest {
                 "berapa bayaran kerja lebih masa hujung minggu'", "who is the recently added employee'", "why was the recently reopened run changed'",
                 "which employee joined recently'"}) {
             assertThat(ReviewDates.find(q, 2026).week()).as(q).isFalse();
+        }
+    }
+
+    @Test
+    void revisionNumbersAndDaysBesideEachOtherAreKeptApart() {
+        for (String q : new String[] {"revision 2 compared with 1 and 10 february'", "revision 2 compared to 1 and 10 february'",
+                "bandingkan semakan 2 berbanding 1 dan 10 februari'"}) {
+            assertThat(ReviewDates.find(q, 2026).days()).as(q).containsExactly(LocalDate.of(2026, 2, 10));
+        }
+        for (String q : new String[] {"for revision 2, 9 and 10 february'", "compare revision 2 with 1, 9 and 10 february'",
+                "compare revision 2 with 1 and 9 and 10 february'", "compare revisions 1 and 2 and 9 and 10 february'",
+                "bandingkan semakan 2 dengan 1, 9 dan 10 februari'"}) {
+            assertThat(ReviewDates.find(q, 2026).days()).as(q).containsExactlyInAnyOrder(LocalDate.of(2026, 2, 9), LocalDate.of(2026, 2, 10));
         }
     }
 }

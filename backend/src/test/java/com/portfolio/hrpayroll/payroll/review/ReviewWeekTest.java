@@ -591,4 +591,192 @@ class ReviewWeekTest {
         assertThat(a.clarification()).isNull();
         assertThat(a.headline()).contains("Which employee");
     }
+
+    // ---- a comparison and dates in one question
+
+    private static final String[][] MIXED = {
+            {"en", "Compare revision 2 with 1. Did Badrul work overtime on 9 and 10 February?"},
+            {"ms", "Bandingkan semakan 2 dengan 1. Adakah Badrul kerja lebih masa pada 9 dan 10 Februari?"}};
+
+    /** February at revision 3; Badrul's minutes say which revision and which day an answer read. */
+    private void februaryAtRevisionThree() {
+        List<Revision> all = List.of(new Revision(UUID.randomUUID(), 1), new Revision(UUID.randomUUID(), 2),
+                new Revision(UUID.randomUUID(), 3));
+        Run feb = new Run(UUID.randomUUID(), YearMonth.of(2026, 2), "DRAFT", null, all.get(2).id());
+        Revision january = new Revision(UUID.randomUUID(), 1);
+        Run jan = new Run(UUID.randomUUID(), YearMonth.of(2026, 1), "PAID", january.id(), january.id());
+        when(data.runs()).thenReturn(List.of(jan, feb));
+        when(data.revisions(jan.id())).thenReturn(List.of(january));
+        when(data.revisions(feb.id())).thenReturn(all);
+        Mockito.doAnswer(call -> {
+            Run run = call.getArgument(0);
+            int no = call.<Revision>getArgument(1).revisionNo();
+            Map<UUID, Employee> people = new LinkedHashMap<>();
+            people.put(first, new Employee(first, "EMP-0001", "Aina Test", true, List.of(), saved(run.month(), 30, 45)));
+            people.put(second, new Employee(second, "EMP-0002", "Badrul Test", true, List.of(), saved(run.month(), 60 + no, 90 + no)));
+            return new Side(run.month(), no, run.status(), people, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO);
+        }).when(data).load(any(), any());
+    }
+
+    private ReviewMemory revisionThreeWithOneAbout(String name) {
+        ReviewMemory m = ask("Why did " + name + "'s net pay change compared with revision 1?", null).context();
+        assertThat(m.selectedRevisionNo()).isEqualTo(3);
+        return m;
+    }
+
+    private static void assertTwoVersusOne(ReviewMemory c, UUID focus, String q) {
+        assertThat(c).as(q).isNotNull();
+        assertThat(c.comparisonKind()).as(q).isEqualTo("REVISION");
+        assertThat(c.selectedRevisionNo()).as(q).isEqualTo(2);
+        assertThat(c.baseRevisionNo()).as(q).isEqualTo(1);
+        assertThat(c.focusEmployeeId()).as(q).isEqualTo(focus == null ? null : focus.toString());
+    }
+
+    /** The comparison and each date are offered; every choice is 2 versus 1 about the same employee. */
+    private void offersTwoVersusOneAndBothDates(String language, String q, ReviewMemory before) {
+        ReviewAnswer which = ask("2026-02", language, q, before);
+        assertThat(which.status()).as(q + " -> " + which.headline()).isEqualTo("NEEDS_CLARIFICATION");
+        assertThat(which.language()).isEqualTo(language);
+        assertThat(which.comparison()).as(q).isNull();
+        assertThat(which.focus().employeeId()).as(q).isEqualTo(second.toString());
+        assertTwoVersusOne(which.context(), second, q);
+        assertThat(which.clarification()).as(q).isNotNull();
+        boolean ms = language.equals("ms");
+        assertThat(which.clarification().choices()).as(q).extracting(Choice::label).containsExactly(
+                ms ? "Semakan 2 berbanding semakan 1" : "Revision 2 compared with revision 1",
+                (ms ? "Rekod pada " : "The records for ") + "2026-02-09", (ms ? "Rekod pada " : "The records for ") + "2026-02-10");
+        which.clarification().choices().forEach(c -> assertTwoVersusOne(c.context(), second, c.label()));
+
+        Choice compare = which.clarification().choices().get(0);
+        ReviewAnswer compared = ask("2026-02", language, compare.question(), compare.context());
+        assertThat(compared.comparison().selected().revisionNo()).isEqualTo(2);
+        assertThat(compared.comparison().base().revisionNo()).isEqualTo(1);
+        assertThat(compared.focus().employeeId()).isEqualTo(second.toString());
+
+        for (int day = 9; day <= 10; day++) {
+            Choice c = which.clarification().choices().get(day - 8);
+            ReviewAnswer chosen = ask("2026-02", language, c.question(), c.context());
+            assertThat(chosen.status()).as(c.question() + " -> " + chosen.headline()).isEqualTo("ANSWERED");
+            int minutes = day == 9 ? 62 : 92;
+            assertThat(chosen.headline()).contains("Badrul Test, " + day + (ms ? " Februari 2026: " : " February 2026: ") + minutes);
+            String details = chosen.findings().stream().map(f -> f.detail()).collect(java.util.stream.Collectors.joining());
+            assertThat(details).contains(ms ? "(semakan 2" : "(revision 2", ms ? "(semakan 1" : "(revision 1")
+                    .doesNotContain(ms ? "(semakan 3" : "(revision 3");
+            assertThat(chosen.focus().employeeId()).isEqualTo(second.toString());
+            assertTwoVersusOne(chosen.context(), second, c.question());
+
+            ReviewAnswer after = ask("2026-02", language,
+                    ms ? "Kenapa gaji bersih pekerja itu berubah?" : "Why did that employee's net pay change?", chosen.context());
+            assertThat(after.comparison().selected().revisionNo()).isEqualTo(2);
+            assertThat(after.comparison().base().revisionNo()).isEqualTo(1);
+            assertThat(after.focus().employeeId()).isEqualTo(second.toString());
+        }
+    }
+
+    @Test
+    void twoDatesKeepTheNamedRevisionsAndEmployee() {
+        februaryAtRevisionThree();
+        ReviewMemory badrul = revisionThreeWithOneAbout("Badrul");
+        ReviewMemory aina = revisionThreeWithOneAbout("Aina");
+        for (String[] a : MIXED) {
+            offersTwoVersusOneAndBothDates(a[0], a[1], null);
+            offersTwoVersusOneAndBothDates(a[0], a[1], badrul);
+            offersTwoVersusOneAndBothDates(a[0], a[1], aina);
+        }
+        offersTwoVersusOneAndBothDates("en", "Compare revision 2 with 1. Was there overtime on 9 and 10 February?", badrul);
+        offersTwoVersusOneAndBothDates("ms", "Bandingkan semakan 2 dengan 1. Ada kerja lebih masa pada 9 dan 10 Februari?", badrul);
+    }
+
+    @Test
+    void oneDateOffersTheSameNamedRevisionsAndEmployee() {
+        februaryAtRevisionThree();
+        for (ReviewMemory before : new ReviewMemory[] {null, revisionThreeWithOneAbout("Aina")}) {
+            ReviewAnswer which = ask("Compare revision 2 with 1. Did Badrul work overtime on 10 February?", before);
+            assertThat(which.clarification().choices()).hasSize(2);
+            which.clarification().choices().forEach(c -> assertTwoVersusOne(c.context(), second, c.label()));
+            assertTwoVersusOne(which.context(), second, "one date");
+            Choice records = which.clarification().choices().get(1);
+            assertThat(ask(records.question(), records.context()).headline()).contains("Badrul Test, 10 February 2026: 92");
+        }
+    }
+
+    @Test
+    void aDatePromptWithoutChoicesKeepsTheNamedRevisionsForTheReply() {
+        februaryAtRevisionThree();
+        ReviewMemory before = revisionThreeWithOneAbout("Badrul");
+        for (String q : new String[] {"Compare revision 2 with 1. Did Badrul work overtime yesterday?",
+                "Compare revision 2 with 1. Did Badrul work overtime from 9 to 10 February?",
+                "Compare revision 2 with 1. Did Badrul work overtime last week?",
+                "Compare revision 2 with 1. Has Badrul had any overtime recently?",
+                "Bandingkan semakan 2 dengan 1. Adakah Badrul kerja lebih masa minggu lepas?"}) {
+            for (ReviewMemory context : new ReviewMemory[] {null, before}) {
+                ReviewAnswer prompt = ask(q, context);
+                assertThat(prompt.status()).as(q).isEqualTo("NEEDS_CLARIFICATION");
+                assertThat(prompt.comparison()).as(q).isNull();
+                assertTwoVersusOne(prompt.context(), second, q);
+                ReviewAnswer day = ask("10 February", prompt.context());
+                assertThat(day.headline()).as(q).contains("Badrul Test, 10 February 2026: 92");
+                assertTwoVersusOne(day.context(), second, q);
+            }
+        }
+    }
+
+    @Test
+    void aComparisonThatIsNotThereIsReportedWithDates() {
+        februaryAtRevisionThree();
+        ReviewMemory before = revisionThreeWithOneAbout("Badrul");
+        for (String q : new String[] {"Compare revision 7 with 1. Did Badrul work overtime on 9 and 10 February?",
+                "Bandingkan semakan 7 dengan 1. Adakah Badrul kerja lebih masa pada 9 dan 10 Februari?",
+                "Compare with May. Did Badrul work overtime on 9 and 10 February?",
+                "Bandingkan dengan Mei. Adakah Badrul kerja lebih masa pada 9 dan 10 Februari?",
+                "Compare revision 7 with 1. Did Badrul work overtime yesterday?",
+                "Compare revision 7 with 1. Did Badrul work overtime last week?"}) {
+            for (ReviewMemory context : new ReviewMemory[] {null, before}) {
+                ReviewAnswer a = ask(q, context);
+                assertThat(a.status()).as(q + " -> " + a.headline()).isEqualTo("UNAVAILABLE");
+                assertThat(a.clarification()).as(q).isNull();
+                assertThat(a.context()).as(q).isNull();
+                assertThat(a.comparison()).as(q).isNull();
+            }
+        }
+    }
+
+    @Test
+    void aMonthComparisonBesideTwoDatesIsOfferedAndTheDatesLeaveThePairAlone() {
+        februaryAtRevisionThree();
+        ReviewMemory before = revisionThreeWithOneAbout("Badrul");
+        ReviewAnswer which = ask("Compare with January. Did Badrul work overtime on 9 and 10 February?", before);
+        assertThat(which.clarification().choices()).extracting(Choice::label).containsExactly(
+                "Compare whole months: February 2026 with January 2026", "The records for 2026-02-09", "The records for 2026-02-10");
+        Choice month = which.clarification().choices().get(0);
+        assertThat(ask(month.question(), month.context()).comparison().base().wageMonth()).isEqualTo("2026-01");
+        for (Choice c : which.clarification().choices().subList(1, 3)) {
+            assertThat(c.context().comparisonKind()).isEqualTo("REVISION");
+            assertThat(c.context().baseRevisionNo()).isEqualTo(1);
+            assertThat(c.context().selectedRevisionNo()).isEqualTo(3);
+            assertThat(c.context().focusEmployeeId()).isEqualTo(second.toString());
+        }
+    }
+
+    @Test
+    void anUnmatchedNameBesideAComparisonOffersNoChoice() {
+        februaryAtRevisionThree();
+        for (String q : new String[] {"Compare revision 2 with 1. Did Zainal work overtime on 9 and 10 February?",
+                "Compare revision 2 with 1. Did Zainal work overtime on 10 February?"}) {
+            ReviewAnswer a = ask(q, revisionThreeWithOneAbout("Badrul"));
+            assertThat(a.status()).as(q).isEqualTo("NEEDS_CLARIFICATION");
+            assertThat(a.clarification()).as(q).isNull();
+            assertThat(a.headline()).as(q).contains("Which employee");
+            assertThat(a.focus()).as(q).isNull();
+        }
+    }
+
+    @Test
+    void aTypedComparisonWithoutADateStillWorks() {
+        februaryAtRevisionThree();
+        ReviewAnswer a = ask("Compare revision 2 with 1", revisionThreeWithOneAbout("Badrul"));
+        assertThat(a.status()).isEqualTo("ANSWERED");
+        assertThat(a.comparison().selected().revisionNo()).isEqualTo(2);
+        assertThat(a.comparison().base().revisionNo()).isEqualTo(1);
+    }
 }

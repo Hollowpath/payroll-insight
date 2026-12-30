@@ -55,8 +55,17 @@ record ReviewDates(String text, List<LocalDate> days, boolean invalid, boolean v
     private static final Pattern HYPHEN_PAIR = Pattern.compile("(?<![\\p{L}\\p{N}.,/-])(\\d{1,2})-(\\d{1,2}(?=\\s+" + MONTH + "\\b))");
     private static final Pattern COMMA_PAIR = Pattern.compile("(?<![\\p{L}\\p{N}.,/-])(\\d{1,2}),(\\d{1,2}(?=\\s+" + MONTH + "\\b))");
     private static final Pattern LONE_DAY_AFTER = Pattern.compile("\\b(\\d{1,2}) " + MONTH + " (and|or|dan|atau) (\\d{1,2})(?=\\s*(?:['?.!]|$))");
+    /** What can join two revision numbers. A comma is not one: it starts a list. */
+    private static final String PAIRED = "\\s*(?:&|and|compared\\s+(?:with|to)|with(?:\\s+the)?|vs\\.?|versus|against|to|dan|dengan|berbanding|lawan)\\s*\\d+";
+    /**
+     * "Revision 2 with 1, 9 and 10 February": the comma or "and" after the revision numbers starts the days. One number is
+     * enough after the singular "revision" ("revision 2, 9 and 10"); "revisions" and "semakan" need the pair, so that
+     * "revisions 1, 2 and 10 February" keeps both revisions. A pair is taken whole, so "revision 2 and 10 February" is left.
+     */
+    private static final Pattern AFTER_REVISIONS = Pattern.compile("(\\b(?:(?:revision|rev|version|versi)\\.?\\s*#?\\s*\\d+(?:" + PAIRED
+            + ")?+|(?:revisions|semakan)\\s*#?\\s*\\d+(?:" + PAIRED + ")))(?:\\s*,|\\s+(?:and|dan))(?=\\s*\\d)");
     private static final Pattern NOT_DAYS_BEFORE = Pattern.compile("(?:(?:\\b(?:revisions?|semakan|rev|version|versi)\\.?\\s*#?\\s*"
-            + "(?:\\d+\\s*(?:,|&|and|with|vs\\.?|versus|against|to|dan|dengan|lawan)\\s*)*)|\\b(?:rm|ringgit|between)\\s*|\\b" + MONTH
+            + "(?:\\d+\\s*(?:,|&|and|compared\\s+(?:with|to)|with(?:\\s+the)?|vs\\.?|versus|against|to|dan|dengan|berbanding|hingga|lawan)\\s*)*)|\\b(?:rm|ringgit|between)\\s*|\\b" + MONTH
             + "\\.?\\s+)$");
     private static final Pattern AFTER_REVISION_WORD = Pattern.compile("(?:revisions?|semakan|rev|version|versi)\\.?\\s*#?\\s*$");
     private static final Pattern BEFORE_MAY_DATE = Pattern.compile("\\b(?:on|for|from|pada|tarikh|and|dan)\\s+$");
@@ -142,7 +151,7 @@ record ReviewDates(String text, List<LocalDate> days, boolean invalid, boolean v
         var days = new LinkedHashSet<LocalDate>();
         boolean[] invalid = {false};
         String numbered = NUMBERED_WEEK.matcher(lower).replaceAll(m -> m.group(1).equals("week") ? "that week" : "minggu itu");
-        String text = replace(spellOut(joined(numbered)), ISO, (before, m) -> day(m.group(1), m.group(2), m.group(3), year), days, invalid);
+        String text = replace(spellOut(AFTER_REVISIONS.matcher(joined(numbered)).replaceAll("$1 ;")), ISO, (before, m) -> day(m.group(1), m.group(2), m.group(3), year), days, invalid);
         text = replace(text, NUMERIC, (before, m) -> day(m.group(4), m.group(3), m.group(1), year), days, invalid);
         text = replace(text, SHORT, (before, m) -> day(null, m.group(2), m.group(1), year), days, invalid);
         text = replace(text, DAY_MONTH, (before, m) -> {

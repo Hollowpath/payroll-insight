@@ -139,4 +139,78 @@ class PayrollReviewWeekIT extends PayrollReviewTestBase {
         assertThat(day.get("status").asText()).as(day.toString()).isEqualTo("ANSWERED");
         assertThat(day.get("comparison").isNull()).isTrue();
     }
+
+    /** Revision 3 is displayed. Revision 2 against 1 changes only the Officer's salary; Employee A has no February overtime. */
+    @Test
+    void aTypedRevisionComparisonBesideTwoDatesIsKeptByEveryChoice() throws Exception {
+        threeRevisions();
+        JsonNode first = ask("2026-02", "Compare revision 3 with revision 1");
+        JsonNode active = ask("2026-02", "Why did Test Employee A's net pay change?", first.get("context")).get("context");
+        assertThat(active.get("selectedRevisionNo").asInt()).as(active.toString()).isEqualTo(3);
+
+        for (String[] mixed : new String[][] {
+                {"en", "Compare revision 2 with 1. Did Test Employee A work overtime on 9 and 10 February?"},
+                {"ms", "Bandingkan semakan 2 dengan 1. Adakah Test Employee A kerja lebih masa pada 9 dan 10 Februari?"}}) {
+            String language = mixed[0];
+            String q = mixed[1];
+            boolean ms = language.equals("ms");
+            for (JsonNode context : new JsonNode[] {null, active}) {
+                JsonNode which = askIn(language, "2026-02", q, context);
+                assertThat(which.get("status").asText()).as(q + " " + which).isEqualTo("NEEDS_CLARIFICATION");
+                assertThat(which.get("comparison").isNull()).as(q).isTrue();
+                assertNamesEmployeeA(which, q);
+                assertTwoVersusOne(which.get("context"), q);
+                JsonNode choices = which.at("/clarification/choices");
+                assertThat(choices).as(which.toString()).hasSize(3);
+                assertThat(choices.get(0).get("label").asText()).as(q)
+                        .isEqualTo(ms ? "Semakan 2 berbanding semakan 1" : "Revision 2 compared with revision 1");
+                for (JsonNode c : choices) {
+                    assertTwoVersusOne(c.get("context"), q);
+                }
+
+                JsonNode compared = askIn(language, "2026-02", choices.get(0).get("question").asText(), choices.get(0).get("context"));
+                assertThat(compared.at("/comparison/selected/revisionNo").asInt()).as(q + " " + compared).isEqualTo(2);
+                assertThat(compared.at("/comparison/base/revisionNo").asInt()).as(q).isEqualTo(1);
+                assertNamesEmployeeA(compared, q);
+
+                for (int day = 9; day <= 10; day++) {
+                    JsonNode choice = choices.get(day - 8);
+                    assertThat(choice.get("label").asText()).as(q).endsWith(day == 9 ? "2026-02-09" : "2026-02-10");
+                    JsonNode chosen = askIn(language, "2026-02", choice.get("question").asText(), choice.get("context"));
+                    assertThat(chosen.get("status").asText()).as(q + " " + chosen).isEqualTo("ANSWERED");
+                    assertThat(chosen.get("comparison").isNull()).as(q).isTrue();
+                    assertThat(chosen.get("headline").asText()).as(q)
+                            .contains("Test Employee A, " + day + (ms ? " Februari 2026" : " February 2026"));
+                    assertThat(chosen.get("findings").toString()).as(q)
+                            .contains(ms ? "(semakan 2" : "(revision 2", ms ? "(semakan 1" : "(revision 1")
+                            .doesNotContain(ms ? "(semakan 3" : "(revision 3");
+                    assertNamesEmployeeA(chosen, q);
+                    assertTwoVersusOne(chosen.get("context"), q);
+
+                    JsonNode follow = askIn(language, "2026-02",
+                            ms ? "Kenapa gaji bersih pekerja itu berubah?" : "Why did that employee's net pay change?", chosen.get("context"));
+                    assertThat(follow.at("/comparison/selected/revisionNo").asInt()).as(q + " " + follow).isEqualTo(2);
+                    assertThat(follow.at("/comparison/base/revisionNo").asInt()).as(q).isEqualTo(1);
+                    assertNamesEmployeeA(follow, q);
+                }
+            }
+        }
+
+        for (String q : new String[] {"Compare revision 7 with 1. Did Test Employee A work overtime on 9 and 10 February?",
+                "Bandingkan semakan 7 dengan 1. Adakah Test Employee A kerja lebih masa pada 9 dan 10 Februari?",
+                "Compare with May. Did Test Employee A work overtime on 9 and 10 February?"}) {
+            JsonNode a = ask("2026-02", q, active);
+            assertThat(a.get("status").asText()).as(q + " " + a).isEqualTo("UNAVAILABLE");
+            assertThat(a.get("clarification").isNull()).as(q).isTrue();
+            assertThat(a.get("comparison").isNull()).as(q).isTrue();
+            assertThat(a.get("context").isNull()).as(q).isTrue();
+        }
+    }
+
+    private void assertTwoVersusOne(JsonNode context, String q) {
+        assertThat(context.get("comparisonKind").asText()).as(q + " " + context).isEqualTo("REVISION");
+        assertThat(context.get("selectedRevisionNo").asInt()).as(q + " " + context).isEqualTo(2);
+        assertThat(context.get("baseRevisionNo").asInt()).as(q + " " + context).isEqualTo(1);
+        assertThat(context.get("focusEmployeeId").asText()).as(q).isEqualTo(acc.employeeAId().toString());
+    }
 }
