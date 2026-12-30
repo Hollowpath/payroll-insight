@@ -91,10 +91,48 @@ class ReviewDateReadingTest {
     }
 
     @Test
+    void aWeekendOrSeveralDaysOrANumberedWeekNamesNoDay() {
+        for (String q : new String[] {"Overtime last weekend?", "Overtime last week-end?", "Overtime this weekend?",
+                "Overtime over the weekend?", "The weekend before last?", "Overtime the last few days?", "Overtime in the past 3 days?",
+                "Overtime the previous two days?", "Overtime the last couple of working days?", "Overtime these few days?",
+                "Overtime in week 3?", "Overtime in week three?", "Overtime in week 14?", "Overtime week 3 of January?", "Overtime in week 2 February?",
+                "Kerja lebih masa minggu sudah?", "Kerja lebih masa minggu yang sudah?", "Kerja lebih masa minggu 3?",
+                "Kerja lebih masa minggu ke 2 Januari?", "Kerja lebih masa hujung minggu lepas?",
+                "Kerja lebih masa hujung minggu lalu?", "Kerja lebih masa hujung minggu ini?",
+                "Kerja lebih masa beberapa hari lepas?", "Kerja lebih masa beberapa hari yang lalu?",
+                "Kerja lebih masa 3 hari lepas?", "Kerja lebih masa beberapa hari kebelakangan ini?"}) {
+            ReviewDates dates = read(q).dates();
+            assertThat(dates.week()).as(q).isTrue();
+            assertThat(dates.days()).as(q).isEmpty();
+            assertThat(dates.range()).as(q).isFalse();
+            assertThat(read(q).months()).as(q).isEmpty();
+        }
+    }
+
+    @Test
+    void aDateThatOnlySaysWhichWeekendOrDaysIsNotThatDay() {
+        for (String q : new String[] {"Overtime the weekend of 10 February?", "The last few days before 10 February?",
+                "Beberapa hari sebelum 10 Februari?"}) {
+            ReviewDates dates = read(q).dates();
+            assertThat(dates.week()).as(q).isTrue();
+            assertThat(dates.range()).as(q).isTrue();
+        }
+    }
+
+    @Test
+    void daysAgoIsOneDayThatMustBeNamed() {
+        ReviewDates dates = read("Overtime three days ago?").dates();
+        assertThat(dates.vague()).isTrue();
+        assertThat(dates.week()).isFalse();
+    }
+
+    @Test
     void otherWordingIsNotAWeek() {
         for (String q : new String[] {"What changed since last month?", "Bandingkan dengan bulan lepas", "Bandingkan dengan bulan lalu",
                 "Is overtime paid weekly?", "How many hours per week?", "Is there one rest day every week?",
-                "What day of the week was 10 February?", "Overtime last weekend?", "Overtime last week-end?",
+                "What day of the week was 10 February?", "What is the weekend overtime rate?", "Is overtime on weekends paid more?",
+                "Berapa kadar lebih masa hujung minggu?", "How many days of unpaid leave?", "Why are deductions higher these days?",
+                "Was there overtime on the last day of January?", "Is it 40 hours a week 5 days?",
                 "Was a week of unpaid leave deducted?", "Overtime on Sunday 10 February?", "Kerja lebih masa pada hari Minggu?",
                 "Kerja lebih masa hari Minggu ini?", "Hari Minggu sebelum 10 Februari?", "Kerja lebih masa pada Minggu, 10 Februari?",
                 "Berapa jam seminggu?", "Adakah hari rehat setiap minggu?"}) {

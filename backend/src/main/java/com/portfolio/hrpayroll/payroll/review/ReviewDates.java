@@ -19,8 +19,8 @@ import java.util.regex.Pattern;
  * @param invalid something written as a date does not exist
  * @param vague   a day is referred to without saying which date ("that day", "the 14th", "yesterday")
  * @param range   a span of days
- * @param week    one week or several ("last week", "minggu lepas"), which the review cannot check at once. A date in the same
- *                question is still that day ("last week, I mean 10 February"), unless the date only says which week ("the week
+ * @param week    more than one day: weeks, a weekend or several days ("last week", "the last few days", "minggu lepas"), which
+ *                the review cannot check at once. A date in the same question is still that day ("last week, I mean 10 February"), unless the date only says which week ("the week
  *                of 10 February"): then {@code range} is set as well
  * @param pointsBack the day is one an earlier turn was about ("that day", "the 14th"), so it only means something in a conversation
  */
@@ -46,23 +46,44 @@ record ReviewDates(String text, List<LocalDate> days, boolean invalid, boolean v
             + "qdate\\s*(?:-|–|to|until|till|hingga|sampai)\\s*qdate|\\bbetween\\s+\\d{1,2}(?:st|nd|rd|th)?\\s+and\\s+qdate");
     private static final Pattern VAGUE = Pattern.compile("\\b(?:yesterday|today|that (?:day|date)|(?:the )?same (?:day|date)|"
             + "(?:last|on) (?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)|semalam|hari ini|hari itu|hari tersebut|"
+            + "(?:\\d{1,2}|two|three|four|five|six|seven|eight|nine|ten|few|couple of|several) days ago|"
             + "tarikh (?:itu|tersebut)|(?:the|on) \\d{1,2}(?:st|nd|rd|th)(?! (?:revision|version))|\\d{1,2}hb|"
             // "Hari Minggu" is Sunday, not a week.
             + "hari minggu (?:ini|ni|lepas|lalu|tadi|itu|depan|sebelumnya))\\b");
     private static final Pattern POINTS_BACK = Pattern.compile("\\b(?:that (?:day|date)|(?:the )?same (?:day|date)|hari itu|hari tersebut|"
             + "tarikh (?:itu|tersebut)|(?:the|on) \\d{1,2}(?:st|nd|rd|th)(?! (?:revision|version))|\\d{1,2}hb)\\b");
-    /** A week or weeks, with or without a date. "Weekly", "per week" and "weekend" are not one, nor is "hari Minggu" (Sunday). */
+    private static final String COUNT = "(?:few|couple(?: of)?|several|number of|two|three|four|five|six|seven|eight|nine|ten|(?:\\d{1,2} or )?\\d{1,2})";
+    /** A week or weekend named by its number. Rewritten first, so that "week 3 of January" is never read as 3 January. */
+    private static final Pattern NUMBERED_WEEK = Pattern.compile("(?<!\\b(?:last|this|that|next|per|a|every|each|setiap|hari) )"
+            + "\\b(week|minggu)\\s+(?:ke\\s?-?\\s?)?(?:[1-9]|[1-4]\\d|5[0-3]|one|two|three|four|five)\\b(?![/.,-]\\p{N})"
+            + "(?!\\s+(?:hours?|days?|jam|hari)\\b)"
+            // "Minggu 8 Februari" is Sunday the 8th.
+            + "(?<!\\bminggu\\s{1,3}\\d{1,2}(?=\\s{1,3}(?:jan|feb|mac|mar|apr|mei|may|jun|jul|ogos|aug|sep|okt|oct|nov|dis|dec)))");
+    /**
+     * Weeks, a weekend or several days, with or without a date. "Weekly", "per week", a weekend in general ("the weekend rate")
+     * and "hari Minggu" (Sunday) are not one.
+     */
     private static final Pattern WEEK = Pattern.compile(
             "\\b(?:last|this|these|past|previous|prior|next|coming|following|preceding|current|that|same|first|second|third|fourth|final|"
-            + "1st|2nd|3rd|4th)(?:\\s+(?:few|couple of|two|three|four|\\d{1,2}))?(?:\\s+(?:working|work|pay))?\\s+weeks?\\b(?!-end)|"
-            + "\\bthe week (?:before|after)\\b|\\bweek before last\\b|\\bweeks? ago\\b|\\bthe week's\\b|"
+            + "1st|2nd|3rd|4th)(?:\\s+" + COUNT + ")?(?:\\s+(?:full|working|work|pay))?\\s+weeks?\\b(?!-end)|"
+            + "\\b(?:" + COUNT + "\\s+)weeks? ago\\b|\\b(?:the )?(?:whole|entire) week\\b|\\ball week\\b|\\bfortnight\\b|"
+            + "\\b(?:last|this|past|previous|prior|next|coming|preceding|that|first|second|third|fourth|final)\\s+week[- ]?ends?\\b|"
+            + "\\bover the week[- ]?end\\b|\\bweek[- ]?end (?:before last|of|before|after)\\b|\\bweek[- ]?ends? ago\\b|"
+            + "\\b(?:last|past|previous|prior|recent|next|coming|preceding)(?:\\s+" + COUNT + ")?(?:\\s+(?:working|work))?\\s+days\\b|"
+            + "\\b(?:these|those)\\s+" + COUNT + "(?:\\s+(?:working|work))?\\s+days\\b|"
+            + "\\b(?:few|couple of|several) days\\b(?! ago| of\\b)|"
+            + "\\b(?:beberapa|dua|tiga|empat|lima|enam|tujuh|lapan|sembilan|sepuluh|\\d{1,2})\\s+hari(?:\\s+yang)?\\s+(?:lepas|lalu|sudah|ini|ni|terakhir|"
+            + "kebelakangan|sebelum ini)\\b|\\bbeberapa hari (?:sebelum|selepas)\\b|"
+            + "\\bthe week (?:before last|before|after)\\b|\\bweek before last\\b|\\bweeks? ago\\b|\\bthe week's\\b|"
             + "\\bthe week (?:of|starting|beginning|commencing|ending|ended)\\b|"
-            + "(?<!hari )\\bminggu(?:\\s+yang)?\\s+(?:lepas|lalu|ini|ni|tadi|itu|tersebut|depan|hadapan|sebelum|sebelumnya|selepasnya|"
+            + "(?<!hari )(?<!setiap )\\bminggu(?:\\s+(?:yang|yg))?(?:\\s+baru)?\\s+(?:sudah|lepas|lalu|ini|ni|tadi|itu|tersebut|depan|hadapan|sebelum|sebelumnya|selepasnya|"
             + "berikutnya|seterusnya|semasa|pertama|kedua|ketiga|keempat|terakhir|ke-?\\s?\\d{1,2}|bermula|berakhir)\\b|"
             + "\\bseminggu(?:\\s+yang)?\\s+(?:lepas|lalu|sebelum|sebelumnya)\\b");
     /** A date that says which week is meant, not which day: "week ending 14 January", "minggu bermula 12 Januari". */
     private static final Pattern WEEK_OF_DATE = Pattern.compile(
-            "\\bweek\\s+(?:of|starting|beginning|commencing|ending|ended|before|after)(?:\\s+on)?(?:\\s+the)?"
+            "\\b(?:few|couple of|several|two|three|\\d{1,2}) days\\s+(?:before|after|until|up to|ending)(?:\\s+on)?(?:\\s+the)?\\s*qdate|"
+            + "\\bbeberapa hari\\s+(?:sebelum|selepas)(?:\\s+pada)?\\s*qdate|"
+            + "\\bweek(?:[- ]?end)?\\s+(?:of|starting|beginning|commencing|ending|ended|before|after)(?:\\s+on)?(?:\\s+the)?"
             + "(?:\\s+(?:mon|tues|wednes|thurs|fri|satur|sun)day,?)?(?:\\s+\\d{1,2}(?:st|nd|rd|th)?\\s*(?:-|–|to))?\\s*qdate|"
             + "(?<!hari )\\bminggu(?:\\s+yang)?\\s+(?:bermula|berakhir|mulai|sebelum|selepas)(?:\\s+pada)?\\s*qdate");
     /** "The first week of January": the month says which week, so it must not be read as a month to compare with. */
@@ -71,10 +92,24 @@ record ReviewDates(String text, List<LocalDate> days, boolean invalid, boolean v
     /** Stands for a date that does not exist. */
     private static final LocalDate NONE = LocalDate.MIN;
 
+    /** Words that can surround a week in a follow-up without giving it another subject. */
+    private static final Set<String> FOLLOW_UP = Set.of(("a about again also and are at did do does during for from hours how i in is it just "
+            + "many me much of ok okay on over please same show so that the then these this those too was were what why work worked "
+            + "working explain qdate s happened instead only ada sahaja saja apa atau banyak bagaimana bekerja berapa dalam dan dengan hujung itu ini jam jelaskan juga kenapa "
+            + "kerja lagi lah macam mana mengapa pada paparkan pula pulak pun semasa sepanjang sila terangkan tolong tunjuk tunjukkan "
+            + "untuk yang").split(" "));
+    private static final Pattern WORD = Pattern.compile("[\\p{L}\\p{N}]+");
+
+    /** A week question with no other subject ("And last week?"): only a conversation can say what it is about. */
+    boolean onlyAWeek() {
+        return week && WORD.matcher(WEEK.matcher(text).replaceAll(" ")).results().allMatch(m -> FOLLOW_UP.contains(m.group()));
+    }
+
     static ReviewDates find(String lower, int year) {
         var days = new LinkedHashSet<LocalDate>();
         boolean[] invalid = {false};
-        String text = replace(lower, ISO, (before, m) -> day(m.group(1), m.group(2), m.group(3), year), days, invalid);
+        String numbered = NUMBERED_WEEK.matcher(lower).replaceAll(m -> m.group(1).equals("week") ? "that week" : "minggu itu");
+        String text = replace(numbered, ISO, (before, m) -> day(m.group(1), m.group(2), m.group(3), year), days, invalid);
         text = replace(text, NUMERIC, (before, m) -> day(m.group(4), m.group(3), m.group(1), year), days, invalid);
         text = replace(text, SHORT, (before, m) -> day(null, m.group(2), m.group(1), year), days, invalid);
         text = replace(text, DAY_MONTH, (before, m) -> {

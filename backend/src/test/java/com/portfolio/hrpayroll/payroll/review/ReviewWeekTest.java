@@ -277,6 +277,77 @@ class ReviewWeekTest {
                 c -> assertThat(c.question()).contains("minggu ini"));
     }
 
+    @Test
+    void weekendsSeveralDaysAndNumberedWeeksShowNoMonthFigures() {
+        for (String q : new String[] {"What about overtime last weekend?", "What about overtime the last few days?",
+                "What about overtime in week 3?", "Bagaimana dengan kerja lebih masa minggu sudah?",
+                "Bagaimana dengan kerja lebih masa hujung minggu lepas?", "Bagaimana dengan kerja lebih masa beberapa hari lalu?"}) {
+            asksForADate(ask(q, null), q);
+        }
+    }
+
+    @Test
+    void aBareWeekFollowUpKeepsTheComparisonAndEmployee() {
+        ReviewMemory before = ask("Why did Badrul's net pay change compared with revision 1?", null).context();
+        for (String q : new String[] {"And last week?", "Dan minggu lepas?", "Last weekend?", "And the last few days?", "Week 3?",
+                "Macam mana pula minggu sudah?", "Why last week?", "How about hujung minggu ini?"}) {
+            ReviewAnswer a = ask(q, before);
+            asksForADate(a, q);
+            assertThat(a.context().comparisonKind()).as(q).isEqualTo("REVISION");
+            assertThat(a.context().baseRevisionNo()).as(q).isEqualTo(1);
+            assertThat(a.context().selectedRevisionNo()).as(q).isEqualTo(2);
+            assertThat(a.context().focusEmployeeId()).as(q).isEqualTo(second.toString());
+            assertThat(ask(q, null).status()).as(q + " without context").isEqualTo("UNSUPPORTED_QUESTION");
+        }
+    }
+
+    @Test
+    void anUnrelatedQuestionAboutAWeekStaysUnsupportedInAConversation() {
+        ReviewMemory before = ask("Why did Badrul's net pay change compared with revision 1?", null).context();
+        for (String q : new String[] {"What about the weather last week?", "Who won the match last weekend?",
+                "Show me the news from the last few days.", "Bagaimana dengan cuaca minggu lepas?", "How about lunch this week?"}) {
+            assertThat(ask(q, before).status()).as(q).isEqualTo("UNSUPPORTED_QUESTION");
+            assertThat(ask(q, null).status()).as(q).isEqualTo("UNSUPPORTED_QUESTION");
+        }
+    }
+
+    @Test
+    void theDatePromptNamesTheRetainedEmployeeAndSoDoesTheReply() {
+        ReviewMemory before = ask("Why did Badrul's net pay change compared with revision 1?", null).context();
+        for (String q : new String[] {"What about overtime last week?", "Dan minggu lepas?", "What about overtime yesterday?",
+                "Overtime on 9 February and 10 February?"}) {
+            ReviewAnswer a = ask(q, before);
+            assertThat(a.status()).as(q).isEqualTo("NEEDS_CLARIFICATION");
+            assertThat(a.focus()).as(q).isNotNull();
+            assertThat(a.focus().employeeId()).as(q).isEqualTo(second.toString());
+            assertThat(a.focus().employeeNo()).as(q).isEqualTo("EMP-0002");
+            assertThat(a.focus().fullName()).as(q).isEqualTo("Badrul Test");
+            assertThat(ask("10 February", a.context()).focus()).as(q).isEqualTo(a.focus());
+        }
+        assertThat(ask("What about overtime last week?", null).focus()).isNull();
+        assertThat(ask("What about overtime yesterday?", null).focus()).isNull();
+        // Another person is asked about: the earlier one is not put beside "Which date?".
+        assertThat(ask("Did Aina work overtime yesterday?", before).focus().fullName()).isEqualTo("Aina Test");
+    }
+
+    @Test
+    void anEmployeeOutsideTheComparedRevisionsIsNeverNamed() {
+        ReviewMemory stranger = new ReviewMemory("REVISION", "2026-02", 1, 2, UUID.randomUUID().toString(), null, List.of());
+        for (String q : new String[] {"What about total overtime last week?", "What about overtime yesterday?"}) {
+            ReviewAnswer a = ask(q, stranger);
+            assertThat(a.focus()).as(q).isNull();
+        }
+    }
+
+    @Test
+    void theDatePromptWording() {
+        assertThat(ask("What about overtime last week?", null).headline()).isEqualTo(
+                "I can check one day at a time, not a week or several days. Which work date? Write the day and month.");
+        assertThat(ask("Bagaimana dengan kerja lebih masa minggu lepas?", null).headline()).isEqualTo(
+                "Saya hanya boleh menyemak satu hari pada satu masa, bukan seminggu atau beberapa hari. Tarikh kerja yang mana? "
+                        + "Tulis hari dan bulan.");
+    }
+
     /** The examples the review guide and README give. */
     @Test
     void theDocumentedWeeklyPhrasesAskForADate() {
@@ -287,5 +358,53 @@ class ReviewWeekTest {
         }
         String q = "Bagaimana dengan kerja lebih masa minggu bermula 9 Februari?";
         asksForADate(ask(q, null), q);
+    }
+
+    @Test
+    void aSundayDateKeepsItsDate() {
+        for (String q : new String[] {"Kerja lebih masa pada hari Minggu 8 Februari?", "Kerja lebih masa pada Minggu 8 Februari?"}) {
+            ReviewAnswer a = ask(q, null);
+            assertThat(a.headline()).as(q).contains("8 Februari 2026");
+        }
+    }
+
+    @Test
+    void moreSpansAndFollowUpsAskForADate() {
+        ReviewAnswer before = ask("Why did Badrul's net pay change compared with revision 1?", null);
+        for (String q : new String[] {"And two weeks ago?", "And 3 weeks ago?", "And the week before last?", "What about last week instead?",
+                "What happened last week?", "Dan minggu lepas sahaja?", "Overtime in the last five weeks?", "Overtime in the last ten days?",
+                "Overtime ten days ago?", "Overtime in the last full week?", "Overtime for the whole week?", "Overtime in the last fortnight?",
+                "Overtime in the last 2 or 3 days?", "Kerja lebih masa minggu yg lepas?", "Kerja lebih masa minggu yang baru lalu?",
+                "Kerja lebih masa sepuluh hari lepas?"}) {
+            ReviewAnswer a = ask(q, before.context());
+            assertThat(a.status()).as(q).isEqualTo("NEEDS_CLARIFICATION");
+            assertThat(a.comparison()).as(q).isNull();
+            assertThat(a.headline()).as(q).doesNotContain("RM");
+        }
+        ReviewAnswer leave = ask("Did several days of unpaid leave reduce net pay?", before.context());
+        assertThat(leave.headline()).doesNotContain("one day at a time");
+    }
+
+    @Test
+    void aCompanyWideDatePromptKeepsNoEmployee() {
+        ReviewAnswer before = ask("Why did Badrul's net pay change compared with revision 1?", null);
+        for (String q : new String[] {"Who worked overtime last week?", "What about total overtime last week?",
+                "Did everyone work overtime yesterday?", "Siapa kerja lebih masa minggu lepas?"}) {
+            ReviewAnswer a = ask(q, before.context());
+            assertThat(a.focus()).as(q).isNull();
+            assertThat(a.context().focusEmployeeId()).as(q).isNull();
+            assertThat(a.context().baseRevisionNo()).as(q).isEqualTo(1);
+        }
+    }
+
+    @Test
+    void aDatePromptAboutAnotherEmployeeCarriesThatEmployee() {
+        ReviewAnswer before = ask("Why did Badrul's net pay change compared with revision 1?", null);
+        ReviewAnswer prompt = ask("Did Aina work overtime yesterday?", before.context());
+        assertThat(prompt.focus().fullName()).isEqualTo("Aina Test");
+        assertThat(ask("10 February", prompt.context()).focus().fullName()).isEqualTo("Aina Test");
+        ReviewAnswer dates = ask("Did Aina work overtime on 9 February and 10 February?", before.context());
+        assertThat(dates.clarification().choices()).allSatisfy(
+                c -> assertThat(c.context().focusEmployeeId()).isEqualTo(prompt.context().focusEmployeeId()));
     }
 }

@@ -249,7 +249,8 @@ record ReviewQuestion(List<Concept> tokens, List<UUID> named, Set<UUID> ambiguou
             String raw = m.group();
             if (sentenceStart || raw.length() < 3 || !Character.isUpperCase(raw.charAt(0)) || !Character.isLowerCase(raw.charAt(1))) continue;
             String word = raw.toLowerCase(Locale.ROOT).replace('’', '\'').replaceAll("'s$", "");
-            if (known.contains(word) || ReviewVocabulary.FILLER.contains(word) || monthIndex(word) > 0 || inAnyPhrase(word)) continue;
+            // "Minggu" is Sunday or a week, never a name.
+            if (word.equals("minggu") || known.contains(word) || ReviewVocabulary.FILLER.contains(word) || monthIndex(word) > 0 || inAnyPhrase(word)) continue;
             return true;
         }
         return false;

@@ -91,7 +91,7 @@ Sign in as the **Payroll Officer** (or Admin), open the `2026-02` payroll run an
 | Why did net payroll change compared with the previous month? | Company net pay rose by RM85.30; basic pay +RM100.00; largest contributor Synthetic Employee A (+RM85.30) |
 | Why did Synthetic Employee A's net pay change? | Net pay RM3,345.05 to RM3,430.35: salary RM3,800.00 to RM3,900.00, total deductions +14.70 (EPF, SOCSO, EIS, PCB) |
 | Did that employee work overtime on 14 January? | No approved overtime saved; paid working day. No month figures are shown for a day |
-| What about overtime last week? | No figures: it checks one day at a time and asks for a work date; reply with just a date, such as `14 January`. This is newer than v0.2.0, which returns month figures here |
+| What about overtime last week? | No figures: it checks one day at a time and asks for a work date, showing the employee from the conversation beside the request; reply with just a date, such as `14 January`. This is newer than v0.2.0, which returns month figures here |
 
 The review reads saved revisions only and does not say why anyone changed a salary. See [ai-payroll-review.md](ai-payroll-review.md).
 

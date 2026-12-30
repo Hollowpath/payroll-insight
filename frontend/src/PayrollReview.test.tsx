@@ -346,30 +346,49 @@ describe('AI Payroll Review', () => {
   });
 
   /** The server's reply to "last week" or "minggu lepas": a request for one work date, with no figures and the pair kept. */
-  const weekly = (language: 'en' | 'ms', context: ReviewMemory) => answer({
-    status: 'NEEDS_CLARIFICATION', language, headline: WEEK[language].ask, context,
+  const weekly = (language: 'en' | 'ms', context: ReviewMemory, focus: ReviewAnswer['focus'] = null) => answer({
+    status: 'NEEDS_CLARIFICATION', language, headline: WEEK[language].ask, context, focus,
     comparison: null, reconciliation: null, contributors: [], findings: [], unavailable: [], followUps: [], clarification: null,
   });
-  const day = (language: 'en' | 'ms', context: ReviewMemory) => answer({
-    language, headline: WEEK[language].day, context, comparison: null, reconciliation: null, contributors: [], findings: [], unavailable: [], followUps: [],
+  const day = (language: 'en' | 'ms', context: ReviewMemory, focus: ReviewAnswer['focus'] = null) => answer({
+    language, headline: WEEK[language].day, context, focus, comparison: null, reconciliation: null, contributors: [], findings: [], unavailable: [], followUps: [],
   });
   const WEEK = {
     en: {
-      toggle: 'English', question: 'What about overtime last week?', reply: '10 February', badge: 'Needs clarification', comparedWith: 'Comparison:',
-      ask: 'I can check one day at a time, not a whole week. Which work date? Write the day and month.',
+      toggle: 'English', about: 'About:', question: 'What about overtime last week?', reply: '10 February', badge: 'Needs clarification', comparedWith: 'Comparison:',
+      ask: 'I can check one day at a time, not a week or several days. Which work date? Write the day and month.',
       day: 'Synthetic Alpha had no approved overtime on 10 February 2026.',
     },
     ms: {
-      toggle: 'Bahasa Melayu', question: 'Bagaimana dengan kerja lebih masa minggu lepas?', reply: '10 Februari', badge: 'Perlu penjelasan', comparedWith: 'Perbandingan:',
-      ask: 'Saya hanya boleh menyemak satu hari pada satu masa, bukan seminggu penuh. Tarikh kerja yang mana? Tulis hari dan bulan.',
+      toggle: 'Bahasa Melayu', about: 'Mengenai:', question: 'Bagaimana dengan kerja lebih masa minggu lepas?', reply: '10 Februari', badge: 'Perlu penjelasan', comparedWith: 'Perbandingan:',
+      ask: 'Saya hanya boleh menyemak satu hari pada satu masa, bukan seminggu atau beberapa hari. Tarikh kerja yang mana? Tulis hari dan bulan.',
       day: 'Synthetic Alpha tiada kerja lebih masa yang diluluskan pada 10 Februari 2026.',
     },
   };
 
+  const ALPHA_FOCUS = { employeeId: ALPHA, employeeNo: 'EMP-0001', fullName: 'Synthetic Alpha' };
+  const BETA = '3f2c1a9e-1111-4222-8333-444455557777';
+  const BETA_FOCUS = { employeeId: BETA, employeeNo: 'EMP-0002', fullName: 'Synthetic Beta' };
+
+  /** The one line of an answer that says who it is about, or no such line when nobody is selected. */
+  function expectAbout(article: HTMLElement, language: 'en' | 'ms', focus: ReviewAnswer['focus']) {
+    const labels = within(article).queryAllByText(WEEK[language].about);
+    if (!focus) return expect(labels).toHaveLength(0);
+    expect(labels).toHaveLength(1);
+    expect(labels[0].closest('p')).toHaveTextContent(`${WEEK[language].about} ${focus.employeeNo} ${focus.fullName}`);
+  }
+  /** A new answer takes the focus, which tells its headline apart from the same words in an earlier turn's record. */
+  const latestHeadline = (name: string) => waitFor(() => {
+    const h = document.activeElement as HTMLElement;
+    expect(h.tagName).toBe('H2');
+    expect(h.textContent).toBe(name);
+    return h;
+  });
+  const latestArticle = async (name: string) => (await latestHeadline(name)).closest('article')!;
+
   /** The weekly clarification is shown, focused and in its own language, with nothing that could be read as the week's figures. */
   async function expectDateRequest(language: 'en' | 'ms') {
-    const h = await headline(WEEK[language].ask);
-    expect(h).toHaveFocus();
+    const h = await latestHeadline(WEEK[language].ask);
     const article = h.closest('article')!;
     expect(article).toHaveAttribute('lang', language);
     expect(within(article).getByText(WEEK[language].badge)).toBeInTheDocument();
@@ -377,6 +396,7 @@ describe('AI Payroll Review', () => {
     expect(within(article).queryByRole('table')).not.toBeInTheDocument();
     expect(within(article).queryByRole('button')).not.toBeInTheDocument();
     expect(article).not.toHaveTextContent('RM');
+    return article;
   }
 
   it.each(['en', 'ms'] as const)('(%s) keeps the comparison chosen before a weekly first question, and sends it with a date-only reply', async (language) => {
@@ -389,12 +409,13 @@ describe('AI Payroll Review', () => {
     await user.click(screen.getByRole('button', { name: t.toggle }));
     await user.selectOptions(screen.getByLabelText('Compare with'), '1');
     await user.type(screen.getByLabelText('Your question'), `${t.question}{Enter}`);
-    await expectDateRequest(language);
+    expectAbout(await expectDateRequest(language), language, null);
     expect(sent(calls, 0)).toEqual({ question: t.question, language, revisionNo: 3, compare: { kind: 'REVISION', revisionNo: 1 }, context: null });
     expect(controls()).toEqual(['3', '1']);
 
     await user.type(screen.getByLabelText('Your question'), `${t.reply}{Enter}`);
     expect(await headline(t.day)).toHaveFocus();
+    expectAbout(await latestArticle(t.day), language, null);
     expect(sent(calls, 1)).toEqual({ question: t.reply, language, revisionNo: 3, compare: null, context: pair });
     expect(controls()).toEqual(['3', '1']);
     const earlier = screen.getByRole('heading', { name: 'Earlier in this investigation' }).closest('section')!;
@@ -407,8 +428,8 @@ describe('AI Payroll Review', () => {
     let n = 0;
     const calls = routes(() => {
       n += 1;
-      if (n === 2) return ok(weekly(language, pair));
-      return ok(n === 3 ? day(language, pair) : answer({ language, context: pair }));
+      if (n === 2) return ok(weekly(language, pair, ALPHA_FOCUS));
+      return ok(n === 3 ? day(language, pair, ALPHA_FOCUS) : answer({ language, context: pair, focus: ALPHA_FOCUS }));
     }, admin, three());
     const user = await openReview();
     await ready();
@@ -416,10 +437,10 @@ describe('AI Payroll Review', () => {
     await user.type(screen.getByLabelText('Your question'), 'Compare revision 2 with revision 1{Enter}');
     await headline();
     await user.type(screen.getByLabelText('Your question'), `${t.question}{Enter}`);
-    await expectDateRequest(language);
+    expectAbout(await expectDateRequest(language), language, ALPHA_FOCUS);
     expect(controls()).toEqual(['2', '1']);
     await user.type(screen.getByLabelText('Your question'), `${t.reply}{Enter}`);
-    await headline(t.day);
+    expectAbout(await latestArticle(t.day), language, ALPHA_FOCUS);
     expect(sent(calls, 2)).toEqual({ question: t.reply, language, revisionNo: 2, compare: null, context: pair });
     expect(controls()).toEqual(['2', '1']);
     // The turn after the day answer still carries the same pair and employee.
@@ -431,7 +452,7 @@ describe('AI Payroll Review', () => {
   it.each(['en', 'ms'] as const)('(%s) carries a date reply on a first run that has nothing to compare with', async (language) => {
     const t = WEEK[language];
     // The server sends a null comparison kind when the conversation has a revision but no comparison.
-    const none = { ...memory({ baseMonth: null, baseRevisionNo: null, selectedRevisionNo: 1, intent: null, topics: [] }), comparisonKind: null } as unknown as ReviewMemory;
+    const none = memory({ comparisonKind: null, baseMonth: null, baseRevisionNo: null, selectedRevisionNo: 1, intent: null, topics: [] });
     let n = 0;
     const calls = routes(() => ok(++n === 1 ? weekly(language, none) : day(language, none)), admin,
       options({ previousPaid: null, displayedRevisionNo: 1, revisionNos: [1] }));
@@ -439,11 +460,46 @@ describe('AI Payroll Review', () => {
     await ready();
     await user.click(screen.getByRole('button', { name: t.toggle }));
     await user.type(screen.getByLabelText('Your question'), `${t.question}{Enter}`);
-    await expectDateRequest(language);
+    expectAbout(await expectDateRequest(language), language, null);
     expect(controls()).toEqual(['1', 'default']);
     expect(screen.getByLabelText('Compare with')).toBeDisabled();
     await user.type(screen.getByLabelText('Your question'), `${t.reply}{Enter}`);
     await headline(t.day);
     expect(sent(calls, 1)).toEqual({ question: t.reply, language, revisionNo: 1, compare: null, context: none });
+  });
+
+  it.each(['en', 'ms'] as const)('(%s) names only the employee of the latest answer after a change of employee or the whole company', async (language) => {
+    const t = WEEK[language];
+    const pairFor = (focusEmployeeId: string | null) => ({ ...revisionPair(2, 1), focusEmployeeId });
+    const replies = [
+      weekly(language, pairFor(ALPHA), ALPHA_FOCUS),
+      answer({ language, headline: 'Beta', context: pairFor(BETA), focus: BETA_FOCUS }),
+      weekly(language, pairFor(BETA), BETA_FOCUS),
+      answer({ language, headline: 'Company', context: pairFor(null) }),
+      weekly(language, pairFor(null)),
+      day(language, pairFor(null)),
+    ];
+    let n = 0;
+    const calls = routes(() => ok(replies[n++]), admin, three());
+    const user = await openReview();
+    await ready();
+    await user.click(screen.getByRole('button', { name: t.toggle }));
+    const askFor = async (text: string) => user.type(screen.getByLabelText('Your question'), `${text}{Enter}`);
+
+    await askFor(t.question);
+    expectAbout(await expectDateRequest(language), language, ALPHA_FOCUS);
+    await askFor('Synthetic Beta');
+    expectAbout(await latestArticle('Beta'), language, BETA_FOCUS);
+    await askFor(t.question);
+    expectAbout(await expectDateRequest(language), language, BETA_FOCUS);
+    await askFor('The whole company');
+    expectAbout(await latestArticle('Company'), language, null);
+    await askFor(t.question);
+    // Earlier turns keep their own names inside their collapsed records; the latest prompt has none.
+    await waitFor(() => expect(only(calls, POST)).toHaveLength(5));
+    expectAbout(await expectDateRequest(language), language, null);
+    await askFor(t.reply);
+    expectAbout(await latestArticle(t.day), language, null);
+    expect(sent(calls, 5).context).toEqual(pairFor(null));
   });
 });

@@ -46,6 +46,12 @@ class PayrollReviewWeekIT extends PayrollReviewTestBase {
         }
     }
 
+    private void assertNamesEmployeeA(JsonNode a, String q) {
+        assertThat(a.at("/focus/employeeId").asText()).as(q + " " + a).isEqualTo(acc.employeeAId().toString());
+        assertThat(a.at("/focus/fullName").asText()).as(q).isEqualTo("Test Employee A");
+        assertThat(a.at("/focus/employeeNo").asText()).as(q).isNotBlank();
+    }
+
     /** Weekly question, date-only reply, then an ordinary follow-up that must return to the same two revisions. */
     private void assertWeekThenDay(JsonNode active, int selected, int base) throws Exception {
         assertThat(active.get("selectedRevisionNo").asInt()).as(active.toString()).isEqualTo(selected);
@@ -57,6 +63,7 @@ class PayrollReviewWeekIT extends PayrollReviewTestBase {
             JsonNode week = askIn(language, "2026-02", q, active);
             assertAsksForOneDate(week, language, q);
             assertSamePairAndEmployee(week.get("context"), active, q);
+            assertNamesEmployeeA(week, q);
 
             JsonNode day = askIn(language, "2026-02", language.equals("ms") ? "10 Februari" : "10 February", week.get("context"));
             assertThat(day.get("status").asText()).as(q + " " + day).isEqualTo("ANSWERED");
@@ -66,6 +73,7 @@ class PayrollReviewWeekIT extends PayrollReviewTestBase {
             assertThat(day.get("headline").asText()).as(q)
                     .contains("Test Employee A", language.equals("ms") ? "10 Februari 2026" : "10 February 2026");
             assertSamePairAndEmployee(day.get("context"), active, q);
+            assertNamesEmployeeA(day, q);
 
             JsonNode follow = askIn(language, "2026-02", language.equals("ms") ? "Bagaimana pula dengan cuti?" : "What about leave?",
                     day.get("context"));
@@ -111,6 +119,7 @@ class PayrollReviewWeekIT extends PayrollReviewTestBase {
             String q = weekly[1];
             JsonNode week = askIn(language, "2026-01", q, null);
             assertAsksForOneDate(week, language, q);
+            assertNamesEmployeeA(week, q);
             assertThat(week.at("/context/comparisonKind").isNull()).as(q + " " + week).isTrue();
             assertThat(week.at("/context/focusEmployeeId").asText()).as(q).isEqualTo(acc.employeeAId().toString());
 
@@ -119,11 +128,13 @@ class PayrollReviewWeekIT extends PayrollReviewTestBase {
             assertThat(day.get("comparison").isNull()).as(q).isTrue();
             assertThat(day.get("headline").asText()).as(q).contains("Test Employee A", "90");
             assertThat(day.at("/context/focusEmployeeId").asText()).as(q).isEqualTo(acc.employeeAId().toString());
+            assertNamesEmployeeA(day, q);
         }
 
         JsonNode nobody = ask("2026-01", "What about overtime last week?");
         assertAsksForOneDate(nobody, "en", "no employee named");
         assertThat(nobody.at("/context/focusEmployeeId").isNull()).isTrue();
+        assertThat(nobody.get("focus").isNull()).isTrue();
         JsonNode day = ask("2026-01", "14 January", nobody.get("context"));
         assertThat(day.get("status").asText()).as(day.toString()).isEqualTo("ANSWERED");
         assertThat(day.get("comparison").isNull()).isTrue();

@@ -36,6 +36,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
+import java.util.regex.Pattern;
 import org.springframework.stereotype.Service;
 
 /**
@@ -350,7 +351,10 @@ class ReviewService {
                 Concept.PREVIOUS_ONE)) {
             return true;
         }
-        return memory != null && q.has(Concept.WHAT_ABOUT, Concept.MOST, Concept.SHOW, Concept.WHY, Concept.HOW_MUCH, Concept.EXPLAIN);
+        if (memory == null) return false;
+        // "What about ..." carries any subject, so beside a week it must be the week alone: the weather last week is not payroll.
+        if (dates.week()) return dates.onlyAWeek();
+        return q.has(Concept.WHAT_ABOUT, Concept.MOST, Concept.SHOW, Concept.WHY, Concept.HOW_MUCH, Concept.EXPLAIN);
     }
 
     /** {@code sure} means the question's own words decide it; otherwise a planner may read it differently. */
@@ -809,8 +813,9 @@ class ReviewService {
                     : (ms ? "Saya boleh menyemak satu tarikh pada satu masa. Tarikh yang mana?" : "I can check one date at a time. Which date?");
             List<Choice> choices = pair == null || dates.days().size() < 2 ? List.of() : dates.days().stream().limit(4)
                     .map(d -> new Choice(d.toString(), dayQuestion(d, ms), keep(pair, memory))).toList();
-            throw stop(early("NEEDS_CLARIFICATION", "OFFLINE", MODE_OFFLINE, ms, ask,
-                    choices.isEmpty() ? null : new Clarification(ask, choices), List.of()));
+            ReviewAnswer which = early("NEEDS_CLARIFICATION", "OFFLINE", MODE_OFFLINE, ms, ask,
+                    choices.isEmpty() ? null : new Clarification(ask, choices), List.of());
+            throw stop(besideTheEmployee(which, q, memory, pair != null ? pair : new Pair(null, null, null, selectedNo), active, selected, ms));
         }
         LocalDate date = dates.days().get(0);
         YearMonth month = YearMonth.from(date);
@@ -911,18 +916,59 @@ class ReviewService {
         }
         ReviewAnalysis analysis = new ReviewAnalysis(base, selected, ms, selectedRevision.id().equals(run.displayedRevision()));
         List<Person> people = people(selected, base);
+        boolean everyone = aboutEveryone(q);
         Subject subject;
         try {
-            subject = subject(ReviewQuestion.read(request.question().strip(), people, YEAR), memory, Intent.EMPLOYEE_NET_CHANGE,
-                    analysis, people, pair, ms);
+            subject = everyone ? new Subject(null, false) : subject(ReviewQuestion.read(request.question().strip(), people, YEAR), memory,
+                    Intent.EMPLOYEE_NET_CHANGE, analysis, people, pair, ms);
         } catch (Stop stop) {
             throw stop(aboutTheWeek(stop.answer, stop.answer.context(), ms, thisWeek));
         }
-        UUID focus = subject.id() != null ? subject.id() : memory == null ? null : memory.focus();
-        String ask = ms ? "Saya hanya boleh menyemak satu hari pada satu masa, bukan seminggu penuh. Tarikh kerja yang mana? Tulis hari dan bulan."
-                : "I can check one day at a time, not a whole week. Which work date? Write the day and month.";
-        return early("NEEDS_CLARIFICATION", "OFFLINE", MODE_OFFLINE, ms, ask, null, List.of(),
-                pair.memory(focus, memory == null ? null : memory.intent(), memory == null ? List.of() : memory.topics()));
+        UUID focus = everyone ? null : subject.id() != null ? subject.id() : memory == null ? null : memory.focus();
+        String ask = ms ? "Saya hanya boleh menyemak satu hari pada satu masa, bukan seminggu atau beberapa hari. Tarikh kerja yang mana? "
+                + "Tulis hari dan bulan."
+                : "I can check one day at a time, not a week or several days. Which work date? Write the day and month.";
+        return withFocus(early("NEEDS_CLARIFICATION", "OFFLINE", MODE_OFFLINE, ms, ask, null, List.of(),
+                pair.memory(focus, memory == null ? null : memory.intent(), memory == null ? List.of() : memory.topics())), analysis, focus);
+    }
+
+    /** Names the employee a date prompt is still about, only if the compared revisions have them. */
+    private static ReviewAnswer withFocus(ReviewAnswer a, ReviewAnalysis analysis, UUID id) {
+        Delta d = id == null ? null : analysis.delta(id);
+        if (d == null) return a;
+        Focus focus = new Focus(d.who().id().toString(), d.who().employeeNo(), d.who().fullName());
+        return new ReviewAnswer(a.status(), a.mode(), a.modeLabel(), a.language(), a.comparison(), focus, a.headline(), a.findings(),
+                a.reconciliation(), a.contributors(), a.unavailable(), a.clarification(), a.followUps(), a.context());
+    }
+
+    private static final Pattern EVERYONE = Pattern.compile("\\b(?:who|everyone|everybody|anyone|anybody|all (?:the )?(?:employees|staff)|"
+            + "company|total|team|staff|employees|siapa|semua|syarikat|keseluruhan)\\b");
+
+    /** The question is about the whole company, so the conversation's employee does not carry into it. */
+    private static boolean aboutEveryone(ReviewQuestion q) {
+        return q.named().isEmpty() && !q.has(Concept.PRONOUN_REF) && EVERYONE.matcher(q.dates().text()).find();
+    }
+
+    /**
+     * "Which date?" keeps and names the employee the reply will be about: the one the question names, else the conversation's.
+     * A question about everyone, or about somebody who cannot be told apart, keeps nobody.
+     */
+    private ReviewAnswer besideTheEmployee(ReviewAnswer a, ReviewQuestion q, Memory memory, Pair pair, Active active, Side selected,
+                                           boolean ms) {
+        UUID remembered = memory == null ? null : memory.focus();
+        boolean nobody = aboutEveryone(q) || q.unknownPerson() || !q.ambiguous().isEmpty() || q.has(Concept.OFFICER)
+                || q.named().size() > 1;
+        UUID id = q.named().size() == 1 ? q.named().get(0) : nobody ? null : remembered;
+        if (id == null && remembered == null) return a;
+        Side base = active == null ? selected : data.load(active.run(), active.revision());
+        ReviewAnalysis analysis = new ReviewAnalysis(base, selected, ms, true);
+        if (id != null && analysis.delta(id) == null) id = null;
+        ReviewMemory context = pair.memory(id, memory == null ? null : memory.intent(), memory == null ? List.of() : memory.topics());
+        Clarification asked = a.clarification() == null ? null : new Clarification(a.clarification().question(),
+                a.clarification().choices().stream().map(c -> new Choice(c.label(), c.question(), context)).toList());
+        ReviewAnswer kept = new ReviewAnswer(a.status(), a.mode(), a.modeLabel(), a.language(), null, null, a.headline(), a.findings(),
+                null, a.contributors(), a.unavailable(), asked, a.followUps(), context);
+        return withFocus(kept, analysis, id);
     }
 
     /** A clarification of a weekly question (who, or compared with what): no choice may lead to month figures. */
