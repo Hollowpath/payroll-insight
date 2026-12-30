@@ -7,7 +7,7 @@ import { Link, useLocation } from 'react-router-dom';
  * and Sign out.
  *
  * Wide screens: a disclosure button under which the panel opens. It closes on Escape (focus returns to the button), when focus or a click
- * leaves it, and after a navigation. Narrow screens (`inline`): the account lives inside the navigation sheet,
+ * leaves it, and after a navigation. It stays open while signing out, so a failed sign-out can be retried. Narrow screens (`inline`): the account lives inside the navigation sheet,
  * so the same content is shown in place, with no second disclosure to open.
  */
 export function AccountMenu({ name, roleName, hasProfile, hasLoginEmail = false, onSignOut, signingOut, inline = false }: {
@@ -49,7 +49,8 @@ export function AccountMenu({ name, roleName, hasProfile, hasLoginEmail = false,
       <div className="flex flex-col gap-2">
         {hasProfile && <Link to="/profile" className="button">My profile</Link>}
         {hasLoginEmail && <Link to="/account/email" className="button">Login email</Link>}
-        <button type="button" className="button" onClick={onSignOut} disabled={signingOut}>
+        {/* aria-disabled, not disabled: a disabled button loses focus, which would close the menu and hide this button. */}
+        <button type="button" className="button" onClick={signingOut ? undefined : onSignOut} aria-disabled={signingOut}>
           Sign out
         </button>
       </div>

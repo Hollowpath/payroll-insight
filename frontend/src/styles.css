@@ -156,7 +156,7 @@ input::placeholder { color: var(--ink-2); opacity: 1; }
 .nav-count { display: inline-grid; place-items: center; min-width: 1.4rem; height: 1.4rem; padding: 0 0.4rem; border-radius: 999px; background: var(--accent); color: var(--on-accent); font-size: 0.8125rem; font-weight: 700; line-height: 1; }
 .shell-header[data-compact] .menu-button { display: inline-flex; }
 .shell-header[data-compact] .shell-bar { flex-wrap: nowrap; }
-.shell-header[data-compact] .shell-sheet { display: none; position: absolute; top: 100%; left: 0; right: 0; max-height: calc(100dvh - 4rem); overflow-y: auto; background: var(--paper); border-bottom: 1px solid var(--rule-soft); box-shadow: var(--shadow); padding: var(--space-2) var(--gutter) var(--space-4); }
+.shell-header[data-compact] .shell-sheet { display: none; position: absolute; top: 100%; left: 0; right: 0; max-height: calc(100dvh - var(--header-height, 4rem)); overflow-y: auto; background: var(--paper); border-bottom: 1px solid var(--rule-soft); box-shadow: var(--shadow); padding: var(--space-2) var(--gutter) var(--space-4); }
 .shell-header[data-compact][data-open] .shell-sheet { display: block; }
 .shell-header[data-compact] .shell-nav { display: flex; flex-direction: column; flex-wrap: nowrap; gap: 0; border: 0; margin: 0; }
 .shell-header[data-compact] .nav-link { min-height: 3rem; border-bottom: 1px solid var(--rule-soft); border-left: 3px solid transparent; padding: 0 var(--space-3); border-radius: 0; font-size: 1.0625rem; }

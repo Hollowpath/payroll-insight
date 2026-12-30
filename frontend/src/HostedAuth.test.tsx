@@ -277,6 +277,8 @@ describe('hosted logout', () => {
     await user.click(await screen.findByRole('button', { name: /account menu/ }));
     await user.click(await screen.findByRole('button', { name: 'Sign out' }));
     expect(await screen.findByRole('alert')).toHaveTextContent(/still signed in/i);
+    // In the sticky header, so it stays in view on a scrolled page and is not covered by the narrow-screen menu.
+    expect(screen.getByRole('banner')).toContainElement(screen.getByRole('alert'));
     expect(screen.getByRole('navigation', { name: 'Main' })).toBeInTheDocument();
     expect(go).not.toHaveBeenCalled();
     healthy = true;                                                                               // the menu stays open after a failed sign-out

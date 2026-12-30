@@ -7,10 +7,10 @@ import { AccountMenu } from './AccountMenu';
 
 const LONG = 'Alexandria Montgomery-Featherstonehaugh';
 
-function renderMenu({ name = 'Synthetic Officer', onSignOut = vi.fn(), inline = false, hasLoginEmail = false } = {}) {
+function renderMenu({ name = 'Synthetic Officer', onSignOut = vi.fn(), inline = false, hasLoginEmail = false, signingOut = false } = {}) {
   render(
     <MemoryRouter>
-      <AccountMenu name={name} roleName="Payroll Officer" hasProfile hasLoginEmail={hasLoginEmail} onSignOut={onSignOut} signingOut={false} inline={inline} />
+      <AccountMenu name={name} roleName="Payroll Officer" hasProfile hasLoginEmail={hasLoginEmail} onSignOut={onSignOut} signingOut={signingOut} inline={inline} />
     </MemoryRouter>,
   );
   return userEvent.setup();
@@ -124,5 +124,17 @@ describe('AccountMenu: opening and signing out', () => {
       host.remove();
       actGlobal.IS_REACT_ACT_ENVIRONMENT = before;
     }
+  });
+
+  // A disabled button loses focus in real browsers, which closes the menu and hides Sign out. jsdom does not do that, so assert the cause.
+  it('while signing out, keeps the button focusable, marks it unavailable and ignores further clicks', async () => {
+    const onSignOut = vi.fn();
+    const user = renderMenu({ onSignOut, signingOut: true });
+    await openPanel(user);
+    const signOut = screen.getByRole('button', { name: 'Sign out' });
+    expect(signOut).not.toHaveAttribute('disabled');
+    expect(signOut).toHaveAttribute('aria-disabled', 'true');
+    await user.click(signOut);
+    expect(onSignOut).not.toHaveBeenCalled();
   });
 });
