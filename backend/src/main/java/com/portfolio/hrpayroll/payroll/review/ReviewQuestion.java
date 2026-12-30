@@ -95,6 +95,9 @@ record ReviewQuestion(List<Concept> tokens, List<UUID> named, Set<UUID> ambiguou
             "potongan", "pekerja", "bulan", "semakan", "cuti", "pula", "adakah", "perbezaan", "berbanding", "sebelumnya", "jumlah",
             "bukti", "jelaskan", "lebih", "apa", "minggu");
 
+    private static final Set<String> DAY_NAMES = Set.of("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday",
+            "saturdays", "sundays", "sabtu");
+
     static ReviewQuestion read(String question, List<Person> people, int year) {
         String lower = question.toLowerCase(Locale.ROOT).replace('’', '\'');
         boolean hostile = HOSTILE.matcher(lower).find() || ACTION.matcher(lower).find();
@@ -249,8 +252,8 @@ record ReviewQuestion(List<Concept> tokens, List<UUID> named, Set<UUID> ambiguou
             String raw = m.group();
             if (sentenceStart || raw.length() < 3 || !Character.isUpperCase(raw.charAt(0)) || !Character.isLowerCase(raw.charAt(1))) continue;
             String word = raw.toLowerCase(Locale.ROOT).replace('’', '\'').replaceAll("'s$", "");
-            // "Minggu" is Sunday or a week, never a name.
-            if (word.equals("minggu") || known.contains(word) || ReviewVocabulary.FILLER.contains(word) || monthIndex(word) > 0 || inAnyPhrase(word)) continue;
+            // "Minggu" is Sunday or a week, never a name, and neither is a day written with its capital.
+            if (word.equals("minggu") || DAY_NAMES.contains(word) || known.contains(word) || ReviewVocabulary.FILLER.contains(word) || monthIndex(word) > 0 || inAnyPhrase(word)) continue;
             return true;
         }
         return false;

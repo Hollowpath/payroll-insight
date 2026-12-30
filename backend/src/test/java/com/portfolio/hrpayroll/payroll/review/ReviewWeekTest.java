@@ -35,12 +35,14 @@ class ReviewWeekTest {
     private final UUID first = UUID.randomUUID(), second = UUID.randomUUID();
     private final ReviewData data = mock(ReviewData.class);
     private ReviewService service;
+    private ReviewPlanning planning;
 
     @BeforeEach
     void setUp() {
         Answer<Object> offline = call -> call.getMethod().getReturnType() == ReviewPlanning.Outcome.class
                 ? new ReviewPlanning.Outcome(null, false) : Mockito.RETURNS_DEFAULTS.answer(call);
-        service = new ReviewService(data, mock(ReviewPlanning.class, offline));
+        planning = mock(ReviewPlanning.class, offline);
+        service = new ReviewService(data, planning);
 
         Revision january = new Revision(UUID.randomUUID(), 1);
         List<Revision> february = List.of(new Revision(UUID.randomUUID(), 1), new Revision(UUID.randomUUID(), 2));
@@ -482,10 +484,10 @@ class ReviewWeekTest {
                 ? "Saya boleh menyemak satu tarikh pada satu masa. Tarikh yang mana?" : "I can check one date at a time. Which date?");
         assertThat(which.comparison()).as(question).isNull();
         assertThat(which.clarification()).as(question).isNotNull();
-        assertThat(which.clarification().choices()).as(question).extracting(Choice::label)
-                .containsExactly(m.atDay(9).toString(), m.atDay(10).toString());
         String name = m.getMonthValue() == 1 ? (language.equals("ms") ? "Januari" : "January")
                 : language.equals("ms") ? "Februari" : "February";
+        assertThat(which.clarification().choices()).as(question).extracting(Choice::label)
+                .containsExactly("9 " + name + " 2026", "10 " + name + " 2026");
         for (int i = 0; i < 2; i++) {
             Choice c = which.clarification().choices().get(i);
             int day = 9 + i;
@@ -597,29 +599,112 @@ class ReviewWeekTest {
         }
     }
 
-    /** Recorded before loose periods were read: a question about a rate or a rule is answered as any other. */
+    private static final String NO_WEEKEND_EN = "This application supports overtime only on normal working days, Monday to Friday, "
+            + "so it has no weekend overtime rate.";
+    private static final String NO_WEEKEND_MS = "Aplikasi ini hanya menyokong kerja lebih masa pada hari bekerja biasa, Isnin hingga Jumaat, "
+            + "jadi tiada kadar kerja lebih masa hujung minggu.";
+
+    private static void saysThereIsNoWeekendRate(ReviewAnswer a, String language, String q) {
+        assertThat(a.status()).as(q + " -> " + a.headline()).isEqualTo("ANSWERED");
+        assertThat(a.headline()).as(q).isEqualTo(language.equals("ms") ? NO_WEEKEND_MS : NO_WEEKEND_EN);
+        assertThat(a.language()).as(q).isEqualTo(language);
+        assertThat(a.comparison()).as(q).isNull();
+        assertThat(a.reconciliation()).as(q).isNull();
+        assertThat(a.findings()).as(q).isEmpty();
+        assertThat(a.contributors()).as(q).isEmpty();
+        assertThat(a.unavailable()).as(q).isEmpty();
+        assertThat(a.clarification()).as(q).isNull();
+        assertThat(a.context()).as(q).isNotNull();
+    }
+
+    private static final String[][] WEEKEND_RATE = {
+            {"en", "What is the overtime rate on the weekend?"}, {"en", "What is the weekend overtime rate?"},
+            {"en", "Do we pay overtime on weekends?"}, {"en", "How is weekend overtime calculated?"},
+            {"en", "How is overtime on weekends calculated?"}, {"en", "Why is the overtime rate higher on the weekend?"},
+            {"en", "What rate applies to overtime at the weekend?"}, {"en", "What is the weekend rate?"}, {"en", "weekend overtime rate"},
+            {"en", "Is overtime paid on the weekend?"}, {"en", "Is weekend overtime allowed?"}, {"en", "Are weekends paid double?"},
+            {"en", "Are we supposed to pay overtime on weekends?"}, {"en", "What is the weekend overtime pay?"}, {"ms", "Berapakah bayaran kerja lebih masa hujung minggu?"},
+            {"en", "What is the overtime rate on Saturday?"}, {"en", "Do we pay overtime on Sundays?"},
+            {"en", "What is Badrul's weekend overtime rate?"},
+            {"ms", "Berapakah kadar kerja lebih masa pada hujung minggu?"}, {"ms", "Berapakah kadar kerja lebih masa hujung minggu?"},
+            {"ms", "Bagaimana kerja lebih masa hujung minggu dikira?"}, {"ms", "Berapakah kadar kerja lebih masa pada hari Sabtu?"},
+            {"ms", "Berapa kadar OT hari Minggu?"}};
+
     @Test
-    void aGeneralWeekendRateQuestionIsAnsweredAsBefore() {
+    void aWeekendRateQuestionIsAnsweredWithoutAnyFiguresOrPlanner() {
+        for (String[] a : WEEKEND_RATE) {
+            saysThereIsNoWeekendRate(ask("2026-02", a[0], a[1], null), a[0], a[1]);
+        }
+        Mockito.verifyNoInteractions(planning);
+    }
+
+    @Test
+    void aWeekendRateAnswerKeepsTheComparisonAndEmployeeForTheNextQuestion() {
         ReviewMemory before = ask("Why did Badrul's net pay change compared with revision 1?", null).context();
-        String overtimeAndBasic = "Overtime pay RM0.00; Basic pay RM0.00. ", overtime = "Overtime pay RM0.00. ";
-        String[][] asked = {{"en", "What is the overtime rate on the weekend?", overtimeAndBasic},
-                {"en", "What is the weekend overtime rate?", overtimeAndBasic},
-                {"en", "How is overtime on weekends calculated?", overtime},
-                {"en", "Why is the overtime rate higher on the weekend?", overtimeAndBasic},
-                {"en", "What rate applies to overtime at the weekend?", "Basic pay RM0.00; Overtime pay RM0.00. "},
-                {"en", "What is the weekend rate?", "Basic pay RM0.00. "},
-                {"ms", "Berapakah kadar kerja lebih masa hujung minggu?", "Bayaran kerja lebih masa RM0.00. "},
-                {"ms", "Bagaimana kerja lebih masa hujung minggu dikira?", "Bayaran kerja lebih masa RM0.00. "}};
-        for (String[] a : asked) {
-            boolean ms = a[0].equals("ms");
-            ReviewAnswer company = ask("2026-02", a[0], a[1], null);
-            assertThat(company.status()).as(a[1]).isEqualTo("ANSWERED");
-            assertThat(company.headline()).as(a[1])
-                    .isEqualTo(a[2] + (ms ? "Gaji bersih syarikat tidak berubah." : "Company net pay did not change."));
-            ReviewAnswer one = ask("2026-02", a[0], a[1], before);
-            assertThat(one.status()).as(a[1]).isEqualTo("ANSWERED");
-            assertThat(one.headline()).as(a[1])
-                    .isEqualTo(a[2] + (ms ? "Badrul Test: gaji bersih tidak berubah." : "Badrul Test: net pay did not change."));
+        for (String[] a : WEEKEND_RATE) {
+            ReviewAnswer after = ask("2026-02", a[0], a[1], before);
+            saysThereIsNoWeekendRate(after, a[0], a[1]);
+            assertThat(after.context()).as(a[1]).isEqualTo(before);
+        }
+        ReviewAnswer day = ask("10 February", ask("2026-02", "en", "What is the weekend rate?", before).context());
+        assertThat(day.focus().employeeId()).isEqualTo(second.toString());
+        assertThat(day.context().baseRevisionNo()).isEqualTo(1);
+    }
+
+    @Test
+    void aWeekendRateQuestionIsAnsweredOnTheFirstRun() {
+        saysThereIsNoWeekendRate(ask("2026-01", "en", "What is the weekend overtime rate?", null), "en", "first run");
+        saysThereIsNoWeekendRate(ask("2026-01", "ms", "Berapakah kadar kerja lebih masa hujung minggu?", null), "ms", "first run");
+    }
+
+    @Test
+    void aDateBesideAWeekendRateQuestionIsAnsweredToo() {
+        for (String q : new String[] {"What is the overtime rate on Saturday 7 February?",
+                "Did Badrul work overtime on 7 February? What is the weekend overtime rate?",
+                "What is the weekend overtime rate, and did Badrul work overtime on 7 February?"}) {
+            ReviewAnswer a = ask(q, null);
+            assertThat(a.status()).as(q).isEqualTo("ANSWERED");
+            assertThat(a.headline()).as(q).startsWith(NO_WEEKEND_EN + " ").contains("7 February 2026").doesNotContain("RM");
+            assertThat(a.comparison()).as(q).isNull();
+        }
+        ReviewAnswer two = ask("What is the weekend overtime rate? Did Badrul work on 9 and 10 February?", null);
+        assertThat(two.status()).isEqualTo("NEEDS_CLARIFICATION");
+        assertThat(two.headline()).startsWith(NO_WEEKEND_EN + " ").contains("Which date?");
+        assertThat(two.clarification().choices()).hasSize(2);
+    }
+
+    @Test
+    void aComparisonBesideAWeekendRateQuestionIsMadeToo() {
+        ReviewAnswer a = ask("What is the weekend overtime rate? Compare revision 2 with 1.", null);
+        assertThat(a.status()).isEqualTo("ANSWERED");
+        assertThat(a.headline()).startsWith(NO_WEEKEND_EN + " ");
+        assertThat(a.comparison().base().revisionNo()).isEqualTo(1);
+        ReviewAnswer missing = ask("What is the weekend overtime rate compared with revision 7?", null);
+        assertThat(missing.status()).isEqualTo("UNAVAILABLE");
+        assertThat(missing.headline()).startsWith(NO_WEEKEND_EN + " ").contains("does not exist");
+    }
+
+    @Test
+    void questionsAboutWhatHappenedOrAnyOtherRateAreUnchanged() {
+        for (String q : new String[] {"Did Badrul work overtime on the weekend?", "Did Badrul work overtime last weekend?",
+                "What is the overtime rate for last weekend?", "Was weekend overtime paid at a higher rate last week?"}) {
+            asksForADate(ask(q, null), q);
+        }
+        ReviewAnswer saturday = ask("Did Badrul work overtime on 7 February?", null);
+        assertThat(saturday.headline()).contains("7 February 2026").doesNotContain("weekend overtime rate");
+        assertThat(ask("Did Badrul work overtime on Saturday 7 February?", null).headline()).contains("Badrul Test", "7 February 2026");
+        ReviewAnswer rate = ask("What is the overtime rate?", null);
+        assertThat(rate.headline()).doesNotContain("weekend");
+        assertThat(rate.comparison()).isNotNull();
+    }
+
+    @Test
+    void anotherKindOfWeekendRateStaysUnsupported() {
+        ReviewMemory before = ask("Why did Badrul's net pay change compared with revision 1?", null).context();
+        for (String q : new String[] {"What is the weekend cinema rate?", "What is the hotel rate on Saturday?",
+                "Berapakah kadar tiket wayang hujung minggu?"}) {
+            assertThat(ask(q, before).status()).as(q).isEqualTo("UNSUPPORTED_QUESTION");
+            assertThat(ask(q, null).status()).as(q).isEqualTo("UNSUPPORTED_QUESTION");
         }
     }
 
@@ -693,7 +778,7 @@ class ReviewWeekTest {
         boolean ms = language.equals("ms");
         assertThat(which.clarification().choices()).as(q).extracting(Choice::label).containsExactly(
                 ms ? "Semakan 2 berbanding semakan 1" : "Revision 2 compared with revision 1",
-                (ms ? "Rekod pada " : "The records for ") + "2026-02-09", (ms ? "Rekod pada " : "The records for ") + "2026-02-10");
+                (ms ? "Rekod pada 9 Februari 2026" : "The records for 9 February 2026"), (ms ? "Rekod pada 10 Februari 2026" : "The records for 10 February 2026"));
         which.clarification().choices().forEach(c -> assertTwoVersusOne(c.context(), second, c.label()));
 
         Choice compare = which.clarification().choices().get(0);
@@ -796,7 +881,7 @@ class ReviewWeekTest {
         ReviewMemory before = revisionThreeWithOneAbout("Badrul");
         ReviewAnswer which = ask("Compare with January. Did Badrul work overtime on 9 and 10 February?", before);
         assertThat(which.clarification().choices()).extracting(Choice::label).containsExactly(
-                "Compare whole months: February 2026 with January 2026", "The records for 2026-02-09", "The records for 2026-02-10");
+                "Compare whole months: February 2026 with January 2026", "The records for 9 February 2026", "The records for 10 February 2026");
         Choice month = which.clarification().choices().get(0);
         assertThat(ask(month.question(), month.context()).comparison().base().wageMonth()).isEqualTo("2026-01");
         for (Choice c : which.clarification().choices().subList(1, 3)) {
