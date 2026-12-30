@@ -1,6 +1,6 @@
 # Demo walkthrough: two Paid months, an explanation and a comparison
 
-This page takes a fresh clone to **two Paid payroll months (January and February 2026)**, then shows what an employee sees in **Explain my pay** what the Payroll Officer and Admin see when they compare the two months, and what the **Payroll Calculator** and **AI Payroll Review** show on the same data. It uses only published files and public configuration; no private script, no AWS and no AI model are involved.
+This walkthrough takes a fresh clone through two Paid payroll months (January and February 2026). It shows what an employee sees in **Explain my pay**, how the Payroll Officer and Admin compare the two months, and how to use the **Payroll Calculator** and **AI Payroll Review** with the same data. It uses only published files and public configuration; no private script, no AWS and no AI model are involved.
 
 **Validated.** On 2026-12-21 the procedure below was run end to end against a disposable PostgreSQL 16 container and a clean worktree of this repository, with the payroll actions issued through the same API endpoints the screens call (not by clicking through a browser), and the resulting pages were then captured in a browser. The figures in [Expected results](#expected-results) are the ones it produced. Nothing here is a statutory-compliance claim: see [payroll-scope.md](payroll-scope.md).
 
@@ -84,7 +84,7 @@ Sign in as **Synthetic Employee A** and open **Calculator**. Choose **February 2
 Nothing is saved, and the result is an estimate, not payroll. **Reset to baseline** undoes the edit. See [payroll-calculator.md](payroll-calculator.md).
 
 ## 7. Ask AI Payroll Review
-Sign in as the **Payroll Officer** (or Admin), open the `2026-02` run and its **AI Payroll Review**. With the default settings **no AI model is used**, and each answer says so.
+Sign in as the **Payroll Officer** (or Admin), open the `2026-02` payroll run and select **Investigate this run** under **AI Payroll Review**. With the default settings **no AI model is used**, and each answer says so.
 
 | Ask | Answer on the demo database |
 |---|---|
