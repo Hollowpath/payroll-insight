@@ -1,6 +1,6 @@
 # Payroll Insight
 
-> Monthly payroll for a supported 2026 Malaysian profile, built to be inspected: immutable checksummed revisions, server-enforced roles, bilingual payslips, and an "Explain my pay" that states saved figures and never invents a cause. Synthetic data only.
+> Monthly payroll for a supported 2026 Malaysian profile, built to be inspected: immutable checksummed revisions, server-enforced roles, bilingual payslips, a what-if payroll calculator, a payroll review that answers questions from saved revisions, and an "Explain my pay" that states saved figures and never invents a cause. Synthetic data only.
 
 [![CI](https://github.com/Hollowpath/payroll-insight/actions/workflows/ci.yml/badge.svg)](https://github.com/Hollowpath/payroll-insight/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
@@ -8,7 +8,20 @@
 
 **This is a demonstration, not certified payroll software, and it must not hold real data.** Nothing here is legal, employment-law or statutory-compliance assurance: see [scope and limits](#scope-and-limits).
 
-A Payroll Officer prepares and calculates a month, the Admin approves it and records the external payment, and each employee then sees their own payslip and can ask **Explain my pay**. The Officer and Admin can compare two Paid months, company-wide and per employee. Calculations use versioned statutory tables whose [sources and checksums](docs/statutory-data.md) are recorded.
+A Payroll Officer prepares and calculates a month, the Admin approves it and records the external payment, and each employee then sees their own payslip and can ask **Explain my pay**. The Officer and Admin can compare two Paid months, company-wide and per employee, and ask **AI Payroll Review** why figures changed; every signed-in user can try pay scenarios in the **Payroll Calculator**, which saves nothing. Calculations use versioned statutory tables whose [sources and checksums](docs/statutory-data.md) are recorded.
+
+## Calculator and payroll review
+These two features are on `main` and proposed for [v0.2.0](docs/release-notes/v0.2.0.md), which is **not yet released**; [v0.1.0](docs/release-notes/v0.1.0.md) does not contain them.
+
+<p align="center"><img src="docs/screenshots/officer-payroll-review-desktop-light.png" alt="AI Payroll Review answer: company net pay rose by RM338.43 from January to February 2026, with Test Employee A contributing RM302.08 and Test Officer RM36.35, and the note that no AI model was used." width="900"><br><sub><b>Payroll review:</b> February against January on a synthetic test fixture: who contributed, and how the change adds up.</sub></p>
+
+<p align="center"><img src="docs/screenshots/employee-calculator-desktop-light.png" alt="Payroll calculator for March 2026: a scenario with estimated take-home pay of RM 3,456.68, RM 102.72 lower than the personal baseline, with the totals compared side by side." width="900"><br><sub><b>Calculator:</b> a scenario against the employee's own baseline. It is an estimate and nothing is saved.</sub></p>
+
+- **AI Payroll Review uses built-in rules by default.** No model is called; the server computes every figure and writes every sentence. An optional model planner is **disabled** and has **never been run against a live model**. [How it works](docs/ai-payroll-review.md).
+- **Date reading is limited.** A date such as `14 January` is answered from that day's saved records. A relative expression such as "last week" is **not** recognised, and the answer shows month figures.
+- **The calculator** reuses the payroll engine for the supported 2026 profile only. [Who sees what, and limits](docs/payroll-calculator.md).
+
+The figures above come from the test fixture, not from the demo database; the [demo walkthrough](docs/demo-walkthrough.md#6-try-the-payroll-calculator) gives the demo database's own figures. The captures are cropped and are from the local application, not AWS.
 
 ## Screenshots
 <p align="center"><a href="docs/screenshots/full/employee-explain-my-pay-desktop-light-full.png"><img src="docs/screenshots/employee-explain-my-pay-desktop-light.png" alt="Explain my pay, desktop, light: net pay RM 3430.35 with a +RM 85.30 change from the previous month, then the first explanation card." width="900"></a><br><sub><b>Employee:</b> Explain my pay leads with net pay and the change from last month, then headed cards written from saved figures.</sub></p>
@@ -28,12 +41,14 @@ Captured from the local application on the [demo database](docs/demo-walkthrough
 
 ## Engineering decisions worth inspecting
 - **Immutable, checksummed payroll revisions.** Each calculation is a new revision; approval binds the exact revision the Admin reviewed; recalculation clears both declarations; Submitted, Approved and Paid months lock the leave, overtime, calendar and employee changes that feed them. Tests: `PayrollRunIT`, `PayrollLifecycleIT`, `PayrollConcurrencyIT`.
+- **A review that cannot choose its own evidence.** AI Payroll Review reads only saved revisions, checks every named month, revision and employee on the server, and asks rather than substituting a target. An optional model, off by default, may only pick from allowlisted checks using coded topic words, with no names, amounts, dates or question text. Tests: `PayrollReview*IT`, `PayrollReviewPlanningTest`.
+- **One calculation engine.** The calculator runs scenarios through the same engine as payroll runs and writes nothing. Tests: `CalculatorApiIT`, `CalculatorCompareTest`.
 - **Separation of duties, enforced twice.** The Officer submits and the Admin approves and records payment; roles are checked in URL rules and method security and re-read from the database on every request. Tests: `AccessControlIT`, `SingleAdminOfficerIT`.
 - **Explanations that cannot invent causes.** The server writes each point from the saved payslip, re-checks the arithmetic before stating it, labels money, days and minutes separately, and never states why an amount changed. An optional model may only order existing points and is sent no amounts. Tests: `Explanation*IT`, `PayslipInsights.test.tsx`; design in [docs/bedrock-explanations.md](docs/bedrock-explanations.md).
 - **Statutory data with provenance.** EPF, SOCSO, EIS and PCB tables are versioned CSV resources whose SHA-256 is verified at startup against recorded source metadata; history rows never change. See [docs/statutory-data.md](docs/statutory-data.md).
 - **Least privilege in the database.** The app runs as a role that cannot migrate, alter the schema or change audit rows. Tests: `RuntimeRoleIT`.
 - **Hosted sessions with an inactivity and an absolute limit.** 30 minutes idle or 8 hours after sign-in, enforced by the server; background polling never extends them; a late update cannot revive an expired or revoked session.
-- **One accessible design system** for all three roles in light and dark themes: responsive tables with visible scroll cues, dialogs and menus that trap or restore focus, and an automated audit of 204 page captures with no page-wide overflow and no enabled text below WCAG AA contrast (not a screen-reader test).
+- **One accessible design system** for all three roles in light and dark themes: responsive tables with visible scroll cues, dialogs and menus that trap or restore focus, and an automated audit of 204 page captures with no page-wide overflow and no enabled text below WCAG AA contrast (run for v0.1.0, before the calculator and review pages; not a screen-reader test).
 
 ```mermaid
 flowchart LR
@@ -69,7 +84,8 @@ The full bash and Windows PowerShell commands are in [docs/getting-started.md](d
 |---|---|---|
 | **Local, 2026-12-21** | Backend `verify` at `704e870`: 1,003 tests run, 3 skipped (opt-in demo tools), 0 failures, 0 errors; frontend 28 files, 320 tests; at `3abf439` `npm audit` 0 vulnerabilities and lint, typecheck, tests and build passing; offline operational checks 957 passing across 16 suites | Not CI, not AWS, no screen reader, no load testing |
 | **GitHub CI, release `b48ed04`** | CI, Documentation links, Workflow lint and security, Operational scripts (offline) and CodeQL all succeeded on `main` at `b48ed04`, the commit tagged as the [v0.1.0 release](https://github.com/Hollowpath/payroll-insight/releases/tag/v0.1.0) (Dependency checks last ran on `fa37c51`, also success; read 2026-12-21). **CodeQL: 0 open alerts** (5 fixed, 2 dismissed as false positives) and **Dependabot: 0 open alerts**: [docs/repository-security.md](docs/repository-security.md) | The `main` ruleset requires a pull request and four CI checks (no approvals); its enforcement is unexercised. CI is not AWS and not compliance assurance |
-| **Temporary AWS rehearsal, 2026-12-20, revision `963c5d0`** | All three roles on a temporary, synthetic-data deployment: account lifecycle, leave, overtime, substitute days, January and February payroll with a comparison, a payslip PDF and CSV, and an AI-assisted explanation (Bedrock configured for Mantle in London; AI-assisted output observed in the browser; the provider invocation itself not independently verified). Torn down, 30 PASS; the 2026-12-21 recheck of leftover resources again gave **30 PASS, 0 FAIL** (a stale tagging-index entry for the deleted Cognito user pool was corroborated absent by a direct lookup and an ID-filtered listing; owner-reported). [Record](docs/deployment-verification-2026-12-20.md) | Cost Explorer for 20-21 Dec showed about USD 0.21 of account-wide usage, fully credit-offset, USD 0.00 net (not attributable to this rehearsal alone; not an invoice reconciliation); backup restore, load; **later application changes** (session limits, redesign, richer explanations, other fixes) were verified locally only and have not run on AWS or against real Cognito |
+| **Local and GitHub CI, calculator and review, 2026-12-30** | At `2775010`: backend `verify` 1,070 tests run, 3 skipped (opt-in tools), 0 failures, 0 errors; frontend 354 tests, lint, typecheck and build passing. All 11 checks passed on [pull request #75](https://github.com/Hollowpath/payroll-insight/pull/75), and CI passed again on the merge commit `1e90ca4` | No live model, not AWS, no screen reader; the review page was not checked in the desktop dark theme |
+| **Temporary AWS rehearsal, 2026-12-20, revision `963c5d0`** | All three roles on a temporary, synthetic-data deployment: account lifecycle, leave, overtime, substitute days, January and February payroll with a comparison, a payslip PDF and CSV, and an AI-assisted explanation (Bedrock configured for Mantle in London; AI-assisted output observed in the browser; the provider invocation itself not independently verified). Torn down, 30 PASS; the 2026-12-21 recheck of leftover resources again gave **30 PASS, 0 FAIL** (a stale tagging-index entry for the deleted Cognito user pool was corroborated absent by a direct lookup and an ID-filtered listing; owner-reported). [Record](docs/deployment-verification-2026-12-20.md) | Cost Explorer for 20-21 Dec showed about USD 0.21 of account-wide usage, fully credit-offset, USD 0.00 net (not attributable to this rehearsal alone; not an invoice reconciliation); backup restore, load; **later application changes** (session limits, redesign, richer explanations, the calculator, payroll review and other fixes) were verified locally and by CI only and have not run on AWS or against real Cognito |
 
 No standing AWS deployment exists. Evidence detail: [docs/aws-and-ai-evidence.md](docs/aws-and-ai-evidence.md), [docs/testing.md](docs/testing.md), [release notes v0.1.0](docs/release-notes/v0.1.0.md), published as the [v0.1.0 release](https://github.com/Hollowpath/payroll-insight/releases/tag/v0.1.0).
 
@@ -87,6 +103,7 @@ Java 21 and Spring Boot 4 (REST, Spring Security, Flyway), PostgreSQL 16, React 
 - **No payment is made and no bank file is produced**; the Admin records that an external payment happened.
 - **Statutory tables are not authority-reviewed**; the payslip glossary `PSG-2026-01` is the owner's self-review of AI-assisted wording, not an independent translation.
 - **No standing deployment, MFA or login throttling.** Local authentication is development-only. The document worker is off by default, and payslip fonts cover Latin, Greek and Cyrillic only.
+- **The payroll review is rule-based and can misread unusual wording**, including relative dates; its optional model planner is unverified against any live model.
 - **Verification is partial:** no screen-reader testing, backup restore or load testing.
 
 Full list: [docs/payroll-scope.md](docs/payroll-scope.md) and [docs/engineering-readiness.md](docs/engineering-readiness.md).
