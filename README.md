@@ -11,7 +11,7 @@
 A Payroll Officer prepares and calculates a month, the Admin approves it and records the external payment, and each employee then sees their own payslip and can ask **Explain my pay**. The Officer and Admin can compare two Paid months, company-wide and per employee, and ask **AI Payroll Review** why figures changed; every signed-in user can try pay scenarios in the **Payroll Calculator**, which saves nothing. Calculations use versioned statutory tables whose [sources and checksums](docs/statutory-data.md) are recorded.
 
 ## Calculator and payroll review
-These two features are on `main` and proposed for [v0.2.0](docs/release-notes/v0.2.0.md), which is **not yet released**; [v0.1.0](docs/release-notes/v0.1.0.md) does not contain them.
+These two features are part of [v0.2.0](docs/release-notes/v0.2.0.md); [v0.1.0](docs/release-notes/v0.1.0.md) does not contain them.
 
 <p align="center"><img src="docs/screenshots/officer-payroll-review-desktop-light.png" alt="AI Payroll Review answer: company net pay rose by RM338.43 from January to February 2026, with Test Employee A contributing RM302.08 and Test Officer RM36.35, and the note that no AI model was used." width="900"><br><sub><b>Payroll review:</b> February against January on a synthetic test fixture: who contributed, and how the change adds up.</sub></p>
 
