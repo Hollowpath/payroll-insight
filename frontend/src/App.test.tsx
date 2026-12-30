@@ -352,14 +352,18 @@ describe('sign-in', () => {
 
 describe('list states', () => {
   it('shows loading, then the empty state', async () => {
-    let release: (v: { status: number; body: unknown }) => void = () => {};
+    let release: ((v: { status: number; body: unknown }) => void) | undefined;
     mockApi({
       'POST /api/auth/login': loginAs(admin),
       'GET /api/employees': () => new Promise((resolve) => { release = resolve; }),
     });
     await signIn();
     expect(await screen.findByRole('status')).toHaveTextContent('Loading employees…');
-    release({ status: 200, body: { items: [], page: 0, size: 20, totalElements: 0, totalPages: 0 } });
+    // The loading text is on screen from the first render, before the effect that sends the request has necessarily
+    // run. Answer only once the request is waiting, or the answer goes nowhere and the page loads for ever.
+    await waitFor(() => expect(release).toBeDefined());
+    expect(screen.getByRole('status')).toHaveTextContent('Loading employees…');
+    release!({ status: 200, body: { items: [], page: 0, size: 20, totalElements: 0, totalPages: 0 } });
     expect(await screen.findByText('There are no employees yet.')).toBeInTheDocument();
   });
 
