@@ -3,8 +3,7 @@ import { Link } from 'react-router-dom';
 import { TableRegion } from '../../components';
 import { plainText } from '../../plainText';
 import type { ReviewAnswer, ReviewFinding, ReviewMemory, ReviewSide } from '../../types';
-import { statusText } from '../PayrollPage';
-import { WORDS, type AnswerWords } from './labels';
+import { reviewStatus, WORDS, type AnswerWords } from './labels';
 
 const BASIS_TONE: Record<ReviewFinding['basis'], string> = {
   PERSISTED: 'badge-supported',
@@ -30,16 +29,14 @@ function AppLink({ href, children }: { href: string; children: ReactNode }) {
   return href.startsWith('/payroll/') ? <Link to={href}>{children}</Link> : <span>{children}</span>;
 }
 
-const MALAY_STATUS: Record<string, string> = { DRAFT: 'Draf', SUBMITTED: 'Dihantar', APPROVED: 'Diluluskan', PAID: 'Dibayar' };
-
 const side = (s: ReviewSide, w: AnswerWords, language: ReviewAnswer['language']) =>
-  `${s.wageMonth}, ${w.revision} ${s.revisionNo} (${(language === 'ms' && MALAY_STATUS[s.status]) || statusText(s.status)})`;
+  `${s.wageMonth}, ${w.revision} ${s.revisionNo} (${reviewStatus(s.status, language)})`;
 
 interface Props {
   answer: ReviewAnswer;
   /** Only the latest answer offers clarification and follow-up buttons; an earlier one is a record. */
-  onChoice?: (question: string, context: ReviewMemory | null) => void;
-  onFollowUp?: (question: string) => void;
+  onChoice?: (question: string, context: ReviewMemory | null, label: string) => void;
+  onFollowUp?: (question: string, label: string) => void;
   headingRef?: Ref<HTMLHeadingElement>;
 }
 
@@ -73,7 +70,7 @@ export function AnswerView({ answer, onChoice, onFollowUp, headingRef }: Props) 
           {onChoice && (
             <div className="actions">
               {clarification.choices.map((c) => (
-                <button key={c.label} type="button" className="button" onClick={() => onChoice(c.question, c.context)}>{c.label}</button>
+                <button key={c.label} type="button" className="button" onClick={() => onChoice(c.question, c.context, c.label)}>{c.label}</button>
               ))}
             </div>
           )}
@@ -83,7 +80,7 @@ export function AnswerView({ answer, onChoice, onFollowUp, headingRef }: Props) 
       {contributors.length > 0 && (
         <section aria-labelledby={`${id}-who`}>
           <h3 id={`${id}-who`}>{w.contributors}</h3>
-          <TableRegion>
+          <TableRegion words={w.table}>
             <table className="table table--stacked" aria-labelledby={`${id}-who`}>
               <thead>
                 <tr>
@@ -139,7 +136,7 @@ export function AnswerView({ answer, onChoice, onFollowUp, headingRef }: Props) 
           </p>
           <details className="evidence-details">
             <summary>{w.showNumbers}</summary>
-            <TableRegion>
+            <TableRegion words={w.table}>
               <table className="table table--stacked">
                 <caption>{reconciliation.title}</caption>
                 <thead>
@@ -175,7 +172,7 @@ export function AnswerView({ answer, onChoice, onFollowUp, headingRef }: Props) 
         <section aria-labelledby={`${id}-next`}>
           <h3 id={`${id}-next`}>{w.followUps}</h3>
           <div className="actions">
-            {followUps.map((f) => <button key={f.label} type="button" className="button" onClick={() => onFollowUp(f.question)}>{f.label}</button>)}
+            {followUps.map((f) => <button key={f.label} type="button" className="button" onClick={() => onFollowUp(f.question, f.label)}>{f.label}</button>)}
           </div>
         </section>
       )}

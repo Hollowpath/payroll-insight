@@ -100,7 +100,7 @@ record ReviewDates(String text, List<LocalDate> days, boolean invalid, boolean v
      * Weeks, a weekend or several days, with or without a date. "Weekly", "per week", a weekend in general ("the weekend rate")
      * and "hari Minggu" (Sunday) are not one.
      */
-    private static final Pattern WEEK = Pattern.compile(
+    static final Pattern WEEK = Pattern.compile(
             "\\b(?:last|this|these|past|previous|prior|next|coming|following|preceding|current|that|same|other|recent|first|second|third|fourth|final|"
             + "1st|2nd|3rd|4th)(?:\\s+" + COUNT + ")?(?:\\s+(?:full|working|work|pay))?\\s+weeks?\\b(?!-end)|"
             + "\\b(?:" + COUNT + "\\s+)weeks? ago\\b|\\b(?:the )?(?:whole|entire) week\\b|\\ball week\\b|\\bfortnight\\b|"
@@ -125,10 +125,10 @@ record ReviewDates(String text, List<LocalDate> days, boolean invalid, boolean v
      * the question is about a rule or a rate.
      */
     private static final Pattern WEEKEND = Pattern.compile("\\b(?:on|at|during|for) the week[- ]?end\\b|\\bhujung minggu\\b");
-    private static final Pattern RULE = Pattern.compile("\\b(?:rates?|rules?|polic(?:y|ies)|multiplier|entitled|entitlement|paid (?:more|extra)|calculat(?:e|es|ed|ion)|how much is|(?:do|does) (?:we|you|they|the company) pay|berapa bayaran|is (?:[a-z]+ ){0,4}double|"
+    static final Pattern RULE = Pattern.compile("\\b(?:rates?|rules?|polic(?:y|ies)|multiplier|entitled|entitlement|paid (?:more|extra)|calculat(?:e|es|ed|ion)|how much is|(?:do|does) (?:we|you|they|the company) pay|berapa bayaran|is (?:[a-z]+ ){0,4}double|"
             + "dikira|kira|mengira|pengiraan|"
             + "(?:is|are) (?:[a-z]+ ){0,3}paid|kadar|peraturan|polisi|dasar|dibayar)\\b");
-    private static final Pattern HAPPENED = Pattern.compile("\\b(?:was|were|did|had|lepas|lalu|tadi|sudah)\\b");
+    static final Pattern HAPPENED = Pattern.compile("\\b(?:was|were|did|had|lepas|lalu|tadi|sudah)\\b");
     /** A date that says which week is meant, not which day: "week ending 14 January", "minggu bermula 12 Januari". */
     private static final Pattern WEEK_OF_DATE = Pattern.compile(
             "\\b(?:few|couple of|several|two|three|\\d{1,2}) days\\s+(?:before|after|until|up to|ending)(?:\\s+on)?(?:\\s+the)?\\s*qdate|"

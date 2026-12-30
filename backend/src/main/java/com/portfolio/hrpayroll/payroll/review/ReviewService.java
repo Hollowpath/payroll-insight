@@ -61,11 +61,11 @@ class ReviewService {
     private static final Map<String, String> MODE_MALAY = Map.of(
             MODE_AI_UNCLEAR, "Perancangan berbantukan AI — ayat soalan tidak jelas kepada peraturan terbina dan model menilainya tidak jelas, "
                     + "maka anda ditanya maksud anda. Ia hanya menerima kod topik.",
-            MODE_AI, "Perancangan berbantukan AI — model memilih semakan yang disenaraikan dahulu dan perkara yang dilihat seterusnya. Ia hanya "
+            MODE_AI, "Perancangan berbantukan AI — model memilih pemeriksaan yang disenaraikan dahulu dan perkara yang dilihat seterusnya. Ia hanya "
                     + "menerima kod topik, tanpa nama, amaun atau teks soalan. Pelayan mengira setiap angka dan menulis setiap perkataan.",
             MODE_AI_READ, "Perancangan berbantukan AI — ayat soalan tidak jelas kepada peraturan terbina, maka model memilih cara membacanya dan "
-                    + "semakan yang disenaraikan dahulu. Ia hanya menerima kod topik. Pelayan mengira setiap angka dan menulis setiap perkataan.",
-            MODE_OFFLINE, "Tiada model AI digunakan. Peraturan terbina memilih semakan; pelayan mengira setiap angka dan menulis setiap perkataan.",
+                    + "pemeriksaan yang disenaraikan dahulu. Ia hanya menerima kod topik. Pelayan mengira setiap angka dan menulis setiap perkataan.",
+            MODE_OFFLINE, "Tiada model AI digunakan. Peraturan terbina memilih pemeriksaan; pelayan mengira setiap angka dan menulis setiap perkataan.",
             MODE_FALLBACK, "Tiada output model AI digunakan: perancangan AI tidak tersedia atau balasannya ditolak. Peraturan terbina memilih "
                     + "semakan; pelayan mengira setiap angka dan menulis setiap perkataan.");
 
@@ -214,7 +214,54 @@ class ReviewService {
         }
         Side selected = data.load(run, selectedRevision);
         ReviewQuestion q = ReviewQuestion.read(question, people(selected, null), YEAR);
-        if (q.hostile() || !relevant(q, memory)) {
+        if (q.hostile()) {
+            throw stop(unsupported(ms));
+        }
+        ReviewWeekendRate weekend = ReviewWeekendRate.read(question, people(selected, null), YEAR);
+        if (weekend.asked()) {
+            return noWeekendRate(weekend, request, q, memory, runs, run, revisions, selectedRevision, selected, ms);
+        }
+        if (weekend.otherKind() && ReviewWeekendRate.onlyARate(q, question)) {
+            throw stop(unsupported(ms));
+        }
+        return payroll(request, question, q, memory, runs, run, revisions, selectedRevision, selected, ms);
+    }
+
+    /**
+     * There is no weekend overtime rate. Said alone it carries no figures and keeps the conversation as it was; beside another
+     * question it goes before that question's own answer, so that neither is dropped. No planner can change it.
+     */
+    private ReviewAnswer noWeekendRate(ReviewWeekendRate weekend, ReviewRequest request, ReviewQuestion q, Memory memory, List<Run> runs,
+                                       Run run, List<Revision> revisions, Revision selectedRevision, Side selected, boolean ms) {
+        String none = ReviewWeekendRate.answer(ms);
+        if (weekend.rest() == null) {
+            UUID focus = q.named().size() == 1 ? q.named().get(0) : memory == null ? null : memory.focus();
+            Pair pair;
+            if (request.compare() == null && memory != null && memory.kind() != null) {
+                pair = new Pair(memory.kind(), memory.baseMonth(), memory.baseRevisionNo(), selectedRevision.revisionNo());
+            } else {
+                Active active = active(request, memory, runs, run, revisions, selectedRevision.revisionNo(), ms);
+                pair = active == null ? new Pair(null, null, null, selectedRevision.revisionNo())
+                        : new Pair(active.kind(), active.run().month(), active.revision().revisionNo(), selectedRevision.revisionNo());
+            }
+            return early("ANSWERED", "OFFLINE", MODE_OFFLINE, ms, none, null, List.of(),
+                    pair.memory(focus, memory == null ? null : memory.intent(), memory == null ? List.of() : memory.topics()));
+        }
+        ReviewRequest other = new ReviewRequest(weekend.rest(), ms ? "ms" : "en", request.revisionNo(), request.compare(), request.context());
+        ReviewQuestion rest = ReviewQuestion.read(weekend.rest(), people(selected, null), YEAR);
+        ReviewAnswer a;
+        try {
+            a = payroll(other, weekend.rest(), rest, memory, runs, run, revisions, selectedRevision, selected, ms);
+        } catch (Stop stop) {
+            a = stop.answer;
+        }
+        return new ReviewAnswer(a.status(), a.mode(), a.modeLabel(), a.language(), a.comparison(), a.focus(), none + " " + a.headline(),
+                a.findings(), a.reconciliation(), a.contributors(), a.unavailable(), a.clarification(), a.followUps(), a.context());
+    }
+
+    private ReviewAnswer payroll(ReviewRequest request, String question, ReviewQuestion q, Memory memory, List<Run> runs, Run run,
+                                 List<Revision> revisions, Revision selectedRevision, Side selected, boolean ms) {
+        if (!relevant(q, memory)) {
             throw stop(unsupported(ms));
         }
         if (q.dated()) {
@@ -790,6 +837,11 @@ class ReviewService {
     }
 
     /** The question that asks for one day's records, with no comparison words in it. One about money stays about money. */
+    /** "9 February 2026": a choice label is shown in the transcript, so it reads as a date. */
+    private static String dayLabel(LocalDate d, boolean ms) {
+        return d.getDayOfMonth() + " " + ReviewAnalysis.monthName(YearMonth.from(d), ms);
+    }
+
     private static String dayQuestion(LocalDate date, boolean money, boolean ms) {
         String ask = money ? (ms ? "Berapakah gaji pada " : "What was the pay on ")
                 : ms ? "Apakah yang ditunjukkan oleh rekod pada " : "What do the records show on ";
@@ -839,7 +891,7 @@ class ReviewService {
             if (named != null) held = named.pair();
             Pair keptPair = held;
             List<Choice> choices = offered.stream()
-                    .map(d -> new Choice(d.toString(), dayQuestion(d, aboutMoney(q), ms), keep(keptPair, memory))).toList();
+                    .map(d -> new Choice(dayLabel(d, ms), dayQuestion(d, aboutMoney(q), ms), keep(keptPair, memory))).toList();
             ReviewAnswer which = early("NEEDS_CLARIFICATION", "OFFLINE", MODE_OFFLINE, ms, ask,
                     choices.isEmpty() ? null : new Clarification(ask, choices), List.of());
             Side other = named != null ? named.base() : active == null ? selected : data.load(active.run(), active.revision());
@@ -1047,7 +1099,7 @@ class ReviewService {
         String label = revisions
                 ? (ms ? "Semakan " + pair.selectedRevisionNo() + " berbanding semakan " : "Revision " + pair.selectedRevisionNo() + " compared with revision ")
                 + pair.baseRevisionNo()
-                : (ms ? "Bandingkan sebulan penuh: " : "Compare whole months: ") + ReviewAnalysis.monthName(run.month(), ms)
+                : (ms ? "Perbandingan sebulan penuh: " : "Compare whole months: ") + ReviewAnalysis.monthName(run.month(), ms)
                 + (ms ? " berbanding " : " with ") + ReviewAnalysis.monthName(pair.baseMonth(), ms);
         ReviewAnalysis analysis = new ReviewAnalysis(named.base(), named.selected(), ms, true);
         UUID asked = askedAbout(q, memory);
@@ -1057,7 +1109,7 @@ class ReviewService {
         List<Choice> choices = new ArrayList<>();
         choices.add(new Choice(label, neutral(ms), pair.memory(focus, null, List.of())));
         for (LocalDate d : dates) {
-            choices.add(new Choice((ms ? "Rekod pada " : "The records for ") + d, dayQuestion(d, aboutMoney(q), ms), records));
+            choices.add(new Choice((ms ? "Rekod pada " : "The records for ") + dayLabel(d, ms), dayQuestion(d, aboutMoney(q), ms), records));
         }
         // A date typed instead of chosen keeps the same pair and employee as the date choices.
         return withFocus(early("NEEDS_CLARIFICATION", "OFFLINE", MODE_OFFLINE, ms, ask, new Clarification(ask, choices), List.of(), records),
@@ -1088,7 +1140,7 @@ class ReviewService {
             ask = ms ? "Itu menamakan semakan dan juga bulan. Perbandingan semakan kekal dalam " + month + ". Yang mana satu?"
                     : "That names both a revision and a month. A revision comparison stays within " + month + ". Which do you mean?";
         } else if (others.size() > 1) {
-            ask = ms ? "Semakan ini membandingkan " + month + " dengan satu bulan lain pada satu masa. Yang mana satu? "
+            ask = ms ? "Siasatan ini membandingkan " + month + " dengan satu bulan lain pada satu masa. Yang mana satu? "
                     + "Untuk membandingkan dua bulan lain, buka larian salah satu daripadanya."
                     : "This review compares " + month + " with one other month at a time. Which one? To compare two other months, "
                     + "open the run of one of them.";

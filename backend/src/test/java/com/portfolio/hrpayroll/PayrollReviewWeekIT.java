@@ -194,7 +194,7 @@ class PayrollReviewWeekIT extends PayrollReviewTestBase {
 
                 for (int day = 9; day <= 10; day++) {
                     JsonNode choice = choices.get(day - 8);
-                    assertThat(choice.get("label").asText()).as(q).endsWith(day == 9 ? "2026-02-09" : "2026-02-10");
+                    assertThat(choice.get("label").asText()).as(q).contains((day == 9 ? "9 " : "10 ") + "Februar", "2026");
                     JsonNode chosen = askIn(language, "2026-02", choice.get("question").asText(), choice.get("context"));
                     assertThat(chosen.get("status").asText()).as(q + " " + chosen).isEqualTo("ANSWERED");
                     assertThat(chosen.get("comparison").isNull()).as(q).isTrue();
@@ -223,6 +223,33 @@ class PayrollReviewWeekIT extends PayrollReviewTestBase {
             assertThat(a.get("clarification").isNull()).as(q).isTrue();
             assertThat(a.get("comparison").isNull()).as(q).isTrue();
             assertThat(a.get("context").isNull()).as(q).isTrue();
+        }
+    }
+
+    /** There is no weekend overtime rate: the answer says so, shows no figures and leaves the conversation where it was. */
+    @Test
+    void aWeekendRateQuestionIsAnsweredWithoutFiguresAndKeepsTheConversation() throws Exception {
+        threeRevisions();
+        JsonNode first = ask("2026-02", "Compare revision 3 with revision 1");
+        JsonNode active = ask("2026-02", "Why did Test Employee A's net pay change?", first.get("context")).get("context");
+        for (String[] asked : new String[][] {
+                {"en", "What is the overtime rate on the weekend?", "This application supports overtime only on normal working days, "
+                        + "Monday to Friday, so it has no weekend overtime rate."},
+                {"ms", "Berapakah kadar kerja lebih masa pada hujung minggu?", "Aplikasi ini hanya menyokong kerja lebih masa pada hari "
+                        + "bekerja biasa, Isnin hingga Jumaat, jadi tiada kadar kerja lebih masa hujung minggu."}}) {
+            String language = asked[0];
+            String q = asked[1];
+            for (JsonNode context : new JsonNode[] {null, active}) {
+                JsonNode a = askIn(language, "2026-02", q, context);
+                assertThat(a.get("status").asText()).as(q + " " + a).isEqualTo("ANSWERED");
+                assertThat(a.get("headline").asText()).as(q).isEqualTo(asked[2]);
+                assertThat(a.get("comparison").isNull()).as(q).isTrue();
+                assertThat(a.get("reconciliation").isNull()).as(q).isTrue();
+                assertThat(a.get("findings")).as(q).isEmpty();
+                assertThat(a.get("contributors")).as(q).isEmpty();
+                assertThat(a.get("context").isNull()).as(q).isFalse();
+            }
+            assertSamePairAndEmployee(askIn(language, "2026-02", q, active).get("context"), active, q);
         }
     }
 
