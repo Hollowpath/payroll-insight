@@ -40,8 +40,27 @@ record ReviewDates(String text, List<LocalDate> days, boolean invalid, boolean v
             + "\\b\\.?(?:,?\\s+(20\\d\\d)\\b)?");
     private static final Pattern MONTH_DAY = Pattern.compile("\\b" + MONTH + "\\b\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?(?![\\p{N}\\p{L}]|[.,/-]\\p{N})"
             + "(?!\\s+(?:revisions?|semakan|employees?|pekerja))(?:,?\\s+(20\\d\\d)\\b)?");
+    private static final String LIST_DAY = "\\d{1,2}(?:st|nd|rd|th|hb)?";
+    /** The last step of a list needs a joining word; a comma alone only continues one ("9, 10 and 11"). */
+    private static final String JOIN = "(?:\\s*&\\s*|\\s+(?:and then|and|or|dan|atau|vs\\.?|versus|plus)\\s+)(?:the\\s+)?";
+    private static final String DAY_LIST = LIST_DAY + "(?:\\s*,\\s*" + LIST_DAY + ")*(?:\\s*,)?(?:" + JOIN + LIST_DAY
+            + "(?:\\s*,\\s*" + LIST_DAY + ")*(?:\\s*,)?)*" + JOIN + LIST_DAY;
+    private static final Pattern DAYS_THEN_MONTH = Pattern.compile(BEFORE + "(" + DAY_LIST + ")(\\s+(?:(?:of|haribulan)\\s+)?" + MONTH
+            + "\\b\\.?(?:,?\\s+20\\d\\d\\b)?)");
+    private static final Pattern MONTH_THEN_DAYS = Pattern.compile("\\b(" + MONTH + "\\b\\.?)\\s+(" + DAY_LIST + ")"
+            + "(?![\\p{N}\\p{L}]|[.,/-]\\p{N})(?!\\s+(?:(?:of\\s+)?" + MONTH + "\\b|(?:revisions?|semakan|employees?|pekerja|workers?|staff|orang|people|payslips?|"
+            + "minutes?|mins?|minit|days?|hari|hours?|jam|percent|ringgit)\\b))(,?\\s+20\\d\\d\\b)?");
+    private static final Pattern ONE_DAY = Pattern.compile(LIST_DAY);
+    /** Before a list of numbers: they are revisions, money, or belong to a month or a range already begun. */
+    private static final Pattern HYPHEN_PAIR = Pattern.compile("(?<![\\p{L}\\p{N}.,/-])(\\d{1,2})-(\\d{1,2}(?=\\s+" + MONTH + "\\b))");
+    private static final Pattern COMMA_PAIR = Pattern.compile("(?<![\\p{L}\\p{N}.,/-])(\\d{1,2}),(\\d{1,2}(?=\\s+" + MONTH + "\\b))");
+    private static final Pattern LONE_DAY_AFTER = Pattern.compile("\\b(\\d{1,2}) " + MONTH + " (and|or|dan|atau) (\\d{1,2})(?=\\s*(?:['?.!]|$))");
+    private static final Pattern NOT_DAYS_BEFORE = Pattern.compile("(?:(?:\\b(?:revisions?|semakan|rev|version|versi)\\.?\\s*#?\\s*"
+            + "(?:\\d+\\s*(?:,|&|and|with|vs\\.?|versus|against|to|dan|dengan|lawan)\\s*)*)|\\b(?:rm|ringgit|between)\\s*|\\b" + MONTH
+            + "\\.?\\s+)$");
     private static final Pattern AFTER_REVISION_WORD = Pattern.compile("(?:revisions?|semakan|rev|version|versi)\\.?\\s*#?\\s*$");
     private static final Pattern BEFORE_MAY_DATE = Pattern.compile("\\b(?:on|for|from|pada|tarikh|and|dan)\\s+$");
+    private static final Pattern AFTER_A_NUMBER_AND = Pattern.compile("\\d\\s+(?:and|dan)\\s+$");
     private static final Pattern RANGE = Pattern.compile("(?<!revision )(?<!semakan )\\b\\d{1,2}(?:st|nd|rd|th|hb)?\\s*(?:-|–|to|hingga)\\s*qdate|"
             + "qdate\\s*(?:-|–|to|until|till|hingga|sampai)\\s*qdate|\\bbetween\\s+\\d{1,2}(?:st|nd|rd|th)?\\s+and\\s+qdate");
     private static final Pattern VAGUE = Pattern.compile("\\b(?:yesterday|today|that (?:day|date)|(?:the )?same (?:day|date)|"
@@ -64,7 +83,7 @@ record ReviewDates(String text, List<LocalDate> days, boolean invalid, boolean v
      * and "hari Minggu" (Sunday) are not one.
      */
     private static final Pattern WEEK = Pattern.compile(
-            "\\b(?:last|this|these|past|previous|prior|next|coming|following|preceding|current|that|same|first|second|third|fourth|final|"
+            "\\b(?:last|this|these|past|previous|prior|next|coming|following|preceding|current|that|same|other|recent|first|second|third|fourth|final|"
             + "1st|2nd|3rd|4th)(?:\\s+" + COUNT + ")?(?:\\s+(?:full|working|work|pay))?\\s+weeks?\\b(?!-end)|"
             + "\\b(?:" + COUNT + "\\s+)weeks? ago\\b|\\b(?:the )?(?:whole|entire) week\\b|\\ball week\\b|\\bfortnight\\b|"
             + "\\b(?:last|this|past|previous|prior|next|coming|preceding|that|first|second|third|fourth|final)\\s+week[- ]?ends?\\b|"
@@ -78,7 +97,20 @@ record ReviewDates(String text, List<LocalDate> days, boolean invalid, boolean v
             + "\\bthe week (?:of|starting|beginning|commencing|ending|ended)\\b|"
             + "(?<!hari )(?<!setiap )\\bminggu(?:\\s+(?:yang|yg))?(?:\\s+baru)?\\s+(?:sudah|lepas|lalu|ini|ni|tadi|itu|tersebut|depan|hadapan|sebelum|sebelumnya|selepasnya|"
             + "berikutnya|seterusnya|semasa|pertama|kedua|ketiga|keempat|terakhir|ke-?\\s?\\d{1,2}|bermula|berakhir)\\b|"
-            + "\\bseminggu(?:\\s+yang)?\\s+(?:lepas|lalu|sebelum|sebelumnya)\\b");
+            + "\\bseminggu(?:\\s+yang)?\\s+(?:lepas|lalu|sebelum|sebelumnya)\\b|"
+            // A loose period names no day either. "The most recently saved revision" describes a revision, not a period.
+            + "(?<!most )(?<!joined )\\b(?:recently|lately)\\b(?! (?:saved|approved|submitted|reopened|updated|added|joined|hired))|\\bthe other day\\b|"
+            + "\\b(?:baru[- ]baru|akhir[- ]akhir) (?:ini|ni)\\b|\\bkebelakangan(?: (?:ini|ni))?\\b|"
+            + "\\btempoh hari\\b(?! (?:bekerja|kerja|cuti|yang))");
+    /**
+     * "On the weekend" and "hujung minggu" mean the last one when something is asked about what happened, but any one when
+     * the question is about a rule or a rate.
+     */
+    private static final Pattern WEEKEND = Pattern.compile("\\b(?:on|at|during|for) the week[- ]?end\\b|\\bhujung minggu\\b");
+    private static final Pattern RULE = Pattern.compile("\\b(?:rates?|rules?|polic(?:y|ies)|multiplier|entitled|entitlement|paid (?:more|extra)|calculat(?:e|es|ed|ion)|how much is|(?:do|does) (?:we|you|they|the company) pay|berapa bayaran|is (?:[a-z]+ ){0,4}double|"
+            + "dikira|kira|mengira|pengiraan|"
+            + "(?:is|are) (?:[a-z]+ ){0,3}paid|kadar|peraturan|polisi|dasar|dibayar)\\b");
+    private static final Pattern HAPPENED = Pattern.compile("\\b(?:was|were|did|had|lepas|lalu|tadi|sudah)\\b");
     /** A date that says which week is meant, not which day: "week ending 14 January", "minggu bermula 12 Januari". */
     private static final Pattern WEEK_OF_DATE = Pattern.compile(
             "\\b(?:few|couple of|several|two|three|\\d{1,2}) days\\s+(?:before|after|until|up to|ending)(?:\\s+on)?(?:\\s+the)?\\s*qdate|"
@@ -102,20 +134,22 @@ record ReviewDates(String text, List<LocalDate> days, boolean invalid, boolean v
 
     /** A week question with no other subject ("And last week?"): only a conversation can say what it is about. */
     boolean onlyAWeek() {
-        return week && WORD.matcher(WEEK.matcher(text).replaceAll(" ")).results().allMatch(m -> FOLLOW_UP.contains(m.group()));
+        String rest = WEEKEND.matcher(WEEK.matcher(text).replaceAll(" ")).replaceAll(" ");
+        return week && WORD.matcher(rest).results().allMatch(m -> FOLLOW_UP.contains(m.group()));
     }
 
     static ReviewDates find(String lower, int year) {
         var days = new LinkedHashSet<LocalDate>();
         boolean[] invalid = {false};
         String numbered = NUMBERED_WEEK.matcher(lower).replaceAll(m -> m.group(1).equals("week") ? "that week" : "minggu itu");
-        String text = replace(numbered, ISO, (before, m) -> day(m.group(1), m.group(2), m.group(3), year), days, invalid);
+        String text = replace(spellOut(joined(numbered)), ISO, (before, m) -> day(m.group(1), m.group(2), m.group(3), year), days, invalid);
         text = replace(text, NUMERIC, (before, m) -> day(m.group(4), m.group(3), m.group(1), year), days, invalid);
         text = replace(text, SHORT, (before, m) -> day(null, m.group(2), m.group(1), year), days, invalid);
         text = replace(text, DAY_MONTH, (before, m) -> {
             if (AFTER_REVISION_WORD.matcher(before).find()) return null;
             // "2 may differ" is not a date.
-            if (m.group(3).equals("may") && m.group(2) == null && m.group(4) == null && !BEFORE_MAY_DATE.matcher(before).find()) return null;
+            if (m.group(3).equals("may") && m.group(2) == null && m.group(4) == null
+                    && (!BEFORE_MAY_DATE.matcher(before).find() || AFTER_A_NUMBER_AND.matcher(before).find())) return null;
             return day(m.group(4), String.valueOf(monthNumber(m.group(3))), m.group(1), year);
         }, days, invalid);
         text = replace(text, MONTH_DAY, (before, m) -> {
@@ -127,7 +161,47 @@ record ReviewDates(String text, List<LocalDate> days, boolean invalid, boolean v
         boolean range = weekOfDate || RANGE.matcher(text).find();
         boolean vague = VAGUE.matcher(text).find();
         return new ReviewDates(text, List.copyOf(new ArrayList<>(days)), invalid[0], vague, range, POINTS_BACK.matcher(text).find(),
-                weekOfDate || WEEK.matcher(text).find());
+                weekOfDate || WEEK.matcher(text).find() || aWeekend(text));
+    }
+
+    private static boolean aWeekend(String text) {
+        return WEEKEND.matcher(text).find() && (!RULE.matcher(text).find() || HAPPENED.matcher(text).find());
+    }
+
+    /** "9-10 February" is a range; "9,10 February" and "9 February and 10" are two days of one month. */
+    private static String joined(String text) {
+        return LONE_DAY_AFTER.matcher(COMMA_PAIR.matcher(HYPHEN_PAIR.matcher(text).replaceAll("$1 to $2")).replaceAll("$1 and $2"))
+                .replaceAll("$1 $2 $3 $4 $2");
+    }
+
+    /** Gives each day of "9 and 10 February" or "February 9 and 10" its own month and year, so that none is dropped. */
+    private static String spellOut(String text) {
+        String dayFirst = spellOut(text, DAYS_THEN_MONTH, m -> {
+            // "1 and 2 may differ" is not a list of dates.
+            boolean may = m.group(2).strip().equals("may");
+            if (may && !BEFORE_MAY_DATE.matcher(text.substring(0, m.start())).find()
+                    && !text.substring(m.end()).matches("(?s)\\s*(?:['?.!,].*)?")) return null;
+            // "th" marks each day of May as a date, not the word "may".
+            return ONE_DAY.matcher(m.group(1)).replaceAll(d -> (may ? d.group().replaceAll("\\D", "") + "th" : d.group()) + m.group(2));
+        });
+        return spellOut(dayFirst, MONTH_THEN_DAYS, m -> {
+            if (m.group(2).equals("may") && !BEFORE_MAY_DATE.matcher(dayFirst.substring(0, m.start())).find()) return null;
+            String year = m.group(5) == null ? "" : m.group(5);
+            return ONE_DAY.matcher(m.group(3)).replaceAll(d -> m.group(1) + " " + d.group() + year);
+        });
+    }
+
+    /** Replaces each list that is one of days; {@code days} returns null for one that is not. */
+    private static String spellOut(String text, Pattern list, Function<Matcher, String> days) {
+        Matcher m = list.matcher(text);
+        StringBuilder out = new StringBuilder();
+        while (m.find()) {
+            if (NOT_DAYS_BEFORE.matcher(text.substring(0, m.start())).find()) continue;
+            String spelled = days.apply(m);
+            if (spelled != null) m.appendReplacement(out, Matcher.quoteReplacement(spelled));
+        }
+        m.appendTail(out);
+        return out.toString();
     }
 
     private interface Reader {

@@ -15,6 +15,7 @@ import com.portfolio.hrpayroll.payroll.review.ReviewViews.ReviewAnswer;
 import com.portfolio.hrpayroll.payroll.review.ReviewViews.ReviewMemory;
 import com.portfolio.hrpayroll.payroll.review.ReviewViews.ReviewRequest;
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.time.YearMonth;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -51,17 +52,24 @@ class ReviewWeekTest {
         when(data.load(any(), any())).thenAnswer(call -> {
             Run run = call.getArgument(0);
             Map<UUID, Employee> people = new LinkedHashMap<>();
-            people.put(first, new Employee(first, "EMP-0001", "Aina Test", true, List.of(), saved()));
-            people.put(second, new Employee(second, "EMP-0002", "Badrul Test", true, List.of(), saved()));
+            people.put(first, new Employee(first, "EMP-0001", "Aina Test", true, List.of(), saved(run.month(), 30, 45)));
+            people.put(second, new Employee(second, "EMP-0002", "Badrul Test", true, List.of(), saved(run.month(), 60, 90)));
             return new Side(run.month(), call.<Revision>getArgument(1).revisionNo(), run.status(), people, BigDecimal.ZERO,
                     BigDecimal.ZERO, BigDecimal.ZERO);
         });
     }
 
-    private static Map<String, Object> saved() {
+    /** No amounts anywhere; approved overtime on the 9th and 10th tells the two days and the two people apart. */
+    private static Map<String, Object> saved(YearMonth month, int onTheNinth, int onTheTenth) {
         Map<String, Object> deductions = Map.of("epf", "0.00", "socso", "0.00", "skbbk", "0.00", "eis", "0.00", "pcb", "0.00");
-        return Map.of("basicPay", Map.of("monthlyBasic", "0.00"), "totals", Map.of("basicPayable", "0.00", "overtimePay", "0.00",
-                "gross", "0.00", "employeeDeductions", deductions, "totalDeductions", "0.00", "netPay", "0.00"));
+        List<Map<String, Object>> overtime = List.of(line(month.atDay(9), onTheNinth), line(month.atDay(10), onTheTenth));
+        return Map.of("basicPay", Map.of("monthlyBasic", "0.00"), "overtime", Map.of("lines", overtime), "totals",
+                Map.of("basicPayable", "0.00", "overtimePay", "0.00", "gross", "0.00", "employeeDeductions", deductions,
+                        "totalDeductions", "0.00", "netPay", "0.00"));
+    }
+
+    private static Map<String, Object> line(LocalDate date, int minutes) {
+        return Map.of("workDate", date.toString(), "minutes", minutes, "monthlyBasic", "0.00");
     }
 
     private ReviewAnswer ask(String question, ReviewMemory context) {
@@ -406,5 +414,181 @@ class ReviewWeekTest {
         ReviewAnswer dates = ask("Did Aina work overtime on 9 February and 10 February?", before.context());
         assertThat(dates.clarification().choices()).allSatisfy(
                 c -> assertThat(c.context().focusEmployeeId()).isEqualTo(prompt.context().focusEmployeeId()));
+    }
+
+    /** As the screen sends it: the chosen answer language, and the context's revision. */
+    private ReviewAnswer ask(String month, String language, String question, ReviewMemory context) {
+        return service.answer(month, new ReviewRequest(question, language,
+                context == null ? null : context.selectedRevisionNo(), null, context));
+    }
+
+    /** Both dates are offered, and each choice answers for its own day with the same employee and comparison. */
+    private void eachDateCanBeChosen(String month, String language, String question, ReviewMemory before, UUID focus,
+                                     ReviewMemory pair, String expected) {
+        YearMonth m = YearMonth.parse(month);
+        ReviewAnswer which = ask(month, language, question, before);
+        assertThat(which.status()).as(question + " -> " + which.headline()).isEqualTo("NEEDS_CLARIFICATION");
+        assertThat(which.language()).as(question).isEqualTo(language);
+        assertThat(which.headline()).as(question).isEqualTo(language.equals("ms")
+                ? "Saya boleh menyemak satu tarikh pada satu masa. Tarikh yang mana?" : "I can check one date at a time. Which date?");
+        assertThat(which.comparison()).as(question).isNull();
+        assertThat(which.clarification()).as(question).isNotNull();
+        assertThat(which.clarification().choices()).as(question).extracting(Choice::label)
+                .containsExactly(m.atDay(9).toString(), m.atDay(10).toString());
+        String name = m.getMonthValue() == 1 ? (language.equals("ms") ? "Januari" : "January")
+                : language.equals("ms") ? "Februari" : "February";
+        for (int i = 0; i < 2; i++) {
+            Choice c = which.clarification().choices().get(i);
+            int day = 9 + i;
+            assertThat(c.context().focusEmployeeId()).as(c.question()).isEqualTo(focus == null ? null : focus.toString());
+            assertThat(c.context().comparisonKind()).as(c.question()).isEqualTo(pair == null ? null : pair.comparisonKind());
+            assertThat(c.context().baseMonth()).as(c.question()).isEqualTo(pair == null ? null : pair.baseMonth());
+            assertThat(c.context().baseRevisionNo()).as(c.question()).isEqualTo(pair == null ? null : pair.baseRevisionNo());
+            assertThat(c.context().selectedRevisionNo()).as(c.question()).isEqualTo(pair == null ? 1 : pair.selectedRevisionNo());
+
+            ReviewAnswer chosen = ask(month, language, c.question(), c.context());
+            assertThat(chosen.status()).as(c.question() + " -> " + chosen.headline()).isEqualTo("ANSWERED");
+            assertThat(chosen.language()).isEqualTo(language);
+            assertThat(chosen.comparison()).isNull();
+            assertThat(chosen.headline()).as(c.question()).contains(expected.replace("{date}", day + " " + name)
+                    .replace("{badrul}", String.valueOf(day == 9 ? 60 : 90)).replace("{aina}", String.valueOf(day == 9 ? 30 : 45)))
+                    .doesNotContain((19 - day) + " " + name);
+            if (focus == null) assertThat(chosen.focus()).isNull();
+            else assertThat(chosen.focus().employeeId()).isEqualTo(focus.toString());
+            assertThat(chosen.context().focusEmployeeId()).isEqualTo(c.context().focusEmployeeId());
+            assertThat(chosen.context().comparisonKind()).isEqualTo(c.context().comparisonKind());
+            assertThat(chosen.context().baseRevisionNo()).isEqualTo(c.context().baseRevisionNo());
+            assertThat(chosen.context().selectedRevisionNo()).isEqualTo(c.context().selectedRevisionNo());
+        }
+    }
+
+    private static final String BADRUL_EN = "Badrul Test, {date} 2026: {badrul} minutes of approved overtime";
+    private static final String BADRUL_MS = "Badrul Test, {date} 2026: {badrul} minit kerja lebih masa";
+
+    @Test
+    void sharedMonthDatesAreBothOfferedForANamedEmployeeAfterATwoRevisionComparison() {
+        ReviewMemory before = ask("Why did Badrul's net pay change compared with revision 1?", null).context();
+        eachDateCanBeChosen("2026-02", "en", "Did Badrul work overtime on 9 and 10 February?", before, second, before, BADRUL_EN);
+        eachDateCanBeChosen("2026-02", "ms", "Adakah Badrul kerja lebih masa pada 9 dan 10 Februari?", before, second, before, BADRUL_MS);
+    }
+
+    @Test
+    void sharedMonthDatesKeepTheRememberedEmployee() {
+        ReviewMemory before = ask("Why did Badrul's net pay change compared with revision 1?", null).context();
+        eachDateCanBeChosen("2026-02", "en", "Was there overtime on 9 and 10 February?", before, second, before, BADRUL_EN);
+        eachDateCanBeChosen("2026-02", "ms", "Ada kerja lebih masa pada 9 dan 10 Februari?", before, second, before, BADRUL_MS);
+    }
+
+    @Test
+    void sharedMonthDatesCanBeChosenOnAFirstRunWithNoComparison() {
+        onlyJanuary();
+        eachDateCanBeChosen("2026-01", "en", "Did Badrul work overtime on 9 and 10 January?", null, second, null, BADRUL_EN);
+        eachDateCanBeChosen("2026-01", "ms", "Adakah Badrul kerja lebih masa pada 9 dan 10 Januari?", null, second, null, BADRUL_MS);
+        ReviewMemory remembered = ask("2026-01", "en", "Did Badrul work overtime yesterday?", null).context();
+        eachDateCanBeChosen("2026-01", "en", "Was there overtime on 9 and 10 January?", remembered, second, null, BADRUL_EN);
+        eachDateCanBeChosen("2026-01", "ms", "Ada kerja lebih masa pada 9 dan 10 Januari?", remembered, second, null, BADRUL_MS);
+        eachDateCanBeChosen("2026-01", "en", "Who worked overtime on 9 and 10 January?", null, null, null,
+                "{date} 2026: approved overtime is saved for Aina Test ({aina} minutes), Badrul Test ({badrul} minutes).");
+    }
+
+    @Test
+    void sharedMonthDatesAboutTheCompanyKeepNoEmployee() {
+        ReviewMemory before = ask("Why did Badrul's net pay change compared with revision 1?", null).context();
+        for (ReviewMemory context : new ReviewMemory[] {before, null}) {
+            ReviewMemory pair = context != null ? context
+                    : ask("Why did net payroll change compared with the previous month?", null).context();
+            eachDateCanBeChosen("2026-02", "en", "Who worked overtime on 9 and 10 February?", context, null, pair,
+                    "{date} 2026: approved overtime is saved for Aina Test ({aina} minutes), Badrul Test ({badrul} minutes).");
+            eachDateCanBeChosen("2026-02", "ms", "Siapa kerja lebih masa pada 9 dan 10 Februari?", context, null, pair,
+                    "{date} 2026: kerja lebih masa diluluskan disimpan untuk Aina Test ({aina} minit), Badrul Test ({badrul} minit).");
+        }
+    }
+
+    @Test
+    void sharedMonthDatesAboutAnotherEmployeeCarryThatEmployee() {
+        ReviewMemory before = ask("Why did Badrul's net pay change compared with revision 1?", null).context();
+        eachDateCanBeChosen("2026-02", "en", "Did Aina work overtime on 9 and 10 February?", before, first, before,
+                "Aina Test, {date} 2026: {aina} minutes of approved overtime");
+        eachDateCanBeChosen("2026-02", "ms", "Adakah Aina kerja lebih masa pada 9 dan 10 Februari?", before, first, before,
+                "Aina Test, {date} 2026: {aina} minit kerja lebih masa");
+    }
+
+    @Test
+    void sharedMonthDatesAboutThePayrollOfficerKeepTheOfficer() {
+        when(data.officerEmployeeId()).thenReturn(java.util.Optional.of(first));
+        ReviewMemory before = ask("Why did Badrul's net pay change compared with revision 1?", null).context();
+        eachDateCanBeChosen("2026-02", "en", "Did the payroll officer work overtime on 9 and 10 February?", before, first, before,
+                "Aina Test, {date} 2026: {aina} minutes of approved overtime");
+    }
+
+    @Test
+    void aDateChoiceStillSaysThatNoPayAmountExistsForADay() {
+        String[][] asked = {{"en", "What was Badrul's pay on 9 and 10 February?", "Saved payroll has no amount for a single day."},
+                {"ms", "Berapakah gaji Badrul pada 9 dan 10 Februari?", "Gaji yang disimpan tiada amaun bagi satu hari."}};
+        for (String[] a : asked) {
+            for (Choice c : ask("2026-02", a[0], a[1], null).clarification().choices()) {
+                assertThat(ask("2026-02", a[0], c.question(), c.context()).headline()).as(c.question()).startsWith(a[2]);
+            }
+        }
+    }
+
+    @Test
+    void aLoosePeriodAsksForADateWithoutMonthFigures() {
+        ReviewMemory before = ask("Why did Badrul's net pay change compared with revision 1?", null).context();
+        String[][] asked = {{"en", "What about overtime on the weekend?"}, {"en", "What about overtime recently?"},
+                {"en", "Has there been any overtime lately?"}, {"en", "Did Badrul work overtime the other day?"},
+                {"ms", "Bagaimana dengan kerja lebih masa hujung minggu?"}, {"ms", "Adakah Badrul kerja lebih masa pada hujung minggu?"}};
+        for (String[] a : asked) {
+            asksForADate(ask("2026-02", a[0], a[1], null), a[1]);
+            ReviewAnswer after = ask("2026-02", a[0], a[1], before);
+            asksForADate(after, a[1]);
+            assertThat(after.focus().employeeId()).as(a[1]).isEqualTo(second.toString());
+            assertThat(after.context().comparisonKind()).as(a[1]).isEqualTo("REVISION");
+            assertThat(after.context().baseRevisionNo()).as(a[1]).isEqualTo(1);
+        }
+    }
+
+    /** Recorded before loose periods were read: a question about a rate or a rule is answered as any other. */
+    @Test
+    void aGeneralWeekendRateQuestionIsAnsweredAsBefore() {
+        ReviewMemory before = ask("Why did Badrul's net pay change compared with revision 1?", null).context();
+        String overtimeAndBasic = "Overtime pay RM0.00; Basic pay RM0.00. ", overtime = "Overtime pay RM0.00. ";
+        String[][] asked = {{"en", "What is the overtime rate on the weekend?", overtimeAndBasic},
+                {"en", "What is the weekend overtime rate?", overtimeAndBasic},
+                {"en", "How is overtime on weekends calculated?", overtime},
+                {"en", "Why is the overtime rate higher on the weekend?", overtimeAndBasic},
+                {"en", "What rate applies to overtime at the weekend?", "Basic pay RM0.00; Overtime pay RM0.00. "},
+                {"en", "What is the weekend rate?", "Basic pay RM0.00. "},
+                {"ms", "Berapakah kadar kerja lebih masa hujung minggu?", "Bayaran kerja lebih masa RM0.00. "},
+                {"ms", "Bagaimana kerja lebih masa hujung minggu dikira?", "Bayaran kerja lebih masa RM0.00. "}};
+        for (String[] a : asked) {
+            boolean ms = a[0].equals("ms");
+            ReviewAnswer company = ask("2026-02", a[0], a[1], null);
+            assertThat(company.status()).as(a[1]).isEqualTo("ANSWERED");
+            assertThat(company.headline()).as(a[1])
+                    .isEqualTo(a[2] + (ms ? "Gaji bersih syarikat tidak berubah." : "Company net pay did not change."));
+            ReviewAnswer one = ask("2026-02", a[0], a[1], before);
+            assertThat(one.status()).as(a[1]).isEqualTo("ANSWERED");
+            assertThat(one.headline()).as(a[1])
+                    .isEqualTo(a[2] + (ms ? "Badrul Test: gaji bersih tidak berubah." : "Badrul Test: net pay did not change."));
+        }
+    }
+
+    @Test
+    void anUnrelatedQuestionAboutALoosePeriodStaysUnsupported() {
+        ReviewMemory before = ask("Why did Badrul's net pay change compared with revision 1?", null).context();
+        for (String q : new String[] {"What is the weather like on the weekend?", "Any good films lately?",
+                "Who won the match the other day?", "Have you seen the news recently?", "Cuaca hujung minggu bagaimana?"}) {
+            assertThat(ask(q, before).status()).as(q).isEqualTo("UNSUPPORTED_QUESTION");
+            assertThat(ask(q, null).status()).as(q).isEqualTo("UNSUPPORTED_QUESTION");
+        }
+    }
+
+    @Test
+    void datesBesideAnUnmatchedNameOfferNoCompanyWideChoice() {
+        ReviewAnswer a = ask("Did Zainal work overtime on 9 and 10 February?", null);
+        assertThat(a.status()).isEqualTo("NEEDS_CLARIFICATION");
+        assertThat(a.clarification()).isNull();
+        assertThat(a.headline()).contains("Which employee");
     }
 }

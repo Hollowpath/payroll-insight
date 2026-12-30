@@ -789,9 +789,17 @@ class ReviewService {
         return null;
     }
 
-    /** The question that asks for one day's records, with no comparison words in it. */
-    private static String dayQuestion(LocalDate date, boolean ms) {
-        return (ms ? "Apakah yang ditunjukkan oleh rekod pada " : "What do the records show on ") + date + "?";
+    /** The question that asks for one day's records, with no comparison words in it. One about money stays about money. */
+    private static String dayQuestion(LocalDate date, boolean money, boolean ms) {
+        String ask = money ? (ms ? "Berapakah gaji pada " : "What was the pay on ")
+                : ms ? "Apakah yang ditunjukkan oleh rekod pada " : "What do the records show on ";
+        return ask + date + "?";
+    }
+
+    /** Asks for an amount, so that the answer for a day says there is none. */
+    private static boolean aboutMoney(ReviewQuestion q) {
+        return q.has(Concept.NET, Concept.GROSS, Concept.BASIC, Concept.PAY, Concept.SALARY, Concept.DEDUCTION, Concept.PCB, Concept.EPF,
+                Concept.SOCSO, Concept.EIS, Concept.SKBBK, Concept.TOTAL);
     }
 
     private ReviewAnswer day(ReviewRequest request, ReviewQuestion q, Memory memory, List<Run> runs, Run run, List<Revision> revisions,
@@ -811,11 +819,19 @@ class ReviewService {
             String ask = dates.days().isEmpty() && !dates.range()
                     ? (ms ? "Tarikh yang mana? Tulis hari dan bulan." : "Which date? Write the day and month.")
                     : (ms ? "Saya boleh menyemak satu tarikh pada satu masa. Tarikh yang mana?" : "I can check one date at a time. Which date?");
-            List<Choice> choices = pair == null || dates.days().size() < 2 ? List.of() : dates.days().stream().limit(4)
-                    .map(d -> new Choice(d.toString(), dayQuestion(d, ms), keep(pair, memory))).toList();
+            // With nothing to compare with, the dates are still offered: the revision and the employee stay.
+            Pair held = pair != null ? pair : new Pair(null, null, null, selectedNo);
+            // A choice cannot carry somebody who cannot be told apart, so it would answer for everyone.
+            boolean who = dates.days().size() > 1 && (q.unknownPerson() || !q.ambiguous().isEmpty());
+            if (who) {
+                ask = ms ? "Saya tidak dapat mengenal pasti pekerja itu. Pekerja yang mana, dan tarikh yang mana? Namakan seorang dan satu tarikh."
+                        : "I cannot tell who you mean. Which employee, and which date? Name one employee and one date.";
+            }
+            List<Choice> choices = who || dates.days().size() < 2 ? List.of() : dates.days().stream().limit(4)
+                    .map(d -> new Choice(d.toString(), dayQuestion(d, aboutMoney(q), ms), keep(held, memory))).toList();
             ReviewAnswer which = early("NEEDS_CLARIFICATION", "OFFLINE", MODE_OFFLINE, ms, ask,
                     choices.isEmpty() ? null : new Clarification(ask, choices), List.of());
-            throw stop(besideTheEmployee(which, q, memory, pair != null ? pair : new Pair(null, null, null, selectedNo), active, selected, ms));
+            throw stop(besideTheEmployee(which, q, memory, held, active, selected, ms));
         }
         LocalDate date = dates.days().get(0);
         YearMonth month = YearMonth.from(date);
@@ -859,7 +875,7 @@ class ReviewService {
         try {
             subject = subject(named, memory, Intent.EMPLOYEE_NET_CHANGE, analysis, people, kept, ms);
         } catch (Stop stop) {
-            throw stop(aboutTheDay(stop.answer, date, ms));
+            throw stop(aboutTheDay(stop.answer, date, aboutMoney(q), ms));
         }
         ReviewDay day = new ReviewDay(analysis, date, ms);
         Delta shown = subject.id() == null ? null : analysis.delta(subject.id());
@@ -958,7 +974,8 @@ class ReviewService {
         UUID remembered = memory == null ? null : memory.focus();
         boolean nobody = aboutEveryone(q) || q.unknownPerson() || !q.ambiguous().isEmpty() || q.has(Concept.OFFICER)
                 || q.named().size() > 1;
-        UUID id = q.named().size() == 1 ? q.named().get(0) : nobody ? null : remembered;
+        UUID officer = q.named().isEmpty() && q.has(Concept.OFFICER) ? data.officerEmployeeId().orElse(null) : null;
+        UUID id = officer != null ? officer : q.named().size() == 1 ? q.named().get(0) : nobody ? null : remembered;
         if (id == null && remembered == null) return a;
         Side base = active == null ? selected : data.load(active.run(), active.revision());
         ReviewAnalysis analysis = new ReviewAnalysis(base, selected, ms, true);
@@ -984,11 +1001,12 @@ class ReviewService {
     }
 
     /** "Which employee?" for a day question: every choice keeps asking about that day. */
-    private static ReviewAnswer aboutTheDay(ReviewAnswer a, LocalDate date, boolean ms) {
+    private static ReviewAnswer aboutTheDay(ReviewAnswer a, LocalDate date, boolean money, boolean ms) {
         if (a.clarification() == null) return a;
         List<Choice> choices = a.clarification().choices().stream().map(c -> new Choice(c.label(),
-                c.context() == null || c.context().focusEmployeeId() == null ? dayQuestion(date, ms)
-                        : (ms ? "Apakah yang ditunjukkan oleh rekod bagi pekerja itu pada " : "What do the records show for that employee on ")
+                c.context() == null || c.context().focusEmployeeId() == null ? dayQuestion(date, money, ms)
+                        : (money ? (ms ? "Berapakah gaji pekerja itu pada " : "What was that employee's pay on ")
+                                : ms ? "Apakah yang ditunjukkan oleh rekod bagi pekerja itu pada " : "What do the records show for that employee on ")
                                 + date + "?", c.context())).toList();
         return new ReviewAnswer(a.status(), a.mode(), a.modeLabel(), a.language(), null, null, a.headline(), List.of(), null, List.of(),
                 List.of(), new Clarification(a.clarification().question(), choices), List.of(), a.context());
@@ -1008,7 +1026,7 @@ class ReviewService {
                 + (ms ? " berbanding " : " with ") + ReviewAnalysis.monthName(pair.baseMonth(), ms);
         List<Choice> choices = List.of(
                 new Choice(label, neutral(ms), pair.memory(focus, null, List.of())),
-                new Choice((ms ? "Rekod pada " : "The records for ") + date, dayQuestion(date, ms), keep(kept, memory)));
+                new Choice((ms ? "Rekod pada " : "The records for ") + date, dayQuestion(date, aboutMoney(q), ms), keep(kept, memory)));
         return early("NEEDS_CLARIFICATION", "OFFLINE", MODE_OFFLINE, ms, ask, new Clarification(ask, choices), List.of());
     }
 
