@@ -8,7 +8,7 @@ Decision identifiers such as `D-56` or `D-81` in code comments and API descripti
 | Page | Read it for |
 |---|---|
 | [Getting started](getting-started.md) | Running the app locally from a fresh clone (bash and PowerShell), optional seed settings, the container stack |
-| [Demo walkthrough](demo-walkthrough.md) | A validated path to two Paid payroll months, then Explain my pay and the month comparison |
+| [Demo walkthrough](demo-walkthrough.md) | A validated path to two Paid payroll months, then Explain my pay, the month comparison, the calculator and the payroll review |
 | [Architecture](architecture.md) | Components, the payroll run lifecycle and explanation flow (diagrams), roles and permissions, the data model by module |
 | [Payroll Calculator](payroll-calculator.md) | The what-if calculator: who sees what, engine reuse, limits |
 | [AI Payroll Review](ai-payroll-review.md) | Investigating a run, the model's limited part, what a provider receives, fallback, limits |
@@ -30,6 +30,7 @@ Decision identifiers such as `D-56` or `D-81` in code comments and API descripti
 | [Deployment verification, 2026-12-20](deployment-verification-2026-12-20.md) | The record of the one full AWS rehearsal (revision `963c5d0`) |
 | [Dependency advisories](dependency-advisories.md) | Advisory assessments and their dates |
 | [Third-party notices](third-party-notices.md) | Bundled fonts and their licence |
+| [Release notes v0.2.0 (proposed)](release-notes/v0.2.0.md) | The calculator and payroll review; not yet released |
 | [Release notes v0.1.0](release-notes/v0.1.0.md) | What the first release contains and how each claim was verified |
 
 ## Operations (hosted mode and AWS rehearsals)

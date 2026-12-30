@@ -1,8 +1,10 @@
 # Demo walkthrough: two Paid months, an explanation and a comparison
 
-This page takes a fresh clone to **two Paid payroll months (January and February 2026)**, then shows what an employee sees in **Explain my pay** and what the Payroll Officer and Admin see when they compare the two months. It uses only published files and public configuration; no private script, no AWS and no AI model are involved.
+This walkthrough takes a fresh clone through two Paid payroll months (January and February 2026). It shows what an employee sees in **Explain my pay**, how the Payroll Officer and Admin compare the two months, and how to use the **Payroll Calculator** and **AI Payroll Review** with the same data. It uses only published files and public configuration; no private script, no AWS and no AI model are involved.
 
 **Validated.** On 2026-12-21 the procedure below was run end to end against a disposable PostgreSQL 16 container and a clean worktree of this repository, with the payroll actions issued through the same API endpoints the screens call (not by clicking through a browser), and the resulting pages were then captured in a browser. The figures in [Expected results](#expected-results) are the ones it produced. Nothing here is a statutory-compliance claim: see [payroll-scope.md](payroll-scope.md).
+
+Sections 6 and 7 were added later and validated on 2026-12-30 the same way, on a disposable database at the code of commit `1e90ca4`: months taken to Paid through the API, then the calculator and review used in a browser.
 
 ## 1. Set up a database named `hrpayroll_demo`
 Follow [getting-started.md](getting-started.md) steps 1 to 4, with one change: in `.env` set `POSTGRES_DB=hrpayroll_demo` before starting PostgreSQL. The demo-plan seeder refuses any other database name, so the ordinary `hrpayroll` database is never seeded by it. Use a throwaway database and a throwaway `.env`.
@@ -68,6 +70,32 @@ The company comparison (February minus January) reads **+RM 85.30** net pay: gro
 - **Employee A → Payslips → 2026-02 → Explain my pay.** With no AI model the page reads "Based on your saved payslip" and leads with net pay and the change from January, then cards for working days, contribution basis, PCB inputs, the comparison with January and a deduction glossary, each with one link to the payslip and an expandable list of the saved figures. A payslip PDF shows "being prepared" unless you also start the document worker.
 - **Payroll Officer → Payroll → 2026-02 → What changed in this month's company payroll?** → compare with `2026-01` → **Show what changed.** Try **Show changes only** and the **Largest net-pay change** sort, and follow a record link back to a breakdown. The Admin sees the same comparison from *Company payroll*.
 - **Admin → Holidays.** The year is Complete, so removing or moving a holiday is locked with a stated reason; the binding Federal holiday exception remains.
+
+## 6. Try the Payroll Calculator
+Sign in as **Synthetic Employee A** and open **Calculator**. Choose **February 2026**: the personal baseline shows estimated take-home pay of **RM 3,430.35**, matching the payslip. Change **Monthly basic salary (RM)** to `4200.00` and select **Update figures**:
+
+| | Baseline | Scenario | Change |
+|---|---|---|---|
+| Gross pay | RM 3,900.00 | RM 4,200.00 | RM 300.00 higher |
+| Total deductions | RM 469.65 | RM 555.55 | RM 85.90 higher |
+| **Net pay** | **RM 3,430.35** | **RM 3,644.45** | **RM 214.10 higher** |
+| Total employer cost | RM 4,482.05 | RM 4,826.95 | RM 344.90 higher |
+
+Nothing is saved, and the result is an estimate, not payroll. **Reset to baseline** undoes the edit. See [payroll-calculator.md](payroll-calculator.md).
+
+## 7. Ask AI Payroll Review
+Sign in as the **Payroll Officer** (or Admin), open the `2026-02` payroll run and select **Investigate this run** under **AI Payroll Review**. With the default settings **no AI model is used**, and each answer says so.
+
+| Ask | Answer on the demo database |
+|---|---|
+| Why did net payroll change compared with the previous month? | Company net pay rose by RM85.30; basic pay +RM100.00; largest contributor Synthetic Employee A (+RM85.30) |
+| Why did Synthetic Employee A's net pay change? | Net pay RM3,345.05 to RM3,430.35: salary RM3,800.00 to RM3,900.00, total deductions +14.70 (EPF, SOCSO, EIS, PCB) |
+| Did that employee work overtime on 14 January? | No approved overtime saved; paid working day. No month figures are shown for a day |
+| What about overtime last week? | **A limitation:** "last week" is not recognised as a date, so this returns the February-against-January month figures, not a week |
+
+The review reads saved revisions only and does not say why anyone changed a salary. See [ai-payroll-review.md](ai-payroll-review.md).
+
+> **A console message you may see.** In the development server the browser logs `404 (Not Found)` for `/favicon.ico`, because the application ships no icon. It affects nothing else.
 
 ## Differences from earlier documentation
 Earlier versions of this repository quoted +RM 48.50 (January net RM 22,047.65) for this comparison. That came from the owner's private demo database, which also held January overtime for the overtime-case employee and was built with an unpublished helper script. A clean run from the published files gives the figures above. The history is kept below.
