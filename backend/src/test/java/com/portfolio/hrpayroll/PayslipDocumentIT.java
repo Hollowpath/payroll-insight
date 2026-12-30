@@ -368,7 +368,10 @@ class PayslipDocumentIT extends PayrollLifecycleTestBase {
         // The failed job is not due again until its backoff has passed; the other two are processed meanwhile.
         assertThat(service.processDue(t0, 10)).containsOnlyKeys(Outcome.READY).containsEntry(Outcome.READY, 2);
         assertThat(documents("READY")).isEqualTo(2);
-        assertThat(service.processDue(t0.plusSeconds(31), 10)).containsEntry(Outcome.READY, 1);
+        Instant due = latestRetryDue();
+        assertThat(due).isAfterOrEqualTo(t0.plusSeconds(30));                       // the first backoff
+        assertThat(service.processDue(due.minusMillis(1), 10)).isEmpty();
+        assertThat(service.processDue(due, 10)).containsEntry(Outcome.READY, 1);
         assertThat(documents("READY")).isEqualTo(3);
         assertThat(OWNER_JDBC.queryForObject("select candidate_attempt_token::text from payslip_document where id = ?", String.class, doc)).isNotEqualTo(firstToken);
         assertThat(count("select count(*) from notification where event_type = 'PAYSLIP_AVAILABLE'")).isEqualTo(3);
@@ -384,7 +387,12 @@ class PayslipDocumentIT extends PayrollLifecycleTestBase {
         assertThat(service.attempt(claim, t0)).isEqualTo(Outcome.FAILED);
         assertThat(storedFiles()).isEqualTo(1);                                      // published but never made READY
         assertThat(documents("READY")).isZero();
-        assertThat(service.processDue(t0.plusSeconds(31), 10)).containsEntry(Outcome.READY, 3);
+        // Just before the failed job's persisted deadline only the two that never failed are taken; at it, the third.
+        Instant due = latestRetryDue();
+        assertThat(due).isAfterOrEqualTo(t0.plusSeconds(30));
+        assertThat(service.processDue(due.minusMillis(1), 10)).containsOnlyKeys(Outcome.READY).containsEntry(Outcome.READY, 2);
+        assertThat(service.processDue(due, 10)).containsOnlyKeys(Outcome.READY).containsEntry(Outcome.READY, 1);
+        assertThat(documents("READY")).isEqualTo(3);
         assertThat(storedFiles()).isEqualTo(4);                                      // three READY files and one orphan
         // Too young: nothing is deleted. Old enough: only the orphan goes, never a READY key.
         assertThat(service.sweepOrphans(t0.plusSeconds(60), Duration.ofHours(24))).isZero();
