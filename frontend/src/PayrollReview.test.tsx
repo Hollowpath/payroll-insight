@@ -234,6 +234,57 @@ describe('AI Payroll Review', () => {
     expect(sent(calls, 2)).toMatchObject({ revisionNo: 1, compare: null, context: null });
   });
 
+  const three = () => options({ displayedRevisionNo: 3, revisionNos: [1, 2, 3] });
+  const revisionPair = (selected: number, base: number) =>
+    memory({ comparisonKind: 'REVISION', baseMonth: '2026-02', baseRevisionNo: base, selectedRevisionNo: selected });
+  const controls = () => [(screen.getByLabelText('Revision') as HTMLSelectElement).value, (screen.getByLabelText('Compare with') as HTMLSelectElement).value];
+
+  it('shows the pair the answer actually compared and repeats it on the next turn', async () => {
+    const calls = routes(() => ok(answer({ context: revisionPair(2, 1) })), admin, three());
+    const user = await openReview();
+    await user.type(await ready(), 'Compare revision 2 versus 1{Enter}');
+    await headline();
+    expect(controls()).toEqual(['2', '1']);
+    await user.type(screen.getByLabelText('Your question'), 'What about overtime?{Enter}');
+    await waitFor(() => expect(only(calls, POST)).toHaveLength(2));
+    expect(sent(calls, 1)).toMatchObject({ revisionNo: 2, compare: null, context: revisionPair(2, 1) });
+  });
+
+  it('lets a typed comparison replace an earlier dropdown choice, for the question and the clarification choice that follow', async () => {
+    let n = 0;
+    const clarify = answer({
+      status: 'NEEDS_CLARIFICATION', headline: 'Which employee?', comparison: null, reconciliation: null, contributors: [], findings: [], unavailable: [], followUps: [],
+      context: revisionPair(3, 1),
+      clarification: { question: 'Which employee?', choices: [{ label: 'Alpha', question: 'Why did that employee change?', context: revisionPair(3, 1) }] },
+    });
+    const calls = routes(() => ok(++n === 2 ? clarify : answer({ context: revisionPair(3, n === 1 ? 2 : 1) })), admin, three());
+    const user = await openReview();
+    await ready();
+    await user.selectOptions(screen.getByLabelText('Compare with'), '2');
+    await user.type(screen.getByLabelText('Your question'), 'Compare revision 3 with revision 1{Enter}');
+    await headline();
+    expect(sent(calls, 0).compare).toEqual({ kind: 'REVISION', revisionNo: 2 });
+    await user.type(screen.getByLabelText('Your question'), 'And that employee?{Enter}');
+    await user.click(await screen.findByRole('button', { name: 'Alpha' }));
+    await waitFor(() => expect(only(calls, POST)).toHaveLength(3));
+    expect(sent(calls, 1)).toMatchObject({ revisionNo: 3, compare: null });
+    expect(sent(calls, 2)).toMatchObject({ revisionNo: 3, compare: null, context: revisionPair(3, 1) });
+  });
+
+  it('shows a named month as the active comparison, and keeps the active revision when the comparison is changed', async () => {
+    const calls = routes(() => ok(answer({ context: memory({ comparisonKind: 'MONTH', baseMonth: '2026-03', baseRevisionNo: 1, selectedRevisionNo: 2 }) })), admin, three());
+    const user = await openReview();
+    await user.type(await ready(), 'Compare with March{Enter}');
+    await headline();
+    expect(screen.getByLabelText('Compare with')).toHaveDisplayValue('March 2026, revision 1');
+    expect(controls()[0]).toBe('2');
+    await user.selectOptions(screen.getByLabelText('Compare with'), '1');
+    expect(controls()).toEqual(['2', '1']);
+    await user.type(screen.getByLabelText('Your question'), 'Two{Enter}');
+    await waitFor(() => expect(only(calls, POST)).toHaveLength(2));
+    expect(sent(calls, 1)).toMatchObject({ revisionNo: 2, compare: { kind: 'REVISION', revisionNo: 1 }, context: null });
+  });
+
   it('clears everything when the month changes, without writing to browser storage or the URL', async () => {
     const setItem = vi.spyOn(Storage.prototype, 'setItem');
     mockApi({

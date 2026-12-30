@@ -157,6 +157,48 @@ class PayrollReviewPlannerIT extends PayrollReviewTestBase {
     }
 
     @Test
+    void anAcceptedClarifyPlanAsksWhenTheRulesAreUnsure() throws Exception {
+        rehearsal();
+        stub.reply = "{\"intent\":\"TOP_CONTRIBUTOR\",\"checks\":[],\"next\":[]}";
+        JsonNode top = ask("2026-02", "Who contributed most to this change?");
+        stub.reply = "{\"intent\":\"CLARIFY\",\"checks\":[],\"next\":[]}";
+        // The built-in rules would guess from the previous turn or the name; the model says it cannot tell.
+        for (String q : new String[] {"What about that employee?", "Test Employee A?"}) {
+            JsonNode a = ask("2026-02", q, top.get("context"));
+            assertThat(a.get("status").asText()).as(q).isEqualTo("NEEDS_CLARIFICATION");
+            assertThat(a.get("mode").asText()).isEqualTo("AI_PLANNED");
+            assertThat(a.get("modeLabel").asText()).contains("unclear");
+            assertThat(a.get("findings")).isEmpty();
+        }
+        // A question whose own words decide it is still answered.
+        assertThat(ask("2026-02", "Who contributed most to this change?").get("status").asText()).isEqualTo("ANSWERED");
+    }
+
+    @Test
+    void modelSelectedChecksBringEvidenceTheRulesDoNot() throws Exception {
+        rehearsal();
+        String question = "Who contributed most to this change?";
+        stub.failure = new IllegalStateException("offline");
+        JsonNode rules = ask("2026-02", question);
+        stub.failure = null;
+        stub.reply = "{\"intent\":\"TOP_CONTRIBUTOR\",\"checks\":[\"STATUTORY_ROWS\",\"PRESENCE\",\"BLOCKED\"],\"next\":[]}";
+        JsonNode planned = ask("2026-02", question);
+
+        List<String> added = new ArrayList<>(ids(planned));
+        added.removeAll(ids(rules));
+        List<String> dropped = new ArrayList<>(ids(rules));
+        dropped.removeAll(ids(planned));
+        System.out.println("REVIEW-CHECKS added=" + added + " dropped=" + dropped);
+        assertThat(added).contains("rows-EMP-0001", "rows-EMP-0002", "presence", "blocked");
+        assertThat(finding(planned, "rows-EMP-0002").get("detail").asText()).contains("EPF wage", "table row");
+        // Every difference that moved money is reported either way, with the same figures.
+        assertThat(ids(planned)).contains("net-change", "composition", "salary-EMP-0002", "deductions-EMP-0001");
+        assertThat(planned.get("reconciliation")).isEqualTo(rules.get("reconciliation"));
+        assertThat(planned.get("contributors")).isEqualTo(rules.get("contributors"));
+        assertThat(planned.get("headline")).isEqualTo(rules.get("headline"));
+    }
+
+    @Test
     void invalidUnsupportedSlowAndFailingPlannersFallBackToTheSameFigures(CapturedOutput output) throws Exception {
         rehearsal();
         List<String> bad = new ArrayList<>(List.of("", "not json", "[]", "{}", "{\"intent\":\"NET_CHANGE_CAUSE\"}",

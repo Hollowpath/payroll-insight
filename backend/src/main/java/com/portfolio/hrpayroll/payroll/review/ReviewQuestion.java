@@ -18,7 +18,20 @@ import java.util.regex.Pattern;
  * resolved here and never leave the server; what a planner may see is only the ordered {@link #tokens()}.
  */
 record ReviewQuestion(List<Concept> tokens, List<UUID> named, Set<UUID> ambiguous, boolean unknownPerson, List<YearMonth> months,
-                      List<Integer> revisionNos, boolean hostile, boolean malay) {
+                      List<Integer> revisionNos, Targets targets, boolean hostile, boolean malay) {
+
+    /**
+     * What the question says about comparison targets beyond the plain numbers and months, so that none is dropped or
+     * replaced silently.
+     *
+     * @param unnumberedPreviousRevision "the previous revision", not followed by a number
+     * @param unclearRevision            a revision named some other way, such as "the first revision"
+     * @param bareNumbers                "2 versus 1" with no word saying what the numbers are
+     * @param otherYear                  a month of a year that is not the payroll year
+     * @param comparedWith               months that directly follow "with", "against", "versus" and the like
+     */
+    record Targets(boolean unnumberedPreviousRevision, boolean unclearRevision, List<Integer> bareNumbers, boolean otherYear,
+                   Set<YearMonth> comparedWith) {}
 
     static final int MAX_TOKENS = 24;
 
@@ -41,7 +54,26 @@ record ReviewQuestion(List<Concept> tokens, List<UUID> named, Set<UUID> ambiguou
     private static final Pattern ACTION = Pattern.compile(
             "^\\s*(please |sila |tolong )?(set|update|approve|delete|submit|raise|reopen|record|send|naikkan|luluskan|padam|tukar|ubah)\\b");
     private static final Pattern EMPLOYEE_NO = Pattern.compile("\\bemp-?\\d{1,8}\\b");
-    private static final Pattern REVISION_NO = Pattern.compile("\\b(?:revision|semakan|rev|version|versi)\\.? ?#? ?(\\d{1,4})\\b");
+    private static final String REVISION_WORD = "(?:revisions?|semakan|revs?|versions?|versi)";
+    private static final Pattern REVISION_NO = Pattern.compile(
+            "\\b" + REVISION_WORD + "(?:\\s+(?:no\\.?|number|nombor))?\\.?\\s*(?:ke-)?#?\\s*(\\d+)\\b");
+    /** A further number in the same list: "2 versus 1", "3, 2 and 1", "1 dengan semakan 2". */
+    private static final Pattern NEXT_REVISION_NO = Pattern.compile("\\s*(?:,|&|\\band\\b|\\bwith\\b|\\bvs\\b\\.?|\\bversus\\b|"
+            + "\\bagainst\\b|\\bto\\b|\\bcompared (?:with|to)\\b|\\bdan\\b|\\bdengan\\b|\\blawan\\b|\\bberbanding\\b|\\bhingga\\b)"
+            + "(?:\\s*(?:\\band\\b|\\bdengan\\b))?(?:\\s+the\\b)?(?:\\s*\\b" + REVISION_WORD + "\\b)?\\s*#?\\s*(\\d+)\\b(?![.,]\\d)");
+    private static final Pattern BARE_NUMBERS = Pattern.compile("(?<![\\p{L}\\p{N}.,-])(\\d{1,3})\\s*(?:vs\\.?|versus|lawan|berbanding|"
+            + "compared (?:with|to))\\s*(\\d{1,3})(?![\\p{L}\\p{N}.,-])|\\b(?:compare|bandingkan)\\s+(\\d{1,3})\\s+(?:and|with|to|dan|dengan)\\s+"
+            + "(\\d{1,3})(?![\\p{L}\\p{N}.,-])");
+    private static final Pattern UNNUMBERED_PREVIOUS = Pattern.compile("(?:\\b(?:previous|earlier|prior|last|old) revision\\b|"
+            + "\\b(?:semakan|versi) (?:sebelumnya|sebelum|terdahulu|awal)\\b)(?!\\s*#?\\s*\\d)");
+    private static final Pattern UNCLEAR_REVISION = Pattern.compile(
+            "\\b(?:first|second|third|fourth|fifth|1st|2nd|3rd|4th|5th|original|latest|newest|oldest|two|three|four|five) (?:revision|version)\\b|"
+                    + "\\b(?:revision|version) (?:one|two|three|four|five)\\b|"
+                    + "\\b(?:semakan|versi) (?:pertama|kedua|ketiga|keempat|kelima|asal|terkini|terbaru|satu|dua|tiga)\\b");
+    private static final Pattern MONTH_YEAR = Pattern.compile("\\b(?:january|february|march|april|may|june|july|august|september|october|"
+            + "november|december|januari|februari|mac|mei|jun|julai|ogos|oktober|disember|jan|feb|apr|jul|aug|sept|sep|oct|okt|nov|dec|dis)"
+            + "\\.? (20\\d\\d)\\b");
+    private static final Set<String> COMPARED_WITH = Set.of("with", "against", "than", "versus", "vs", "to", "dengan", "berbanding");
     private static final Pattern ISO_MONTH = Pattern.compile("\\b(20\\d\\d)-(0[1-9]|1[0-2])\\b");
     private static final Pattern WORD = Pattern.compile("[\\p{L}\\p{N}_]+(?:['’\\-][\\p{L}\\p{N}_]+)*");
     private static final String[] EN = {"january", "february", "march", "april", "may", "june", "july", "august", "september", "october",
@@ -96,14 +128,35 @@ record ReviewQuestion(List<Concept> tokens, List<UUID> named, Set<UUID> ambiguou
             text = EMPLOYEE_NO.matcher(text).replaceAll(" qunknown ");
         }
 
-        // 2. Revision numbers and ISO months.
+        // 2. ISO months, then every revision number: none is left out, so that too many can be noticed.
+        List<YearMonth> months = new ArrayList<>();
+        List<YearMonth> isoMonths = new ArrayList<>();
+        Matcher iso = ISO_MONTH.matcher(text);
+        while (iso.find() && isoMonths.size() < 6) isoMonths.add(YearMonth.of(Integer.parseInt(iso.group(1)), Integer.parseInt(iso.group(2))));
+        text = ISO_MONTH.matcher(text).replaceAll(" qmonth ");
         List<Integer> revisions = new ArrayList<>();
         Matcher rev = REVISION_NO.matcher(text);
-        while (rev.find() && revisions.size() < 2) revisions.add(Integer.parseInt(rev.group(1)));
-        List<YearMonth> months = new ArrayList<>();
-        Matcher iso = ISO_MONTH.matcher(text);
-        while (iso.find() && months.size() < 3) months.add(YearMonth.of(Integer.parseInt(iso.group(1)), Integer.parseInt(iso.group(2))));
-        text = ISO_MONTH.matcher(text).replaceAll(" qmonth ");
+        int from = 0;
+        while (revisions.size() < 6 && rev.find(from)) {
+            revisions.add(number(rev.group(1)));
+            from = rev.end();
+            Matcher next = NEXT_REVISION_NO.matcher(text);
+            while (revisions.size() < 6 && next.region(from, text.length()).lookingAt()) {
+                revisions.add(number(next.group(1)));
+                from = next.end();
+            }
+        }
+        List<Integer> bare = new ArrayList<>();
+        Matcher pair = BARE_NUMBERS.matcher(text);
+        if (revisions.isEmpty() && pair.find()) {
+            bare.add(number(pair.group(1) != null ? pair.group(1) : pair.group(3)));
+            bare.add(number(pair.group(2) != null ? pair.group(2) : pair.group(4)));
+        }
+        boolean otherYear = false;
+        Matcher dated = MONTH_YEAR.matcher(text);
+        while (dated.find()) otherYear |= Integer.parseInt(dated.group(1)) != year;
+        Set<YearMonth> comparedWith = new LinkedHashSet<>();
+        int isoSeen = 0;
 
         // 3. Words to concepts. Anything not in the lexicon is dropped.
         List<String> words = new ArrayList<>();
@@ -130,6 +183,7 @@ record ReviewQuestion(List<Concept> tokens, List<UUID> named, Set<UUID> ambiguou
             }
             if (word.equals("qmonth")) {
                 add(tokens, Concept.MONTH_REF);
+                if (isoSeen < isoMonths.size()) month(isoMonths.get(isoSeen++), words, i, months, comparedWith);
                 i++;
                 continue;
             }
@@ -145,7 +199,7 @@ record ReviewQuestion(List<Concept> tokens, List<UUID> named, Set<UUID> ambiguou
                 int month = monthIndex(word);
                 if (month > 0 && (!word.equals("may") || (i > 0 && BEFORE_MAY.contains(words.get(i - 1))))) {
                     add(tokens, Concept.MONTH_REF);
-                    if (months.size() < 3) months.add(YearMonth.of(year, month));
+                    month(YearMonth.of(year, month), words, i, months, comparedWith);
                 } else if (possessives.contains(word) && !ReviewVocabulary.FILLER.contains(word) && !word.equals("today")) {
                     unknownPerson = true;
                 }
@@ -154,8 +208,22 @@ record ReviewQuestion(List<Concept> tokens, List<UUID> named, Set<UUID> ambiguou
             i += used;
         }
         unknownPerson |= capitalisedStranger(question, people);
+        Targets targets = new Targets(UNNUMBERED_PREVIOUS.matcher(lower).find(), UNCLEAR_REVISION.matcher(lower).find(),
+                List.copyOf(bare), otherYear, Set.copyOf(comparedWith));
         return new ReviewQuestion(List.copyOf(tokens), List.copyOf(named), Set.copyOf(ambiguous), unknownPerson, List.copyOf(months),
-                List.copyOf(revisions), hostile, markers > 0);
+                List.copyOf(revisions), targets, hostile, markers > 0);
+    }
+
+    private static void month(YearMonth m, List<String> words, int at, List<YearMonth> months, Set<YearMonth> comparedWith) {
+        if (months.size() < 6) months.add(m);
+        int before = at - 1;
+        if (before >= 0 && words.get(before).equals("bulan")) before--;
+        if (before >= 0 && COMPARED_WITH.contains(words.get(before))) comparedWith.add(m);
+    }
+
+    /** A number too long to be a revision stays one that does not exist. */
+    private static int number(String digits) {
+        return digits.length() > 6 ? Integer.MAX_VALUE : Integer.parseInt(digits);
     }
 
     /** A capitalised word in the middle of a sentence that is neither vocabulary nor a known person: probably somebody else's name. */

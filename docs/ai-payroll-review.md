@@ -14,6 +14,10 @@ A read-only investigation of a payroll run for the Admin and the Payroll Officer
 
 The selected side is the revision the run page displays, unless another is chosen. A comparison that does not exist is reported as unavailable; no other revision or month is substituted.
 
+**Which pair a turn uses**, in order: what the question names; a choice sent with the request; the pair of the previous turn (both revision numbers); the default. The screen's two dropdowns show the pair of the last answer. Each turn looks both revisions and any employee up again.
+
+**Targets that cannot be honoured as named** are asked about, with exact choices, or reported as unavailable: the revision or month under review as its own target, the same one twice, more than two revisions or more than one other month, a revision together with a month, a revision named other than by number ("the first revision"), bare numbers ("2 versus 1"), and another year.
+
 Figures come from the saved revisions: the immutable canonical payload and the saved result rows. Today's profile, salary, leave and overtime records are not used as evidence. The one current-data read is which employee record holds the Payroll Officer role, and the answer says so.
 
 ## Answers
@@ -34,7 +38,8 @@ question → local reading (closed list of topic codes) → server picks and aut
 The model can only:
 
 - pick the intent when the built-in rules are unsure,
-- order the checks and add optional ones (contributor list, leave, statutory rows, "nothing changed" notes),
+- choose the checks and their order, which can add optional evidence (statutory wage bases and table rows, leave days, "nothing changed" notes) or leave optional sections out,
+- say the question is unclear, which makes an uncertain question ask for clarification,
 - pick up to three suggested next questions.
 
 It cannot choose records, hide a money difference, calculate or write any text. Where the question's own words decide the intent, they win over the model. **The added value is likely to be small and has not been measured**: tests use offline stubs, which show routing and rejection behaviour, not how well a real model understands anything.
@@ -66,4 +71,4 @@ The built-in rules answer when no planner is configured, the provider fails or t
 
 ## Tests
 
-`PayrollReviewIT` (access, revisions, blocked and missing records), `PayrollReviewPlannerIT` (outbound payload with canary values, fallbacks), `PayrollReviewRehearsalIT` (a two-month synthetic rehearsal produced by the real engine), `PayrollReviewPlanningTest` and `PayrollReview.test.tsx`.
+`PayrollReviewIT` (access, revisions, blocked and missing records), `PayrollReviewComparisonIT` (which pair a turn compares, over three revisions), `PayrollReviewPlannerIT` (outbound payload with canary values, fallbacks), `PayrollReviewRehearsalIT` (a two-month synthetic rehearsal produced by the real engine), `PayrollReviewPlanningTest` and `PayrollReview.test.tsx`.

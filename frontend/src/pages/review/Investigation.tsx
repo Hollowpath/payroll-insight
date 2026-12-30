@@ -30,12 +30,18 @@ export function Investigation({ month, options }: { month: string; options: Revi
   const headingRef = useRef<HTMLHeadingElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
 
-  const revision = revisionChoice ?? options.displayedRevisionNo;
-  const earlier = options.revisionNos.filter((n) => revision !== null && n < revision);
-  const previous = options.previousPaid;
   const latest = turns[turns.length - 1];
-  // A clarification or "unavailable" answer carries no context: the subject of the last answered turn still stands.
+  // Some answers carry no context ("unavailable", or a target that had to be asked about): the last pair still stands.
   const context = [...turns].reverse().find((t) => t.answer.context)?.answer.context ?? null;
+  // Once an answer has named a pair the controls show that pair, however it was chosen; before that, the person's own choice.
+  const revision = context?.selectedRevisionNo ?? revisionChoice ?? options.displayedRevisionNo;
+  // A revision saved after the page loaded can still be the one under discussion.
+  const revisionNos = revision === null || options.revisionNos.includes(revision) ? options.revisionNos : [...options.revisionNos, revision];
+  const earlier = revisionNos.filter((n) => revision !== null && n < revision);
+  const previous = options.previousPaid;
+  const namedMonth = context?.comparisonKind === 'MONTH' && context.baseMonth ? context : null;
+  const activeBase = context ? (context.comparisonKind === 'REVISION' ? context.baseRevisionNo : null) : compareRevision;
+  const compareValue = namedMonth ? 'month' : activeBase ?? 'default';
 
   /** Drops the request in flight; a response that still arrives is ignored because its sequence number is old. */
   function abort() {
@@ -89,11 +95,10 @@ export function Investigation({ month, options }: { month: string; options: Revi
   function ask(text: string, carried: ReviewMemory | null = context) {
     const asked = text.trim();
     if (!asked) return;
-    // The person's explicit comparison choice goes with every question; the default is left to the server. A clarification choice
-    // that carries its own context is the newer answer about what to compare, so no comparison is added to it.
-    const ownContext = carried !== null && carried !== context;
-    const compare = ownContext || compareRevision === null ? null : { kind: 'REVISION' as const, revisionNo: compareRevision };
-    send({ question: asked, language, revisionNo: revision, compare, context: carried });
+    // A context already names the pair, so no dropdown choice is sent with it: an older choice must not override a pair
+    // the person has since typed. Without one, their explicit choice goes; the default is left to the server.
+    const compare = carried || compareRevision === null ? null : { kind: 'REVISION' as const, revisionNo: compareRevision };
+    send({ question: asked, language, revisionNo: carried?.selectedRevisionNo ?? revision, compare, context: carried });
   }
 
   function submit(e?: FormEvent) {
@@ -139,12 +144,13 @@ export function Investigation({ month, options }: { month: string; options: Revi
               setCompareRevision(null);
             }}>
               {revision === null && <option value="">Server default</option>}
-              {options.revisionNos.map((n) => <option key={n} value={n}>Revision {n}{n === options.displayedRevisionNo ? ' (shown on the run page)' : ''}</option>)}
+              {revisionNos.map((n) => <option key={n} value={n}>Revision {n}{n === options.displayedRevisionNo ? ' (shown on the run page)' : ''}</option>)}
             </select>
           </div>
           <div className="field">
             <label htmlFor="review-compare">Compare with</label>
-            <select id="review-compare" value={compareRevision ?? 'default'} disabled={!previous && earlier.length === 0} onChange={(e) => {
+            <select id="review-compare" value={compareValue} disabled={!previous && earlier.length === 0 && !namedMonth} onChange={(e) => {
+              setRevisionChoice(revision);
               reset();
               setCompareRevision(e.target.value === 'default' ? null : Number(e.target.value));
             }}>
@@ -152,6 +158,7 @@ export function Investigation({ month, options }: { month: string; options: Revi
                 {previous ? `Previous Paid month: ${monthName(previous.wageMonth, true)}, revision ${previous.revisionNo}` : 'No previous Paid month'}
               </option>
               {earlier.map((n) => <option key={n} value={n}>Revision {n} of this month</option>)}
+              {namedMonth && <option value="month">{monthName(namedMonth.baseMonth!, true)}, revision {namedMonth.baseRevisionNo}</option>}
             </select>
           </div>
           <div className="field">
