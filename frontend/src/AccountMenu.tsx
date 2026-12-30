@@ -7,7 +7,7 @@ import { Link, useLocation } from 'react-router-dom';
  * and Sign out.
  *
  * Wide screens: a disclosure button under which the panel opens. It closes on Escape (focus returns to the button), when focus or a click
- * leaves it, after a navigation, and when Sign out is activated. Narrow screens (`inline`): the account lives inside the navigation sheet,
+ * leaves it, and after a navigation. Narrow screens (`inline`): the account lives inside the navigation sheet,
  * so the same content is shown in place, with no second disclosure to open.
  */
 export function AccountMenu({ name, roleName, hasProfile, hasLoginEmail = false, onSignOut, signingOut, inline = false }: {
@@ -25,7 +25,12 @@ export function AccountMenu({ name, roleName, hasProfile, hasLoginEmail = false,
   const root = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   const { pathname } = useLocation();
-  useEffect(() => setOpen(false), [pathname]);
+  // Closed on a change of page only. An effect would also run on mount, and could undo a click made before it ran.
+  const [seenPath, setSeenPath] = useState(pathname);
+  if (seenPath !== pathname) {
+    setSeenPath(pathname);
+    setOpen(false);
+  }
   useEffect(() => {
     if (!open) return undefined;
     const outside = (e: MouseEvent) => {

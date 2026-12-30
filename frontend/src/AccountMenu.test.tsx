@@ -1,6 +1,7 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
+import { createRoot } from 'react-dom/client';
 import { describe, expect, it, vi } from 'vitest';
 import { AccountMenu } from './AccountMenu';
 
@@ -89,5 +90,39 @@ describe('AccountMenu: inline, inside the narrow navigation sheet', () => {
     expect(screen.getByRole('link', { name: 'My profile' })).toHaveAttribute('href', '/profile');
     await user.click(screen.getByRole('button', { name: 'Sign out' }));
     expect(onSignOut).toHaveBeenCalledOnce();
+  });
+});
+
+describe('AccountMenu: opening and signing out', () => {
+  it('keeps a click that arrives as soon as the button appears, before the first effects have run', async () => {
+    const actGlobal = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+    const before = actGlobal.IS_REACT_ACT_ENVIRONMENT;
+    actGlobal.IS_REACT_ACT_ENVIRONMENT = false;
+    const host = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(host);
+    try {
+      const clicked = new Promise<void>((done) => {
+        const seen = new MutationObserver(() => {
+          const button = host.querySelector<HTMLButtonElement>('.account-button');
+          if (!button) return;
+          seen.disconnect();
+          button.click();
+          done();
+        });
+        seen.observe(host, { childList: true, subtree: true });
+      });
+      root.render(
+        <MemoryRouter>
+          <AccountMenu name="Synthetic Officer" roleName="Payroll Officer" hasProfile onSignOut={vi.fn()} signingOut={false} />
+        </MemoryRouter>,
+      );
+      await clicked;
+      await new Promise((r) => setTimeout(r, 50));
+      expect(host.querySelector('.account-button')).toHaveAttribute('aria-expanded', 'true');
+    } finally {
+      root.unmount();
+      host.remove();
+      actGlobal.IS_REACT_ACT_ENVIRONMENT = before;
+    }
   });
 });
