@@ -30,7 +30,7 @@ Decision identifiers such as `D-56` or `D-81` in code comments and API descripti
 | [Deployment verification, 2026-12-20](deployment-verification-2026-12-20.md) | The record of the one full AWS rehearsal (revision `963c5d0`) |
 | [Dependency advisories](dependency-advisories.md) | Advisory assessments and their dates |
 | [Third-party notices](third-party-notices.md) | Bundled fonts and their licence |
-| [Release notes v0.2.0 (proposed)](release-notes/v0.2.0.md) | The calculator and payroll review; not yet released |
+| [Release notes v0.2.0](release-notes/v0.2.0.md) | The calculator and payroll review, and the dependency updates since v0.1.0 |
 | [Release notes v0.1.0](release-notes/v0.1.0.md) | What the first release contains and how each claim was verified |
 
 ## Operations (hosted mode and AWS rehearsals)
