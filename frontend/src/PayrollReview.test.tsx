@@ -344,4 +344,106 @@ describe('AI Payroll Review', () => {
       expect(within(article).getByRole('heading', { name })).toBeInTheDocument();
     }
   });
+
+  /** The server's reply to "last week" or "minggu lepas": a request for one work date, with no figures and the pair kept. */
+  const weekly = (language: 'en' | 'ms', context: ReviewMemory) => answer({
+    status: 'NEEDS_CLARIFICATION', language, headline: WEEK[language].ask, context,
+    comparison: null, reconciliation: null, contributors: [], findings: [], unavailable: [], followUps: [], clarification: null,
+  });
+  const day = (language: 'en' | 'ms', context: ReviewMemory) => answer({
+    language, headline: WEEK[language].day, context, comparison: null, reconciliation: null, contributors: [], findings: [], unavailable: [], followUps: [],
+  });
+  const WEEK = {
+    en: {
+      toggle: 'English', question: 'What about overtime last week?', reply: '10 February', badge: 'Needs clarification', comparedWith: 'Comparison:',
+      ask: 'I can check one day at a time, not a whole week. Which work date? Write the day and month.',
+      day: 'Synthetic Alpha had no approved overtime on 10 February 2026.',
+    },
+    ms: {
+      toggle: 'Bahasa Melayu', question: 'Bagaimana dengan kerja lebih masa minggu lepas?', reply: '10 Februari', badge: 'Perlu penjelasan', comparedWith: 'Perbandingan:',
+      ask: 'Saya hanya boleh menyemak satu hari pada satu masa, bukan seminggu penuh. Tarikh kerja yang mana? Tulis hari dan bulan.',
+      day: 'Synthetic Alpha tiada kerja lebih masa yang diluluskan pada 10 Februari 2026.',
+    },
+  };
+
+  /** The weekly clarification is shown, focused and in its own language, with nothing that could be read as the week's figures. */
+  async function expectDateRequest(language: 'en' | 'ms') {
+    const h = await headline(WEEK[language].ask);
+    expect(h).toHaveFocus();
+    const article = h.closest('article')!;
+    expect(article).toHaveAttribute('lang', language);
+    expect(within(article).getByText(WEEK[language].badge)).toBeInTheDocument();
+    expect(within(article).queryByText(WEEK[language].comparedWith)).not.toBeInTheDocument();
+    expect(within(article).queryByRole('table')).not.toBeInTheDocument();
+    expect(within(article).queryByRole('button')).not.toBeInTheDocument();
+    expect(article).not.toHaveTextContent('RM');
+  }
+
+  it.each(['en', 'ms'] as const)('(%s) keeps the comparison chosen before a weekly first question, and sends it with a date-only reply', async (language) => {
+    const t = WEEK[language];
+    const pair = revisionPair(3, 1);
+    let n = 0;
+    const calls = routes(() => ok(++n === 1 ? weekly(language, pair) : day(language, pair)), admin, three());
+    const user = await openReview();
+    await ready();
+    await user.click(screen.getByRole('button', { name: t.toggle }));
+    await user.selectOptions(screen.getByLabelText('Compare with'), '1');
+    await user.type(screen.getByLabelText('Your question'), `${t.question}{Enter}`);
+    await expectDateRequest(language);
+    expect(sent(calls, 0)).toEqual({ question: t.question, language, revisionNo: 3, compare: { kind: 'REVISION', revisionNo: 1 }, context: null });
+    expect(controls()).toEqual(['3', '1']);
+
+    await user.type(screen.getByLabelText('Your question'), `${t.reply}{Enter}`);
+    expect(await headline(t.day)).toHaveFocus();
+    expect(sent(calls, 1)).toEqual({ question: t.reply, language, revisionNo: 3, compare: null, context: pair });
+    expect(controls()).toEqual(['3', '1']);
+    const earlier = screen.getByRole('heading', { name: 'Earlier in this investigation' }).closest('section')!;
+    expect(within(earlier).getByText(t.ask)).toBeInTheDocument();
+  });
+
+  it.each(['en', 'ms'] as const)('(%s) keeps the employee and both revisions through a weekly follow-up and its date reply', async (language) => {
+    const t = WEEK[language];
+    const pair = { ...revisionPair(2, 1), focusEmployeeId: ALPHA };
+    let n = 0;
+    const calls = routes(() => {
+      n += 1;
+      if (n === 2) return ok(weekly(language, pair));
+      return ok(n === 3 ? day(language, pair) : answer({ language, context: pair }));
+    }, admin, three());
+    const user = await openReview();
+    await ready();
+    await user.click(screen.getByRole('button', { name: t.toggle }));
+    await user.type(screen.getByLabelText('Your question'), 'Compare revision 2 with revision 1{Enter}');
+    await headline();
+    await user.type(screen.getByLabelText('Your question'), `${t.question}{Enter}`);
+    await expectDateRequest(language);
+    expect(controls()).toEqual(['2', '1']);
+    await user.type(screen.getByLabelText('Your question'), `${t.reply}{Enter}`);
+    await headline(t.day);
+    expect(sent(calls, 2)).toEqual({ question: t.reply, language, revisionNo: 2, compare: null, context: pair });
+    expect(controls()).toEqual(['2', '1']);
+    // The turn after the day answer still carries the same pair and employee.
+    await user.type(screen.getByLabelText('Your question'), 'Next{Enter}');
+    await waitFor(() => expect(only(calls, POST)).toHaveLength(4));
+    expect(sent(calls, 3)).toMatchObject({ revisionNo: 2, compare: null, context: pair });
+  });
+
+  it.each(['en', 'ms'] as const)('(%s) carries a date reply on a first run that has nothing to compare with', async (language) => {
+    const t = WEEK[language];
+    // The server sends a null comparison kind when the conversation has a revision but no comparison.
+    const none = { ...memory({ baseMonth: null, baseRevisionNo: null, selectedRevisionNo: 1, intent: null, topics: [] }), comparisonKind: null } as unknown as ReviewMemory;
+    let n = 0;
+    const calls = routes(() => ok(++n === 1 ? weekly(language, none) : day(language, none)), admin,
+      options({ previousPaid: null, displayedRevisionNo: 1, revisionNos: [1] }));
+    const user = await openReview();
+    await ready();
+    await user.click(screen.getByRole('button', { name: t.toggle }));
+    await user.type(screen.getByLabelText('Your question'), `${t.question}{Enter}`);
+    await expectDateRequest(language);
+    expect(controls()).toEqual(['1', 'default']);
+    expect(screen.getByLabelText('Compare with')).toBeDisabled();
+    await user.type(screen.getByLabelText('Your question'), `${t.reply}{Enter}`);
+    await headline(t.day);
+    expect(sent(calls, 1)).toEqual({ question: t.reply, language, revisionNo: 1, compare: null, context: none });
+  });
 });

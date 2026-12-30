@@ -33,6 +33,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
@@ -798,6 +799,10 @@ class ReviewService {
         int selectedNo = selectedRevision.revisionNo();
         Active active = active(request, memory, runs, run, revisions, selectedNo, ms);
         Pair pair = active == null ? null : new Pair(active.kind(), active.run().month(), active.revision().revisionNo(), selectedNo);
+        // A date that only says which week ("the week of 10 February") comes with range set: still no single day.
+        if (dates.week() && (dates.days().isEmpty() || dates.range())) {
+            return week(request, q, memory, runs, run, revisions, selectedRevision, selected, active, ms);
+        }
         if (dates.range() || dates.days().size() != 1) {
             String ask = dates.days().isEmpty() && !dates.range()
                     ? (ms ? "Tarikh yang mana? Tulis hari dan bulan." : "Which date? Write the day and month.")
@@ -815,10 +820,7 @@ class ReviewService {
         }
         // A conversation without a comparison still has a revision and, once chosen, an employee.
         Pair kept = pair != null ? pair : new Pair(null, null, null, selectedNo);
-        var targets = q.targets();
-        if (q.months().stream().anyMatch(m -> !m.equals(run.month())) || !q.revisionNos().isEmpty() || !targets.bareNumbers().isEmpty()
-                || !targets.comparedWith().isEmpty() || targets.unclearRevision() || targets.unnumberedPreviousRevision()
-                || targets.otherYear() || q.has(Concept.PREVIOUS_MONTH, Concept.PREVIOUS_ONE)) {
+        if (namesComparison(q, run)) {
             Resolved named = resolve(q, memory, request.compare(), runs, run, revisions, selectedRevision, selected, ms);
             throw stop(dayOrComparison(q, memory, run, named, date, pair != null ? pair : kept, ms));
         }
@@ -867,6 +869,72 @@ class ReviewService {
                 shown == null ? null : new Focus(shown.who().id().toString(), shown.who().employeeNo(), shown.who().fullName()),
                 day.headline(sides, subject.id(), named), day.findings(sides, subject.id()), null, List.of(), unavailable, null, List.of(),
                 kept.memory(focus, memory == null ? null : memory.intent(), memory == null ? List.of() : memory.topics()));
+    }
+
+    private static boolean namesComparison(ReviewQuestion q, Run run) {
+        var targets = q.targets();
+        return q.months().stream().anyMatch(m -> !m.equals(run.month())) || !q.revisionNos().isEmpty() || !targets.bareNumbers().isEmpty()
+                || !targets.comparedWith().isEmpty() || targets.unclearRevision() || targets.unnumberedPreviousRevision()
+                || targets.otherYear() || q.has(Concept.PREVIOUS_MONTH, Concept.PREVIOUS_ONE);
+    }
+
+    /**
+     * A week cannot be checked: ask for one work date, show no figures, and keep the comparison and employee for the reply. A
+     * comparison the question or the request names goes through the same target checks as any other.
+     */
+    private ReviewAnswer week(ReviewRequest request, ReviewQuestion q, Memory memory, List<Run> runs, Run run, List<Revision> revisions,
+                              Revision selectedRevision, Side selected, Active active, boolean ms) {
+        Pair pair = new Pair(null, null, null, selectedRevision.revisionNo());
+        Side base = selected;
+        // Choices re-ask in the question's own terms.
+        String asked = request.question().toLowerCase(Locale.ROOT);
+        boolean thisWeek = asked.contains("this week") || asked.contains("minggu ini");
+        // A requested comparison that is not there is resolved too, so that it is refused rather than dropped.
+        if (namesComparison(q, run) || active == null && request.compare() != null) {
+            Resolved named;
+            try {
+                named = resolve(q, memory, request.compare(), runs, run, revisions, selectedRevision, selected, ms);
+            } catch (Stop stop) {
+                // "Which revision?" and "which previous one?" offer choices that must stay about the week.
+                Pair current = active == null ? pair
+                        : new Pair(active.kind(), active.run().month(), active.revision().revisionNo(), selectedRevision.revisionNo());
+                UUID focus = q.named().size() == 1 ? q.named().get(0) : memory == null ? null : memory.focus();
+                throw stop(aboutTheWeek(stop.answer, current.memory(focus, memory == null ? null : memory.intent(),
+                        memory == null ? List.of() : memory.topics()), ms, thisWeek));
+            }
+            pair = named.pair();
+            base = named.base();
+            selected = named.selected();
+        } else if (active != null) {
+            pair = new Pair(active.kind(), active.run().month(), active.revision().revisionNo(), selectedRevision.revisionNo());
+            base = data.load(active.run(), active.revision());
+        }
+        ReviewAnalysis analysis = new ReviewAnalysis(base, selected, ms, selectedRevision.id().equals(run.displayedRevision()));
+        List<Person> people = people(selected, base);
+        Subject subject;
+        try {
+            subject = subject(ReviewQuestion.read(request.question().strip(), people, YEAR), memory, Intent.EMPLOYEE_NET_CHANGE,
+                    analysis, people, pair, ms);
+        } catch (Stop stop) {
+            throw stop(aboutTheWeek(stop.answer, stop.answer.context(), ms, thisWeek));
+        }
+        UUID focus = subject.id() != null ? subject.id() : memory == null ? null : memory.focus();
+        String ask = ms ? "Saya hanya boleh menyemak satu hari pada satu masa, bukan seminggu penuh. Tarikh kerja yang mana? Tulis hari dan bulan."
+                : "I can check one day at a time, not a whole week. Which work date? Write the day and month.";
+        return early("NEEDS_CLARIFICATION", "OFFLINE", MODE_OFFLINE, ms, ask, null, List.of(),
+                pair.memory(focus, memory == null ? null : memory.intent(), memory == null ? List.of() : memory.topics()));
+    }
+
+    /** A clarification of a weekly question (who, or compared with what): no choice may lead to month figures. */
+    private static ReviewAnswer aboutTheWeek(ReviewAnswer a, ReviewMemory context, boolean ms, boolean thisWeek) {
+        if (a.clarification() == null) return a;
+        String week = ms ? (thisWeek ? "minggu ini" : "minggu lepas") : (thisWeek ? "this week" : "last week");
+        List<Choice> choices = a.clarification().choices().stream().map(c -> new Choice(c.label(),
+                c.context() == null || c.context().focusEmployeeId() == null
+                        ? (ms ? "Bagaimana dengan " : "What about ") + week + "?"
+                        : (ms ? "Bagaimana dengan pekerja itu " : "What about that employee ") + week + "?", c.context())).toList();
+        return new ReviewAnswer(a.status(), a.mode(), a.modeLabel(), a.language(), null, null, a.headline(), List.of(), null, List.of(),
+                List.of(), new Clarification(a.clarification().question(), choices), List.of(), context);
     }
 
     /** "Which employee?" for a day question: every choice keeps asking about that day. */

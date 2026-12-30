@@ -67,10 +67,11 @@ A date in a question (`2026-01-14`, `14/01/2026`, `14 January`, `14hb Januari`) 
 - The answer comes only from saved revisions that cover the date: those of the active pair that are in its month, otherwise that month's displayed revision.
 - It says whether the date was a paid, leave or holiday date and how many minutes of approved overtime it has. No amount is stored for a single day, so no month totals, reconciliation or contributors are shown with it. This answer is always built offline.
 - A date that does not exist, is outside 2026 or has no saved revision is reported as unavailable. "That day", "the 14th", "yesterday", a span or two dates ask for one date.
+- A weekly question that names no single day ("last week", "this week", "the past two weeks", "two weeks ago", "the week of 10 February", "the first week of January", "minggu lepas", "minggu lalu", "minggu ini", "minggu bermula 9 Februari") gets no figures and no weekly summary. The review says it can check one day at a time and asks for a work date, in English or Malay. The active pair and employee are kept, so a reply with only a date works. This is newer than v0.2.0, which can return month figures for such a question.
 - A date together with a comparison month or revision asks which of the two is wanted. The comparison passes the same target checks as a question without a date, so the choice is exactly the named pair, and an unavailable revision is reported, not replaced.
 - With no comparison to make (a first run), a day answer still keeps the chosen employee, who is checked against the saved revision on every turn.
 
-Limits: date reading is rule-based. A relative expression outside the list above, such as "last week", is not recognised as a date.
+Limits: date reading is rule-based. A relative expression outside those it recognises, such as "last weekend", "the last few days", "week 3" or "minggu sudah", is not read as a date and may get month figures. A bare follow-up such as "And last week?", with no payroll word, is treated as unsupported.
 
 ## Limits
 

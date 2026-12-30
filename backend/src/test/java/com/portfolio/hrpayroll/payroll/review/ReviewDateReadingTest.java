@@ -48,4 +48,65 @@ class ReviewDateReadingTest {
         assertThat(read("Compare revision 3 with revision 1").dated()).isFalse();
         assertThat(read("What may have changed in January 2026?").dated()).isFalse();
     }
+
+    @Test
+    void aWeekIsReadAsAWeekAndNamesNoDay() {
+        for (String q : new String[] {"What about overtime last week?", "Overtime this week?", "Overtime the past week?",
+                "Overtime in the previous week?", "Overtime next week?", "And the week before?", "The week before last?",
+                "Last week's overtime?", "What was the week's overtime?", "Overtime two weeks ago?", "Overtime in the last 2 weeks?",
+                "Overtime in the past few weeks?", "Overtime that week?", "Overtime last working week?",
+                "Overtime in the first week of January?", "Overtime in the last week of January 2026?", "Overtime the week of the 14th?",
+                "Overtime for the week of 14/1?", "Kerja lebih masa minggu lepas?", "Kerja lebih masa minggu lalu?",
+                "Kerja lebih masa minggu ini?", "Kerja lebih masa minggu yang lalu?", "Macam mana minggu sebelumnya?",
+                "Minggu sebelum itu?", "Kerja lebih masa minggu depan?", "Kerja lebih masa minggu ni?", "Seminggu yang lalu?",
+                "Kerja lebih masa minggu kedua Januari?", "Kerja lebih masa minggu ke-2?"}) {
+            ReviewDates dates = read(q).dates();
+            assertThat(dates.week()).as(q).isTrue();
+            assertThat(dates.days()).as(q).isEmpty();
+            assertThat(dates.range()).as(q).isFalse();
+        }
+    }
+
+    @Test
+    void aDateThatOnlySaysWhichWeekIsStillAWeek() {
+        for (String q : new String[] {"Overtime for the week of 10 February?", "Overtime in the week starting 2026-02-09?",
+                "Week ending on 14/02/2026?", "Week beginning Monday, February 9?", "Week commencing 9th Feb?",
+                "The week of 9 to 13 February?", "The week before 10 February?", "Kerja lebih masa minggu bermula 9 Februari?",
+                "Kerja lebih masa minggu yang berakhir pada 13 Februari?", "Minggu sebelum 10 Februari?"}) {
+            ReviewDates dates = read(q).dates();
+            assertThat(dates.week()).as(q).isTrue();
+            assertThat(dates.range()).as(q).isTrue();
+            assertThat(read(q).months()).as(q).isEmpty();
+        }
+    }
+
+    @Test
+    void aDateGivenBesideAWeekStaysThatDay() {
+        for (String q : new String[] {"Overtime last week, I mean 10 February?", "Last week, on 2026-02-10, was there overtime?",
+                "Kerja lebih masa minggu lepas, iaitu pada 10 Februari?"}) {
+            ReviewDates dates = read(q).dates();
+            assertThat(dates.days()).as(q).containsExactly(java.time.LocalDate.of(2026, 2, 10));
+            assertThat(dates.range()).as(q).isFalse();
+        }
+    }
+
+    @Test
+    void otherWordingIsNotAWeek() {
+        for (String q : new String[] {"What changed since last month?", "Bandingkan dengan bulan lepas", "Bandingkan dengan bulan lalu",
+                "Is overtime paid weekly?", "How many hours per week?", "Is there one rest day every week?",
+                "What day of the week was 10 February?", "Overtime last weekend?", "Overtime last week-end?",
+                "Was a week of unpaid leave deducted?", "Overtime on Sunday 10 February?", "Kerja lebih masa pada hari Minggu?",
+                "Kerja lebih masa hari Minggu ini?", "Hari Minggu sebelum 10 Februari?", "Kerja lebih masa pada Minggu, 10 Februari?",
+                "Berapa jam seminggu?", "Adakah hari rehat setiap minggu?"}) {
+            assertThat(read(q).dates().week()).as(q).isFalse();
+        }
+    }
+
+    @Test
+    void sundayWithoutADateAsksWhichDayAndAMonthBesideAWeekIsKeptOutOfTheDates() {
+        assertThat(read("Kerja lebih masa hari Minggu ini?").dates().vague()).isTrue();
+        ReviewQuestion q = read("Compare last week with January");
+        assertThat(q.dates().week()).isTrue();
+        assertThat(q.months()).containsExactly(YearMonth.of(2026, 1));
+    }
 }

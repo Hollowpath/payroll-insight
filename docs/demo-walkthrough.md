@@ -4,7 +4,7 @@ This walkthrough takes a fresh clone through two Paid payroll months (January an
 
 **Validated.** On 2026-12-21 the procedure below was run end to end against a disposable PostgreSQL 16 container and a clean worktree of this repository, with the payroll actions issued through the same API endpoints the screens call (not by clicking through a browser), and the resulting pages were then captured in a browser. The figures in [Expected results](#expected-results) are the ones it produced. Nothing here is a statutory-compliance claim: see [payroll-scope.md](payroll-scope.md).
 
-Sections 6 and 7 were added later and validated on 2026-12-30 the same way, on a disposable database at the code of commit `1e90ca4`: months taken to Paid through the API, then the calculator and review used in a browser.
+Sections 6 and 7 were added later and validated on 2026-12-30 the same way, on a disposable database at the code of commit `1e90ca4`: months taken to Paid through the API, then the calculator and review used in a browser. The answer to the weekly question in section 7 changed after that run and has not been re-run on the demo database.
 
 ## 1. Set up a database named `hrpayroll_demo`
 Follow [getting-started.md](getting-started.md) steps 1 to 4, with one change: in `.env` set `POSTGRES_DB=hrpayroll_demo` before starting PostgreSQL. The demo-plan seeder refuses any other database name, so the ordinary `hrpayroll` database is never seeded by it. Use a throwaway database and a throwaway `.env`.
@@ -91,7 +91,7 @@ Sign in as the **Payroll Officer** (or Admin), open the `2026-02` payroll run an
 | Why did net payroll change compared with the previous month? | Company net pay rose by RM85.30; basic pay +RM100.00; largest contributor Synthetic Employee A (+RM85.30) |
 | Why did Synthetic Employee A's net pay change? | Net pay RM3,345.05 to RM3,430.35: salary RM3,800.00 to RM3,900.00, total deductions +14.70 (EPF, SOCSO, EIS, PCB) |
 | Did that employee work overtime on 14 January? | No approved overtime saved; paid working day. No month figures are shown for a day |
-| What about overtime last week? | **A limitation:** "last week" is not recognised as a date, so this returns the February-against-January month figures, not a week |
+| What about overtime last week? | No figures: it checks one day at a time and asks for a work date; reply with just a date, such as `14 January`. This is newer than v0.2.0, which returns month figures here |
 
 The review reads saved revisions only and does not say why anyone changed a salary. See [ai-payroll-review.md](ai-payroll-review.md).
 
