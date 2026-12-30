@@ -15,16 +15,6 @@ import tools.jackson.databind.node.ObjectNode;
  */
 class PayrollReviewComparisonIT extends PayrollReviewTestBase {
 
-    void threeRevisions() throws Exception {
-        arrangeSalaries();
-        januaryPaid();
-        februaryDraft();
-        salaryVersion(acc.officerId(), "2026-02-01", "4100.00");
-        calculate("2026-02", 201);
-        salaryVersion(acc.employeeAId(), "2026-02-01", "3900.00");
-        calculate("2026-02", 201);
-    }
-
     static String pair(JsonNode a) {
         JsonNode c = a.get("comparison");
         if (c == null || c.isNull()) return a.get("status").asText() + ": " + a.get("headline").asText();

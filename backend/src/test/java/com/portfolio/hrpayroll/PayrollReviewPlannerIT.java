@@ -83,7 +83,10 @@ class PayrollReviewPlannerIT extends PayrollReviewTestBase {
                 "What about leave?");
         JsonNode context = null;
         for (String q : questions) {
+            int before = stub.users.size();
             JsonNode a = ask("2026-02", q, context);
+            // A work-date question is answered from saved day records: the planner is not consulted at all.
+            if (q.contains("2026-01-14")) assertThat(stub.users).as(q).hasSize(before);
             if (!a.get("context").isNull()) context = a.get("context");
         }
         // Tampered client memory: nothing from it may pass through unless it is one of the codes.
@@ -97,7 +100,7 @@ class PayrollReviewPlannerIT extends PayrollReviewTestBase {
             ask("2026-02", hostile, context);
             assertThat(stub.users).as(hostile).hasSize(calls);
         }
-        assertThat(stub.users.size()).isGreaterThanOrEqualTo(6);
+        assertThat(stub.users.size()).isGreaterThanOrEqualTo(5);
 
         Set<String> codes = new LinkedHashSet<>(List.of("en", "ms"));
         for (String list : new String[] {"Concept", "Intent", "Check", "NextStep"}) {

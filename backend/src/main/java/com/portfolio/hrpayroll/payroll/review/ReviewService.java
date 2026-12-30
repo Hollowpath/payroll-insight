@@ -26,6 +26,7 @@ import com.portfolio.hrpayroll.payroll.review.ReviewVocabulary.Concept;
 import com.portfolio.hrpayroll.payroll.review.ReviewVocabulary.Intent;
 import com.portfolio.hrpayroll.payroll.review.ReviewVocabulary.NextStep;
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.time.YearMonth;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
@@ -214,101 +215,21 @@ class ReviewService {
         if (q.hostile() || !relevant(q, memory)) {
             throw stop(unsupported(ms));
         }
-
-        // ---- which two saved revisions: the question's words, else the request's choice, else the conversation's pair
-        refuseUnclearTargets(q, memory, runs, run, revisions, selectedRevision.revisionNo(), ms);
-        boolean previousRevision = q.targets().unnumberedPreviousRevision();
-        List<Integer> numbers = q.revisionNos().stream().distinct().toList();
-        YearMonth namedMonth = q.months().stream().filter(m -> !m.equals(run.month())).findFirst().orElse(null);
-        CompareRequest asked = request.compare();
-        boolean remembered = false;
-        String kind;
-        if (previousRevision || q.has(Concept.REVISION_REF) && namedMonth == null && !q.has(Concept.PREVIOUS_MONTH) || !numbers.isEmpty()) {
-            kind = "REVISION";
-        } else if (namedMonth != null) kind = "MONTH";
-        else if (q.has(Concept.PREVIOUS_MONTH)) kind = "PREVIOUS_PAID";
-        else if (q.has(Concept.PREVIOUS_ONE)) {
-            if (memory == null || !"REVISION".equals(memory.kind())) {
-                throw stop(whichPrevious(ms, memory, selectedRevision.revisionNo()));
-            }
-            kind = "REVISION";
-        } else if (asked != null) kind = asked.kind();
-        else if (memory != null && memory.kind() != null) {
-            kind = memory.kind();
-            remembered = true;
-        } else kind = "PREVIOUS_PAID";
-
-        List<String> notes = new ArrayList<>();
-        Run baseRun = run;
-        Revision baseRevision;
-        if (kind.equals("REVISION")) {
-            Integer wanted = null;
-            if (numbers.size() == 2) {
-                int hi = Math.max(numbers.get(0), numbers.get(1));
-                wanted = Math.min(numbers.get(0), numbers.get(1));
-                selectedRevision = revision(revisions, hi, ms);
-                selected = data.load(run, selectedRevision);
-            } else if (numbers.size() == 1) {
-                int n = revision(revisions, numbers.get(0), ms).revisionNo();
-                if (previousRevision) {
-                    // "revision 2 and the previous revision": 2 against the one before it.
-                    selectedRevision = revision(revisions, n, ms);
-                    selected = data.load(run, selectedRevision);
-                } else if (n > selectedRevision.revisionNo()) {
-                    wanted = selectedRevision.revisionNo();
-                    selectedRevision = revision(revisions, n, ms);
-                    selected = data.load(run, selectedRevision);
-                } else {
-                    wanted = n;
-                }
-            } else if (q.has(Concept.PREVIOUS_ONE) && memory != null && memory.baseRevisionNo() != null) {
-                int before = memory.baseRevisionNo();
-                wanted = revisions.stream().map(Revision::revisionNo).filter(n -> n < before).reduce((a, b) -> b).orElse(0);
-            } else if (!previousRevision && asked != null && "REVISION".equals(asked.kind())) {
-                wanted = asked.revisionNo();
-            } else if (!previousRevision && memory != null && "REVISION".equals(memory.kind())) {
-                wanted = memory.baseRevisionNo();
-            }
-            int current = selectedRevision.revisionNo();
-            if (wanted == null) wanted = revisions.stream().map(Revision::revisionNo).filter(n -> n < current).reduce((a, b) -> b).orElse(0);
-            if (wanted >= current || wanted < 1) {
-                throw stop(unavailable(ms, ms ? "Tiada semakan yang lebih awal daripada semakan " + current + " untuk dibandingkan."
-                        : "There is no revision earlier than revision " + current + " to compare with."));
-            }
-            baseRevision = revision(revisions, wanted, ms);
-        } else {
-            // A remembered comparison names the exact base revision; it is looked up again, never replaced by a newer one.
-            Integer exact = remembered ? memory.baseRevisionNo() : null;
-            if (kind.equals("MONTH")) {
-                YearMonth wanted = namedMonth != null ? namedMonth
-                        : asked != null && "MONTH".equals(asked.kind()) ? month(asked.month()) : memory == null ? null : memory.baseMonth();
-                if (wanted == null || wanted.equals(run.month())) {
-                    throw stop(unavailable(ms, ms ? "Namakan bulan lain dalam tahun gaji ini untuk dibandingkan." : "Name another month of this payroll year to compare with."));
-                }
-                baseRun = runs.stream().filter(r -> r.month().equals(wanted)).findFirst().orElse(null);
-            } else {
-                baseRun = previousPaid(runs, run.month());
-                if (remembered && baseRun != null && memory.baseMonth() != null && !memory.baseMonth().equals(baseRun.month())) {
-                    throw stop(unavailable(ms, ms ? "Bulan Dibayar sebelumnya telah berubah sejak soalan terakhir. Tanya semula tentang bulan sebelumnya."
-                            : "The previous Paid month has changed since your last question. Ask about the previous month again."));
-                }
-                if (baseRun != null && !baseRun.month().equals(run.month().minusMonths(1))) {
-                    notes.add((ms ? "Ini bukan bulan sejurus sebelumnya; ia bulan Dibayar terkini sebelum " : "This is not the immediately preceding month; it is the latest Paid month before ")
-                            + ReviewAnalysis.monthName(run.month(), ms) + ".");
-                }
-            }
-            UUID baseId = baseRun == null ? null : kind.equals("MONTH") ? baseRun.displayedRevision() : baseRun.approvedRevision();
-            List<Revision> baseRevisions = baseRun == null ? List.of() : data.revisions(baseRun.id());
-            baseRevision = baseRevisions.stream()
-                    .filter(r -> exact == null ? r.id().equals(baseId) : r.revisionNo() == exact).findFirst().orElse(null);
-            if (baseRevision == null || exact != null && kind.equals("PREVIOUS_PAID") && !baseRevision.id().equals(baseId)) {
-                throw stop(unavailable(ms, kind.equals("MONTH")
-                        ? (ms ? "Bulan yang dinamakan tiada semakan gaji yang disimpan itu." : "The named month has no such saved payroll revision.")
-                        : (ms ? "Tiada bulan terdahulu yang Dibayar dengan semakan itu untuk dibandingkan." : "There is no earlier Paid month with that revision to compare with.")));
-            }
+        if (q.dated()) {
+            return day(request, q, memory, runs, run, revisions, selectedRevision, selected, ms);
         }
-        Pair pair = new Pair(kind, baseRun.month(), baseRevision.revisionNo(), selectedRevision.revisionNo());
-        Side base = data.load(baseRun, baseRevision);
+
+        Resolved resolved = resolve(q, memory, request.compare(), runs, run, revisions, selectedRevision, selected, ms);
+        Pair pair = resolved.pair();
+        Side base = resolved.base();
+        selectedRevision = resolved.selectedRevision();
+        selected = resolved.selected();
+        String kind = pair.kind();
+        Run baseRun = resolved.baseRun();
+        Revision baseRevision = resolved.baseRevision();
+        boolean remembered = resolved.remembered();
+        CompareRequest asked = request.compare();
+        List<String> notes = resolved.notes();
         boolean displayed = selectedRevision.id().equals(run.displayedRevision());
         ReviewAnalysis analysis = new ReviewAnalysis(base, selected, ms, displayed);
         List<Person> people = people(selected, base);
@@ -418,6 +339,9 @@ class ReviewService {
 
     private static boolean relevant(ReviewQuestion q, Memory memory) {
         if (!q.named().isEmpty() || !q.ambiguous().isEmpty()) return true;
+        // A real date is a payroll question here; "today" alone is not, unless it points back into the conversation.
+        ReviewDates dates = q.dates();
+        if (!dates.days().isEmpty() || dates.invalid() || dates.range() || memory != null && dates.pointsBack()) return true;
         if (q.has(Concept.NET, Concept.GROSS, Concept.BASIC, Concept.PAY, Concept.SALARY, Concept.DEDUCTION, Concept.PCB, Concept.EPF,
                 Concept.SOCSO, Concept.EIS, Concept.SKBBK, Concept.OVERTIME, Concept.LEAVE, Concept.UNPAID_LEAVE, Concept.PAYROLL,
                 Concept.EMPLOYEE, Concept.OFFICER, Concept.EVIDENCE, Concept.REVISION_REF, Concept.PREVIOUS_REVISION, Concept.PREVIOUS_MONTH,
@@ -719,6 +643,259 @@ class ReviewService {
             choices.add(new Choice(question(s, ms), question(s, ms), pair.memory(null, null, List.of())));
         }
         return early("NEEDS_CLARIFICATION", mode, modeLabel, ms, ask, new Clarification(ask, choices), List.of(), keep(pair, memory));
+    }
+
+    /** A resolved pair: the revisions both sides are read from, and anything to say about the choice. */
+    private record Resolved(Pair pair, Revision selectedRevision, Side selected, Run baseRun, Revision baseRevision, Side base,
+                              boolean remembered, List<String> notes) {}
+
+    /**
+     * The two saved revisions a question asks for, after every target check. Ends early, as a clarification or unavailable, rather
+     * than comparing anything other than what was named.
+     */
+    private Resolved resolve(ReviewQuestion q, Memory memory, CompareRequest asked, List<Run> runs, Run run,
+                                  List<Revision> revisions, Revision selectedRevision, Side selected, boolean ms) {
+        // ---- which two saved revisions: the question's words, else the request's choice, else the conversation's pair
+        refuseUnclearTargets(q, memory, runs, run, revisions, selectedRevision.revisionNo(), ms);
+        boolean previousRevision = q.targets().unnumberedPreviousRevision();
+        List<Integer> numbers = q.revisionNos().stream().distinct().toList();
+        YearMonth namedMonth = q.months().stream().filter(m -> !m.equals(run.month())).findFirst().orElse(null);
+        boolean remembered = false;
+        String kind;
+        if (previousRevision || q.has(Concept.REVISION_REF) && namedMonth == null && !q.has(Concept.PREVIOUS_MONTH) || !numbers.isEmpty()) {
+            kind = "REVISION";
+        } else if (namedMonth != null) kind = "MONTH";
+        else if (q.has(Concept.PREVIOUS_MONTH)) kind = "PREVIOUS_PAID";
+        else if (q.has(Concept.PREVIOUS_ONE)) {
+            if (memory == null || !"REVISION".equals(memory.kind())) {
+                throw stop(whichPrevious(ms, memory, selectedRevision.revisionNo()));
+            }
+            kind = "REVISION";
+        } else if (asked != null) kind = asked.kind();
+        else if (memory != null && memory.kind() != null) {
+            kind = memory.kind();
+            remembered = true;
+        } else kind = "PREVIOUS_PAID";
+
+        List<String> notes = new ArrayList<>();
+        Run baseRun = run;
+        Revision baseRevision;
+        if (kind.equals("REVISION")) {
+            Integer wanted = null;
+            if (numbers.size() == 2) {
+                int hi = Math.max(numbers.get(0), numbers.get(1));
+                wanted = Math.min(numbers.get(0), numbers.get(1));
+                selectedRevision = revision(revisions, hi, ms);
+                selected = data.load(run, selectedRevision);
+            } else if (numbers.size() == 1) {
+                int n = revision(revisions, numbers.get(0), ms).revisionNo();
+                if (previousRevision) {
+                    // "revision 2 and the previous revision": 2 against the one before it.
+                    selectedRevision = revision(revisions, n, ms);
+                    selected = data.load(run, selectedRevision);
+                } else if (n > selectedRevision.revisionNo()) {
+                    wanted = selectedRevision.revisionNo();
+                    selectedRevision = revision(revisions, n, ms);
+                    selected = data.load(run, selectedRevision);
+                } else {
+                    wanted = n;
+                }
+            } else if (q.has(Concept.PREVIOUS_ONE) && memory != null && memory.baseRevisionNo() != null) {
+                int before = memory.baseRevisionNo();
+                wanted = revisions.stream().map(Revision::revisionNo).filter(n -> n < before).reduce((a, b) -> b).orElse(0);
+            } else if (!previousRevision && asked != null && "REVISION".equals(asked.kind())) {
+                wanted = asked.revisionNo();
+            } else if (!previousRevision && memory != null && "REVISION".equals(memory.kind())) {
+                wanted = memory.baseRevisionNo();
+            }
+            int current = selectedRevision.revisionNo();
+            if (wanted == null) wanted = revisions.stream().map(Revision::revisionNo).filter(n -> n < current).reduce((a, b) -> b).orElse(0);
+            if (wanted >= current || wanted < 1) {
+                throw stop(unavailable(ms, ms ? "Tiada semakan yang lebih awal daripada semakan " + current + " untuk dibandingkan."
+                        : "There is no revision earlier than revision " + current + " to compare with."));
+            }
+            baseRevision = revision(revisions, wanted, ms);
+        } else {
+            // A remembered comparison names the exact base revision; it is looked up again, never replaced by a newer one.
+            Integer exact = remembered ? memory.baseRevisionNo() : null;
+            if (kind.equals("MONTH")) {
+                YearMonth wanted = namedMonth != null ? namedMonth
+                        : asked != null && "MONTH".equals(asked.kind()) ? month(asked.month()) : memory == null ? null : memory.baseMonth();
+                if (wanted == null || wanted.equals(run.month())) {
+                    throw stop(unavailable(ms, ms ? "Namakan bulan lain dalam tahun gaji ini untuk dibandingkan." : "Name another month of this payroll year to compare with."));
+                }
+                baseRun = runs.stream().filter(r -> r.month().equals(wanted)).findFirst().orElse(null);
+            } else {
+                baseRun = previousPaid(runs, run.month());
+                if (remembered && baseRun != null && memory.baseMonth() != null && !memory.baseMonth().equals(baseRun.month())) {
+                    throw stop(unavailable(ms, ms ? "Bulan Dibayar sebelumnya telah berubah sejak soalan terakhir. Tanya semula tentang bulan sebelumnya."
+                            : "The previous Paid month has changed since your last question. Ask about the previous month again."));
+                }
+                if (baseRun != null && !baseRun.month().equals(run.month().minusMonths(1))) {
+                    notes.add((ms ? "Ini bukan bulan sejurus sebelumnya; ia bulan Dibayar terkini sebelum " : "This is not the immediately preceding month; it is the latest Paid month before ")
+                            + ReviewAnalysis.monthName(run.month(), ms) + ".");
+                }
+            }
+            UUID baseId = baseRun == null ? null : kind.equals("MONTH") ? baseRun.displayedRevision() : baseRun.approvedRevision();
+            List<Revision> baseRevisions = baseRun == null ? List.of() : data.revisions(baseRun.id());
+            baseRevision = baseRevisions.stream()
+                    .filter(r -> exact == null ? r.id().equals(baseId) : r.revisionNo() == exact).findFirst().orElse(null);
+            if (baseRevision == null || exact != null && kind.equals("PREVIOUS_PAID") && !baseRevision.id().equals(baseId)) {
+                throw stop(unavailable(ms, kind.equals("MONTH")
+                        ? (ms ? "Bulan yang dinamakan tiada semakan gaji yang disimpan itu." : "The named month has no such saved payroll revision.")
+                        : (ms ? "Tiada bulan terdahulu yang Dibayar dengan semakan itu untuk dibandingkan." : "There is no earlier Paid month with that revision to compare with.")));
+            }
+        }
+        Pair pair = new Pair(kind, baseRun.month(), baseRevision.revisionNo(), selectedRevision.revisionNo());
+        Side base = data.load(baseRun, baseRevision);
+        return new Resolved(pair, selectedRevision, selected, baseRun, baseRevision, base, remembered, notes);
+    }
+
+    // ---- one work date
+
+    /** The pair the conversation is on, looked up again; a date in a question never chooses or changes it. */
+    private record Active(String kind, Run run, Revision revision) {}
+
+    private Active active(ReviewRequest request, Memory memory, List<Run> runs, Run run, List<Revision> revisions, int selected, boolean ms) {
+        CompareRequest asked = request.compare();
+        boolean remembered = asked == null && memory != null && memory.kind() != null;
+        String kind = asked != null ? asked.kind() : remembered ? memory.kind() : "PREVIOUS_PAID";
+        Run baseRun = switch (kind) {
+            case "REVISION" -> run;
+            case "MONTH" -> {
+                YearMonth m = asked != null ? month(asked.month()) : memory.baseMonth();
+                yield runs.stream().filter(r -> r.month().equals(m)).findFirst().orElse(null);
+            }
+            default -> previousPaid(runs, run.month());
+        };
+        Integer exact = asked != null ? asked.revisionNo() : remembered ? memory.baseRevisionNo() : null;
+        List<Revision> of = baseRun == null ? List.of() : baseRun.id().equals(run.id()) ? revisions : data.revisions(baseRun.id());
+        Revision base = of.stream().filter(r -> {
+            if (kind.equals("REVISION")) return r.revisionNo() < selected && (exact == null || r.revisionNo() == exact);
+            UUID shown = kind.equals("MONTH") ? baseRun.displayedRevision() : baseRun.approvedRevision();
+            if (exact == null) return r.id().equals(shown);
+            return r.revisionNo() == exact && (kind.equals("MONTH") || r.id().equals(shown));
+        }).reduce((a, b) -> b).orElse(null);
+        if (base != null) return new Active(kind, baseRun, base);
+        if (remembered) {
+            throw stop(unavailable(ms, ms ? "Perbandingan yang sedang dibincangkan tidak lagi tersedia. Pilih semula perbandingan."
+                    : "The comparison this conversation was about is no longer available. Choose it again."));
+        }
+        return null;
+    }
+
+    /** The question that asks for one day's records, with no comparison words in it. */
+    private static String dayQuestion(LocalDate date, boolean ms) {
+        return (ms ? "Apakah yang ditunjukkan oleh rekod pada " : "What do the records show on ") + date + "?";
+    }
+
+    private ReviewAnswer day(ReviewRequest request, ReviewQuestion q, Memory memory, List<Run> runs, Run run, List<Revision> revisions,
+                             Revision selectedRevision, Side selected, boolean ms) {
+        ReviewDates dates = q.dates();
+        if (dates.invalid()) {
+            throw stop(unavailable(ms, ms ? "Tarikh itu tidak wujud. Tulis hari, bulan dan tahun." : "That is not a real date. Write the day, month and year."));
+        }
+        int selectedNo = selectedRevision.revisionNo();
+        Active active = active(request, memory, runs, run, revisions, selectedNo, ms);
+        Pair pair = active == null ? null : new Pair(active.kind(), active.run().month(), active.revision().revisionNo(), selectedNo);
+        if (dates.range() || dates.days().size() != 1) {
+            String ask = dates.days().isEmpty() && !dates.range()
+                    ? (ms ? "Tarikh yang mana? Tulis hari dan bulan." : "Which date? Write the day and month.")
+                    : (ms ? "Saya boleh menyemak satu tarikh pada satu masa. Tarikh yang mana?" : "I can check one date at a time. Which date?");
+            List<Choice> choices = pair == null || dates.days().size() < 2 ? List.of() : dates.days().stream().limit(4)
+                    .map(d -> new Choice(d.toString(), dayQuestion(d, ms), keep(pair, memory))).toList();
+            throw stop(early("NEEDS_CLARIFICATION", "OFFLINE", MODE_OFFLINE, ms, ask,
+                    choices.isEmpty() ? null : new Clarification(ask, choices), List.of()));
+        }
+        LocalDate date = dates.days().get(0);
+        YearMonth month = YearMonth.from(date);
+        if (date.getYear() != YEAR) {
+            throw stop(unavailable(ms, ms ? "Hanya semakan gaji yang disimpan bagi tahun " + YEAR + " boleh disemak."
+                    : "Only saved payroll revisions of " + YEAR + " can be checked."));
+        }
+        // A conversation without a comparison still has a revision and, once chosen, an employee.
+        Pair kept = pair != null ? pair : new Pair(null, null, null, selectedNo);
+        var targets = q.targets();
+        if (q.months().stream().anyMatch(m -> !m.equals(run.month())) || !q.revisionNos().isEmpty() || !targets.bareNumbers().isEmpty()
+                || !targets.comparedWith().isEmpty() || targets.unclearRevision() || targets.unnumberedPreviousRevision()
+                || targets.otherYear() || q.has(Concept.PREVIOUS_MONTH, Concept.PREVIOUS_ONE)) {
+            Resolved named = resolve(q, memory, request.compare(), runs, run, revisions, selectedRevision, selected, ms);
+            throw stop(dayOrComparison(q, memory, run, named, date, pair != null ? pair : kept, ms));
+        }
+
+        // Which saved revisions hold that date: those of the pair that are in its month, else that month's displayed one.
+        Side base = active == null ? selected : data.load(active.run(), active.revision());
+        List<Side> sides = new ArrayList<>();
+        if (month.equals(run.month())) {
+            sides.add(selected);
+            if (active != null && active.kind().equals("REVISION")) sides.add(base);
+        } else if (active != null && active.run().month().equals(month)) {
+            sides.add(base);
+        } else {
+            Run other = runs.stream().filter(r -> r.month().equals(month)).findFirst().orElse(null);
+            Revision shown = other == null ? null : data.revisions(other.id()).stream()
+                    .filter(r -> r.id().equals(other.displayedRevision())).findFirst().orElse(null);
+            if (shown == null) {
+                throw stop(unavailable(ms, (ms ? "Tiada semakan gaji yang disimpan meliputi " : "No saved payroll revision covers ")
+                        + ReviewAnalysis.monthName(month, ms) + "."));
+            }
+            sides.add(data.load(other, shown));
+        }
+
+        ReviewAnalysis analysis = new ReviewAnalysis(base, selected, ms, selectedRevision.id().equals(run.displayedRevision()));
+        var everyone = new LinkedHashMap<UUID, Person>();
+        people(selected, base).forEach(p -> everyone.put(p.id(), p));
+        sides.forEach(s -> people(s, null).forEach(p -> everyone.putIfAbsent(p.id(), p)));
+        List<Person> people = List.copyOf(everyone.values());
+        ReviewQuestion named = ReviewQuestion.read(request.question().strip(), people, YEAR);
+        Subject subject;
+        try {
+            subject = subject(named, memory, Intent.EMPLOYEE_NET_CHANGE, analysis, people, kept, ms);
+        } catch (Stop stop) {
+            throw stop(aboutTheDay(stop.answer, date, ms));
+        }
+        ReviewDay day = new ReviewDay(analysis, date, ms);
+        Delta shown = subject.id() == null ? null : analysis.delta(subject.id());
+        UUID focus = shown != null ? subject.id() : memory == null ? null : memory.focus();
+        List<String> unavailable = new ArrayList<>(List.of(ReviewDay.limit(ms)));
+        unavailable.addAll(analysis.limits());
+        if (subject.officer()) {
+            unavailable.add(ms ? "Pegawai Gaji dikenal pasti melalui peranan akaun semasa, bukan daripada semakan yang disimpan."
+                    : "The Payroll Officer is identified by the current account role, not by the saved revision.");
+        }
+        return new ReviewAnswer("ANSWERED", "OFFLINE", MODE_OFFLINE, ms ? "ms" : "en", null,
+                shown == null ? null : new Focus(shown.who().id().toString(), shown.who().employeeNo(), shown.who().fullName()),
+                day.headline(sides, subject.id(), named), day.findings(sides, subject.id()), null, List.of(), unavailable, null, List.of(),
+                kept.memory(focus, memory == null ? null : memory.intent(), memory == null ? List.of() : memory.topics()));
+    }
+
+    /** "Which employee?" for a day question: every choice keeps asking about that day. */
+    private static ReviewAnswer aboutTheDay(ReviewAnswer a, LocalDate date, boolean ms) {
+        if (a.clarification() == null) return a;
+        List<Choice> choices = a.clarification().choices().stream().map(c -> new Choice(c.label(),
+                c.context() == null || c.context().focusEmployeeId() == null ? dayQuestion(date, ms)
+                        : (ms ? "Apakah yang ditunjukkan oleh rekod bagi pekerja itu pada " : "What do the records show for that employee on ")
+                                + date + "?", c.context())).toList();
+        return new ReviewAnswer(a.status(), a.mode(), a.modeLabel(), a.language(), null, null, a.headline(), List.of(), null, List.of(),
+                List.of(), new Clarification(a.clarification().question(), choices), List.of(), a.context());
+    }
+
+    /** A date and a comparison in one question are two questions: offer each exactly. */
+    private ReviewAnswer dayOrComparison(ReviewQuestion q, Memory memory, Run run, Resolved named, LocalDate date, Pair kept,
+                                         boolean ms) {
+        String ask = ms ? "Itu menamakan satu tarikh dan juga satu perbandingan. Rekod sehari dan perbandingan bulanan ialah soalan yang berbeza. Yang mana dahulu?"
+                : "That names a date and a comparison. A day's records and a month comparison are different questions. Which first?";
+        UUID focus = q.named().size() == 1 ? q.named().get(0) : memory == null ? null : memory.focus();
+        Pair pair = named.pair();
+        String label = pair.kind().equals("REVISION")
+                ? (ms ? "Semakan " + pair.selectedRevisionNo() + " berbanding semakan " : "Revision " + pair.selectedRevisionNo() + " compared with revision ")
+                + pair.baseRevisionNo()
+                : (ms ? "Bandingkan sebulan penuh: " : "Compare whole months: ") + ReviewAnalysis.monthName(run.month(), ms)
+                + (ms ? " berbanding " : " with ") + ReviewAnalysis.monthName(pair.baseMonth(), ms);
+        List<Choice> choices = List.of(
+                new Choice(label, neutral(ms), pair.memory(focus, null, List.of())),
+                new Choice((ms ? "Rekod pada " : "The records for ") + date, dayQuestion(date, ms), keep(kept, memory)));
+        return early("NEEDS_CLARIFICATION", "OFFLINE", MODE_OFFLINE, ms, ask, new Clarification(ask, choices), List.of());
     }
 
     // ---- comparison targets

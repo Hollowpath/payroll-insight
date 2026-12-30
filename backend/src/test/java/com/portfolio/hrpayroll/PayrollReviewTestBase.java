@@ -59,6 +59,17 @@ abstract class PayrollReviewTestBase extends PayrollLifecycleTestBase {
         pay("2026-02", "2026-02-27", "f3", 200);
     }
 
+    /** January Paid; February a Draft at revision 3: revision 2 raises the Officer's salary, revision 3 Employee A's. */
+    void threeRevisions() throws Exception {
+        arrangeSalaries();
+        januaryPaid();
+        februaryDraft();
+        salaryVersion(acc.officerId(), "2026-02-01", "4100.00");
+        calculate("2026-02", 201);
+        salaryVersion(acc.employeeAId(), "2026-02-01", "3900.00");
+        calculate("2026-02", 201);
+    }
+
     /** January and February both Paid: the rehearsal. */
     void rehearsal() throws Exception {
         arrangeSalaries();

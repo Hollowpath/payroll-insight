@@ -60,6 +60,18 @@ The built-in rules answer when no planner is configured, the provider fails or t
 | `hrpayroll.review.planner.timeout` | `8s` | Longest wait for a reply |
 | `hrpayroll.review.planner.daily-call-cap` | `50` | Calls per UTC day, counted in memory per running instance |
 
+## Work dates
+
+A date in a question (`2026-01-14`, `14/01/2026`, `14 January`, `14hb Januari`) is a work date. It is removed before months and revision numbers are read, so it never chooses what is compared, and the active pair and employee stay as they were.
+
+- The answer comes only from saved revisions that cover the date: those of the active pair that are in its month, otherwise that month's displayed revision.
+- It says whether the date was a paid, leave or holiday date and how many minutes of approved overtime it has. No amount is stored for a single day, so no month totals, reconciliation or contributors are shown with it. This answer is always built offline.
+- A date that does not exist, is outside 2026 or has no saved revision is reported as unavailable. "That day", "the 14th", "yesterday", a span or two dates ask for one date.
+- A date together with a comparison month or revision asks which of the two is wanted. The comparison passes the same target checks as a question without a date, so the choice is exactly the named pair, and an unavailable revision is reported, not replaced.
+- With no comparison to make (a first run), a day answer still keeps the chosen employee, who is checked against the saved revision on every turn.
+
+Limits: date reading is rule-based. A relative expression outside the list above, such as "last week", is not recognised as a date.
+
 ## Limits
 
 - The records say what was used and what resulted, not why a salary, declaration, leave or overtime entry changed or who decided it.

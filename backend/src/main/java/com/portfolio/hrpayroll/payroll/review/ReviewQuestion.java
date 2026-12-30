@@ -18,7 +18,7 @@ import java.util.regex.Pattern;
  * resolved here and never leave the server; what a planner may see is only the ordered {@link #tokens()}.
  */
 record ReviewQuestion(List<Concept> tokens, List<UUID> named, Set<UUID> ambiguous, boolean unknownPerson, List<YearMonth> months,
-                      List<Integer> revisionNos, Targets targets, boolean hostile, boolean malay) {
+                      List<Integer> revisionNos, Targets targets, ReviewDates dates, boolean hostile, boolean malay) {
 
     /**
      * What the question says about comparison targets beyond the plain numbers and months, so that none is dropped or
@@ -32,6 +32,11 @@ record ReviewQuestion(List<Concept> tokens, List<UUID> named, Set<UUID> ambiguou
      */
     record Targets(boolean unnumberedPreviousRevision, boolean unclearRevision, List<Integer> bareNumbers, boolean otherYear,
                    Set<YearMonth> comparedWith) {}
+
+    /** Whether the question is about a day rather than a month. */
+    boolean dated() {
+        return dates.any();
+    }
 
     static final int MAX_TOKENS = 24;
 
@@ -128,7 +133,11 @@ record ReviewQuestion(List<Concept> tokens, List<UUID> named, Set<UUID> ambiguou
             text = EMPLOYEE_NO.matcher(text).replaceAll(" qunknown ");
         }
 
-        // 2. ISO months, then every revision number: none is left out, so that too many can be noticed.
+        // 2. Work dates come out first: their months and numbers are not comparison targets.
+        ReviewDates dates = ReviewDates.find(text, year);
+        text = dates.text();
+
+        // 3. ISO months, then every revision number: none is left out, so that too many can be noticed.
         List<YearMonth> months = new ArrayList<>();
         List<YearMonth> isoMonths = new ArrayList<>();
         Matcher iso = ISO_MONTH.matcher(text);
@@ -158,7 +167,7 @@ record ReviewQuestion(List<Concept> tokens, List<UUID> named, Set<UUID> ambiguou
         Set<YearMonth> comparedWith = new LinkedHashSet<>();
         int isoSeen = 0;
 
-        // 3. Words to concepts. Anything not in the lexicon is dropped.
+        // 4. Words to concepts. Anything not in the lexicon is dropped.
         List<String> words = new ArrayList<>();
         Matcher w = WORD.matcher(text);
         while (w.find() && words.size() < 200) words.add(w.group());
@@ -211,7 +220,7 @@ record ReviewQuestion(List<Concept> tokens, List<UUID> named, Set<UUID> ambiguou
         Targets targets = new Targets(UNNUMBERED_PREVIOUS.matcher(lower).find(), UNCLEAR_REVISION.matcher(lower).find(),
                 List.copyOf(bare), otherYear, Set.copyOf(comparedWith));
         return new ReviewQuestion(List.copyOf(tokens), List.copyOf(named), Set.copyOf(ambiguous), unknownPerson, List.copyOf(months),
-                List.copyOf(revisions), targets, hostile, markers > 0);
+                List.copyOf(revisions), targets, dates, hostile, markers > 0);
     }
 
     private static void month(YearMonth m, List<String> words, int at, List<YearMonth> months, Set<YearMonth> comparedWith) {
