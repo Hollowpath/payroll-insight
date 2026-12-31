@@ -20,7 +20,8 @@ Where a flow cannot be completed with the evidence the owner has supplied, that 
 ## Current interface (Payroll Insight design system)
 The flows below describe behaviour; the screens now look like this (a later redesign replaced the earlier Tailwind theme). Navigation is a top bar with the same role-based links
 (the table in Flow 1 is unchanged). Where the role's links no longer fit, they collapse into a **Menu** sheet (the Administrator's eight links do at tablet width); Notifications (a bell with an unread
-count), the **light/dark toggle** and Sign out stay in the header. The toggle follows the system theme on first visit and then saves
+count) and the **light/dark toggle** stay in the header. **Sign out** is in the account menu (inside the **Menu** sheet when the links are
+collapsed). The toggle follows the system theme on first visit and then saves
 your choice in the browser. Payslips on a narrow screen expand the chosen month directly under its own row; on a wide screen the
 details open below the table. The company comparison leads with the **company net-pay change**, has **Show changes only** and a
 **Largest net-pay change** sort, and scrolls sideways inside its own labelled region at 390px. Local synthetic screenshots of three of these

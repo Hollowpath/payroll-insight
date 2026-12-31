@@ -133,6 +133,15 @@ function Shell() {
   // The navigation collapses behind the Menu button when its items would not fit: the Administrator has nine, the Payroll Officer eight, the Employee five.
   const role = user?.role;
   const compact = useMediaQuery(`(width < ${role === 'ADMIN' ? 72 : role === 'PAYROLL_OFFICER' ? 60 : 46}rem)`);
+  // The narrow-screen sheet hangs below the header, so its height limit must allow for what the header holds (session warning, errors).
+  const signedIn = Boolean(user);
+  useEffect(() => {
+    const el = header.current;
+    if (!el || typeof ResizeObserver === 'undefined') return undefined;
+    const observer = new ResizeObserver(() => el.style.setProperty('--header-height', `${el.offsetHeight}px`));
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [signedIn]);
   const closeMenu = useCallback(() => setMenuOpen(false), []);
   useCloseOnOtherOverlay('menu', closeMenu);
   useEffect(() => {
@@ -195,12 +204,13 @@ function Shell() {
           </div>
         </div>
         <SessionWarningBanner />
+        {/* Inside the sticky header: in view on a scrolled page, and above the narrow-screen menu rather than under it. */}
+        {logoutError && (
+          <p role="alert" className="state state-error" style={{ margin: 0, textAlign: 'center' }}>
+            {logoutError}
+          </p>
+        )}
       </header>
-      {logoutError && (
-        <p role="alert" className="state state-error" style={{ margin: 0, textAlign: 'center' }}>
-          {logoutError}
-        </p>
-      )}
       <main className="mx-auto w-full max-w-[calc(var(--page-max)+2*var(--gutter))] px-(--gutter) pt-8 pb-6 max-[47.99rem]:pt-5 max-[47.99rem]:pb-4">
         <Outlet />
       </main>

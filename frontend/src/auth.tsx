@@ -208,10 +208,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         if (target) browser.go(target);
       },
       (e: unknown) => {
-        // Nothing was revoked (the backend rolls the sign-out back), so the user stays signed in and may retry.
+        // The outcome is unknown: a lost response can follow a completed sign-out. The view is kept so the person can retry.
         setLoggingOut(false);
         if (e instanceof ApiError && e.status === 401) return;       // already ended: the unauthorized handler handled it
-        setLogoutError('Sign-out could not be completed. You are still signed in; please try again.');
+        setLogoutError('Sign-out could not be confirmed. Please try again.');
       },
     );
   }, [status]);
