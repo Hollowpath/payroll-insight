@@ -613,6 +613,144 @@ describe('hosted provider sign-out', () => {
     expect(count(calls, PROVIDER)).toBe(0);
   });
 
+  // Sign out is still unanswered when another tab's session is restored here: the old request must not touch the new session.
+  describe('when another tab signs in while Sign out is unanswered', () => {
+    const timing: Handler = () => {
+      const at = (ms: number) => new Date(Date.now() + ms).toISOString();
+      return { status: 200, body: { serverTime: at(0), idleExpiresAt: at(3_600_000), absoluteExpiresAt: at(7_200_000) } };
+    };
+    const ENDED_DURING_RESTORE = 'Your session ended before it could be restored here. Please sign in again.';
+    const oldOutcomes: [string, Handler][] = [
+      ['200', () => ({ status: 200, body: { logoutUrl: `${LOGOUT_URL}&old=1` } })],
+      ['401', unauthenticated],
+      ['500', () => ({ status: 500, body: { title: 'Error', detail: 'boom' } })],
+      ['a network failure', () => { throw new TypeError('Failed to fetch'); }],
+    ];
+
+    /** Signs out, lets a background poll bring up the sign-in screen, then restores the other tab's session through a 409. */
+    async function restoreOverPendingSignOut(outcome: Handler, { honoursAbort = false } = {}) {
+      const poll = gate();
+      const old = gate();
+      const newer = gate();
+      let elsewhere = false;
+      let polls = 0;
+      let logouts = 0;
+      let meCalls = 0;
+      const signals: (AbortSignal | null | undefined)[] = [];
+      const calls = mockApi({
+        'GET /api/auth/mode': hostedMode,
+        'GET /api/auth/me': (init) => (++meCalls === 1 || elsewhere ? meAs(admin)(init) : unauthenticated(init)),
+        'GET /api/auth/session': (init) => (++polls === 1 ? delayed(poll.opened, unauthenticated)(init) : timing(init)),
+        'POST /api/auth/logout': (init) => {
+          signals.push(init?.signal);
+          if (++logouts > 1) return delayed(newer.opened, available)(init);
+          if (!honoursAbort) return delayed(old.opened, outcome)(init);
+          return new Promise((_resolve, reject) => {
+            init?.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')));
+          });
+        },
+        [PROVIDER]: sessionLive,
+      });
+      const user = open('/employees');
+      await clickSignOut(user);
+      await deliver(poll.release);
+      elsewhere = true;
+      await user.click(screen.getByRole('button', { name: SERVICE_BUTTON }));
+      // The restore redirects from the sign-in screen to the home page, and a change of page closes the account menu.
+      await screen.findByRole('heading', { level: 1, name: 'Employees' });
+      await user.click(await screen.findByRole('button', { name: /account menu/ }));
+      return { user, calls, signals, old, newer };
+    }
+
+    function expectUntouched(calls: Call[]) {
+      expect(screen.getByRole('navigation', { name: 'Main' })).toBeInTheDocument();
+      expect(screen.getAllByRole('alert').map((a) => a.textContent)).toEqual([LIVE]);
+      expect(screen.queryByText('Your session has ended. Please sign in again.')).not.toBeInTheDocument();
+      expect(go).not.toHaveBeenCalled();
+      expect(count(calls, PROVIDER)).toBe(1);
+    }
+
+    it('lets the restored session sign out immediately, and aborts the old request', async () => {
+      const { user, calls, signals, newer } = await restoreOverPendingSignOut(available);
+      expect(signals[0]?.aborted).toBe(true);
+      const button = screen.getByRole('button', { name: 'Sign out' });
+      expect(button).toHaveAttribute('aria-disabled', 'false');
+      await user.click(button);
+      expect(count(calls, 'POST /api/auth/logout')).toBe(2);
+      expect(signals[1]?.aborted).toBe(false);
+      await deliver(newer.release);
+      expect(go).toHaveBeenCalledExactlyOnceWith(LOGOUT_URL);
+    });
+
+    it('says nothing about the old request when the browser does abort it', async () => {
+      const { calls, signals } = await restoreOverPendingSignOut(available, { honoursAbort: true });
+      expect(signals[0]?.aborted).toBe(true);
+      expectUntouched(calls);
+    });
+
+    // The mocked fetch ignores the abort, as when the answer has already won the race.
+    it.each(oldOutcomes)('a late %s from the old request changes nothing', async (_name, outcome) => {
+      const { calls, old } = await restoreOverPendingSignOut(outcome);
+      await deliver(old.release);
+      expectUntouched(calls);
+      expect(screen.getByRole('button', { name: 'Sign out' })).toHaveAttribute('aria-disabled', 'false');
+    });
+
+    it.each(oldOutcomes)('a late %s from the old request does not unlock a newer Sign out', async (_name, outcome) => {
+      const { user, calls, old, newer } = await restoreOverPendingSignOut(outcome);
+      const button = screen.getByRole('button', { name: 'Sign out' });
+      await user.click(button);
+      await deliver(old.release);
+      expect(screen.getByRole('navigation', { name: 'Main' })).toBeInTheDocument();
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+      expect(go).not.toHaveBeenCalled();
+      expect(count(calls, PROVIDER)).toBe(1);
+      expect(button).toHaveAttribute('aria-disabled', 'true');
+      await user.click(button);
+      expect(count(calls, 'POST /api/auth/logout')).toBe(2);
+      await deliver(newer.release);
+      expect(go).toHaveBeenCalledExactlyOnceWith(LOGOUT_URL);
+    });
+
+    it.each(['/login', '/signin/error', '/signin/not-authorized'])('on %s, says so when the session is over before it can be restored', async (path) => {
+      let over = true;
+      const calls = mockApi({
+        'GET /api/auth/mode': hostedMode,
+        'GET /api/auth/me': unauthenticated,
+        [PROVIDER]: (init) => (over ? sessionLive(init) : available(init)),
+      });
+      const user = open(path);
+      await user.click(await screen.findByRole('button', { name: SERVICE_BUTTON }));
+      expect(await screen.findByText(ENDED_DURING_RESTORE)).toBeInTheDocument();
+      expect(count(calls, 'GET /api/auth/me')).toBe(2);
+      expect(screen.queryByText(LIVE)).not.toBeInTheDocument();
+      over = false;
+      await user.click(screen.getByRole('button', { name: SERVICE_BUTTON }));
+      await waitFor(() => expect(go).toHaveBeenCalledExactlyOnceWith(LOGOUT_URL));
+    });
+
+    it('keeps no still-signed-in alert for a later session after a restore found none, even through a retry', async () => {
+      let answer: Handler = unauthenticated;
+      let lookups = 0;
+      mockApi({
+        'GET /api/auth/mode': hostedMode,
+        'GET /api/auth/me': (init) => answer(init),
+        [PROVIDER]: (init) => (++lookups === 1 ? sessionLive(init) : available(init)),
+      });
+      const user = open('/login');
+      const service = await screen.findByRole('button', { name: SERVICE_BUTTON });
+      answer = () => ({ status: 503, body: { title: 'Unavailable', detail: 'down' } });
+      await user.click(service);
+      const retry = await screen.findByRole('button', { name: 'Try again' });
+      answer = unauthenticated;
+      await user.click(retry);
+      expect(await screen.findByText(ENDED_DURING_RESTORE)).toBeInTheDocument();
+      expect(screen.queryByText(LIVE)).not.toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: 'Continue to sign in' }));
+      expect(go).toHaveBeenCalledExactlyOnceWith(SIGN_IN);
+    });
+  });
+
   it('has no such button in local mode', async () => {
     for (const path of ['/login', '/signin/error', '/signin/not-authorized']) {
       const calls = mockApi({});

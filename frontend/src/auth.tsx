@@ -15,6 +15,7 @@ const SESSION_ENDED = 'Your session has ended. Please sign in again.';
 const SESSION_LIVE_PROBLEM_TYPE = 'urn:hrpayroll:problem:session-live';
 const PROVIDER_SIGN_OUT_FAILED = 'Sign-out of the sign-in service could not be started. Please try again.';
 const SESSION_STILL_LIVE = 'You are still signed in to Payroll Insight here. To sign out, use Sign out in the account menu.';
+const SESSION_ENDED_DURING_RESTORE = 'Your session ended before it could be restored here. Please sign in again.';
 
 /**
  * How the browser keeps track of the session's two limits (the server enforces them; this only tells the person in time).
@@ -75,12 +76,26 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // Numbers the person's choices about leaving (sign in, sign out). An answer to an earlier choice never navigates, reports or restores.
   const latestChoice = useRef(0);
   const lookingUpProvider = useRef(false);
+  // The unanswered hosted Sign out, if any. Once it is no longer the one held here, nothing it answers is acted on.
+  const pendingLogout = useRef<AbortController | null>(null);
+  // Set from a session-live answer until the restore it starts has found out whether there is still a session.
+  const restoringLiveSession = useRef(false);
   const userRef = useRef<Me | null>(null);
   userRef.current = user;
   const [sessionWarning, setSessionWarning] = useState<SessionWarning | null>(null);
   const clockOffset = useRef(0);
   const stay = useRef<() => Promise<void>>(async () => undefined);
   const serverNow = useCallback(() => Date.now() + clockOffset.current, []);
+
+  /**
+   * Gives up on an unanswered Sign out, which belongs to an earlier session. Aborting also stops the browser from applying the
+   * cookie-clearing headers of an answer that has not arrived yet.
+   */
+  const abandonLogout = useCallback(() => {
+    pendingLogout.current?.abort();
+    pendingLogout.current = null;
+    setLoggingOut(false);
+  }, []);
 
   // Mode discovery, then (hosted only) restoring the user from the session cookie. Local mode has no restore: the bearer token is
   // memory-only, so a reload signs out by design.
@@ -95,9 +110,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         if (mode === 'hosted') {
           try {
             const me = await api.sessionMe();
-            if (live) setUser(me);
+            if (live) {
+              abandonLogout();
+              restoringLiveSession.current = false;
+              setUser(me);
+            }
           } catch (e) {
             if (!(e instanceof ApiError && e.status === 401)) throw e;      // 401: simply not signed in
+            if (live && restoringLiveSession.current) {
+              // The session that was reported as live is over: say that, not that the person is still signed in.
+              restoringLiveSession.current = false;
+              setLogoutError(null);
+              setNotice(SESSION_ENDED_DURING_RESTORE);
+            }
           }
         }
         if (live) setStatus(mode);
@@ -108,7 +133,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => {
       live = false;
     };
-  }, [attempt]);
+  }, [attempt, abandonLogout]);
 
   useEffect(() => {
     setUnauthorizedHandler(() => {
@@ -239,6 +264,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         settled();
         if (e instanceof ApiError && e.status === 409 && e.type === SESSION_LIVE_PROBLEM_TYPE) {
           // Signed in again since this screen loaded (another tab, for example): show that session rather than leave it.
+          abandonLogout();
+          restoringLiveSession.current = true;
           setNotice(null);
           setLogoutError(SESSION_STILL_LIVE);
           setSessionFoundLive(true);
@@ -248,7 +275,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setProviderSignOutError(PROVIDER_SIGN_OUT_FAILED);
       },
     );
-  }, [newChoice]);
+  }, [newChoice, abandonLogout]);
 
   const logout = useCallback(() => {
     if (status !== 'hosted') {
@@ -257,10 +284,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       return;
     }
     const mine = newChoice();
+    abandonLogout();
+    const attempted = new AbortController();
+    pendingLogout.current = attempted;
     setLoggingOut(true);
     setLogoutError(null);
-    api.hostedLogout().then(
+    api.hostedLogout(attempted.signal).then(
       (result) => {
+        if (pendingLogout.current !== attempted) return;
+        pendingLogout.current = null;
         // The server has revoked the session. Only now is local state cleared and the provider's logout page followed.
         setUser(null);
         setNotice(null);
@@ -270,6 +302,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         if (target && mine === latestChoice.current) browser.go(target);
       },
       (e: unknown) => {
+        if (pendingLogout.current !== attempted) return;
+        pendingLogout.current = null;
         // The outcome is unknown: a lost response can follow a completed sign-out. The view is kept so the person can retry.
         setLoggingOut(false);
         if (mine !== latestChoice.current) return;
@@ -281,7 +315,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setLogoutError('Sign-out could not be confirmed. Please try again.');
       },
     );
-  }, [status, newChoice, signOutOfProvider]);
+  }, [status, newChoice, abandonLogout, signOutOfProvider]);
 
   const retry = useCallback(() => setAttempt((n) => n + 1), []);
 

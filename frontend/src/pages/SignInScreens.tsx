@@ -45,7 +45,7 @@ export function ProviderSignOut() {
  * a sign-in by themselves: the user must choose to try again, so a refused account cannot loop through the provider.
  */
 export function SignInRefused({ kind }: { kind: 'not-authorized' | 'error' }) {
-  const { status, user, startHostedSignIn, sessionFoundLive } = useAuth();
+  const { status, user, notice, startHostedSignIn, sessionFoundLive } = useAuth();
   if (sessionFoundLive) {
     if (status === 'loading') return <AuthLoading />;
     if (status === 'error') return <AuthUnavailable />;
@@ -59,6 +59,7 @@ export function SignInRefused({ kind }: { kind: 'not-authorized' | 'error' }) {
           ? 'This account is not authorized to use this application. Contact your administrator.'
           : 'Sign-in could not be completed.'}
       </p>
+      {notice && <p role="status" className="state">{notice}</p>}
       {status === 'hosted' ? (
         <button type="button" className="button primary" onClick={startHostedSignIn}>Sign in again</button>
       ) : (

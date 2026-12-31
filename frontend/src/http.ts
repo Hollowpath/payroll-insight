@@ -70,6 +70,7 @@ export function isCsrfRefusal(error: unknown): boolean {
  * Sends one request and returns the successful response. Every failure becomes an {@link ApiError}: a network failure
  * (status 0), and any non-2xx reply, whose problem-JSON body is read when there is one. A 401 while signed in also
  * signals the session handler. Both the JSON and the Blob paths go through here, so errors behave identically.
+ * A request the caller has aborted (init.signal) never signals the session handler, even if its answer arrived first.
  */
 async function send(path: string, init: RequestInit, accept: string): Promise<Response> {
   const headers = new Headers(init.headers);
@@ -90,6 +91,9 @@ async function send(path: string, init: RequestInit, accept: string): Promise<Re
   } catch {
     throw new ApiError(0, 'Network error', 'The server could not be reached. Check your connection and try again.');
   }
+
+  // An answer to an abandoned request says nothing about the session there is now.
+  if (init.signal?.aborted) throw new ApiError(0, 'Request abandoned', 'This request was abandoned.');
 
   // Only a 401 ends a session; the handler decides whether anyone was signed in (the first /auth/me of a page load is a normal 401).
   if (response.status === 401 && (hosted || accessToken)) {
