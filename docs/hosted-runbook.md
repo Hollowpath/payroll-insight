@@ -208,3 +208,10 @@ A session ends **30 minutes after the last activity** or **8 hours after sign-in
   helps only against the inactivity end; the page says so when the 8-hour end is the nearer.
 - Both cookies carry `Max-Age=28800`; the server, not the cookie, decides when the session is over.
 - Migration V27 keeps every existing session's original `expires_at` (15 minutes) and backfills `last_seen_at = created_at`, including revoked rows.
+
+### Sign-out limitation
+
+The page follows the provider's logout URL only when `POST /api/auth/logout` succeeds and the reply reaches the browser. If the reply is lost or the server
+reports a failure, the page says sign-out could not be confirmed and asks the person to try again. If the application session has already ended (expiry,
+revocation, or an earlier sign-out whose reply was lost), the retry gets 401: the page returns to sign-in and does **not** go to the provider's logout page.
+The provider may therefore still be signed in, and a later **Sign in** in that browser may complete without asking for credentials.

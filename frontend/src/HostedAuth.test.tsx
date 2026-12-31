@@ -237,7 +237,7 @@ describe('CSRF header', () => {
     const user = open('/employees');
     await user.click(await screen.findByRole('button', { name: /account menu/ }));
     await user.click(await screen.findByRole('button', { name: 'Sign out' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent(/could not be completed/i);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Sign-out could not be confirmed. Please try again.');
     expect(screen.getByRole('navigation', { name: 'Main' })).toBeInTheDocument();
     expect(screen.queryByText('Your session has ended. Please sign in again.')).not.toBeInTheDocument();
   });
@@ -276,7 +276,7 @@ describe('hosted logout', () => {
     const user = open('/employees');
     await user.click(await screen.findByRole('button', { name: /account menu/ }));
     await user.click(await screen.findByRole('button', { name: 'Sign out' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent(/still signed in/i);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Sign-out could not be confirmed. Please try again.');
     // In the sticky header, so it stays in view on a scrolled page and is not covered by the narrow-screen menu.
     expect(screen.getByRole('banner')).toContainElement(screen.getByRole('alert'));
     expect(screen.getByRole('navigation', { name: 'Main' })).toBeInTheDocument();
@@ -284,7 +284,30 @@ describe('hosted logout', () => {
     healthy = true;                                                                               // the menu stays open after a failed sign-out
     await user.click(screen.getByRole('button', { name: 'Sign out' }));
     await waitFor(() => expect(go).toHaveBeenCalledExactlyOnceWith(LOGOUT_URL));
+    expect(screen.queryByText(/could not be confirmed/i)).not.toBeInTheDocument();
+  });
+
+  it('does not say the person is still signed in when the response is lost, and a retry sends the CSRF token again', async () => {
+    let lost = true;
+    const calls = mockApi({
+      'GET /api/auth/mode': hostedMode,
+      'GET /api/auth/me': meAs(admin),
+      'POST /api/auth/logout': () => {
+        if (lost) throw new TypeError('Failed to fetch');                                          // sent, but no response came back
+        return { status: 200, body: { logoutUrl: LOGOUT_URL } };
+      },
+    });
+    const user = open('/employees');
+    await user.click(await screen.findByRole('button', { name: /account menu/ }));
+    await user.click(await screen.findByRole('button', { name: 'Sign out' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Sign-out could not be confirmed. Please try again.');
     expect(screen.queryByText(/still signed in/i)).not.toBeInTheDocument();
+    expect(go).not.toHaveBeenCalled();
+    lost = false;
+    await user.click(screen.getByRole('button', { name: 'Sign out' }));
+    await waitFor(() => expect(go).toHaveBeenCalledExactlyOnceWith(LOGOUT_URL));
+    expect(only(calls, 'POST /api/auth/logout').map((c) => c.headers.get('X-XSRF-TOKEN'))).toEqual(['csrf-one', 'csrf-one']);
+    expect(screen.queryByText(/could not be confirmed/i)).not.toBeInTheDocument();
   });
 
   it('does not follow a logout URL that is not absolute https', async () => {
