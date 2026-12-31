@@ -1,5 +1,5 @@
 import { RESET_SIGN_IN_HELP } from './passwordResetText';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -479,6 +479,138 @@ describe('hosted provider sign-out', () => {
     expect(await screen.findByRole('navigation', { name: 'Main' })).toBeInTheDocument();
     expect(screen.getByRole('alert')).toHaveTextContent(LIVE);
     expect(go).not.toHaveBeenCalled();
+  });
+
+  // The person's latest action wins: an answer that arrives after they chose something else changes nothing.
+  const SIGN_IN = '/api/auth/hosted/login';
+
+  function gate() {
+    let release: () => void = () => {};
+    const opened = new Promise<void>((resolve) => { release = resolve; });
+    return { opened, release };
+  }
+
+  /** Holds a mocked answer until the test releases it. */
+  const delayed = (opened: Promise<void>, answer: Handler): Handler => async (init) => {
+    await opened;
+    return answer(init);
+  };
+
+  /** Opens the gate and lets everything that follows from the answer run. */
+  async function deliver(release: () => void) {
+    await act(async () => {
+      release();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+  }
+
+  const lateOutcomes: [string, Handler][] = [
+    ['a logout URL', available],
+    ['a live session (409)', sessionLive],
+    ['a server failure', () => ({ status: 500, body: { title: 'Error', detail: 'boom' } })],
+    ['a network failure', () => { throw new TypeError('Failed to fetch'); }],
+  ];
+
+  describe.each([
+    ['/login', 'Continue to sign in'],
+    ['/signin/error', 'Sign in again'],
+    ['/signin/not-authorized', 'Sign in again'],
+  ])('on %s, after %s', (path, signInButton) => {
+    it.each(lateOutcomes)('a late answer with %s changes nothing', async (_name, outcome) => {
+      const held = gate();
+      let elsewhere = false;
+      const calls = mockApi({
+        'GET /api/auth/mode': hostedMode,
+        'GET /api/auth/me': (init) => (elsewhere ? meAs(officer)(init) : unauthenticated(init)),
+        [PROVIDER]: delayed(held.opened, outcome),
+      });
+      const user = open(path);
+      const service = await screen.findByRole('button', { name: SERVICE_BUTTON });
+      await user.click(service);
+      await user.click(screen.getByRole('button', { name: signInButton }));
+      expect(service).toHaveAttribute('aria-disabled', 'false');          // usable if the page is restored by Back
+      elsewhere = true;
+      await deliver(held.release);
+      expect(go).toHaveBeenCalledExactlyOnceWith(SIGN_IN);
+      expect(screen.queryByText(FAILED)).not.toBeInTheDocument();
+      expect(screen.queryByText(LIVE)).not.toBeInTheDocument();
+      expect(screen.queryByRole('navigation', { name: 'Main' })).not.toBeInTheDocument();
+      expect(count(calls, 'GET /api/auth/mode')).toBe(1);                 // no session restore was started
+      expect(service).toHaveAttribute('aria-disabled', 'false');
+    });
+  });
+
+  it('goes to the provider when that is chosen after Continue', async () => {
+    mockApi({ ...signedOut, [PROVIDER]: available });
+    const user = open('/login');
+    await user.click(await screen.findByRole('button', { name: 'Continue to sign in' }));
+    await user.click(screen.getByRole('button', { name: SERVICE_BUTTON }));
+    await waitFor(() => expect(go.mock.calls).toEqual([[SIGN_IN], [LOGOUT_URL]]));
+  });
+
+  it.each(lateOutcomes)('a stale lookup settling with %s does not unlock or change a newer one', async (_name, outcome) => {
+    const first = gate();
+    const second = gate();
+    const newer = `${LOGOUT_URL}&lookup=2`;
+    let lookups = 0;
+    const calls = mockApi({
+      ...signedOut,
+      [PROVIDER]: (init) => (++lookups === 1
+        ? delayed(first.opened, outcome)(init)
+        : delayed(second.opened, () => ({ status: 200, body: { logoutUrl: newer } }))(init)),
+    });
+    const user = open('/login');
+    const service = await screen.findByRole('button', { name: SERVICE_BUTTON });
+    await user.click(service);
+    await user.click(screen.getByRole('button', { name: 'Continue to sign in' }));
+    await user.click(service);
+    expect(count(calls, PROVIDER)).toBe(2);
+    await deliver(first.release);
+    expect(go).toHaveBeenCalledExactlyOnceWith(SIGN_IN);
+    expect(screen.queryByText(FAILED)).not.toBeInTheDocument();
+    expect(screen.queryByText(LIVE)).not.toBeInTheDocument();
+    expect(count(calls, 'GET /api/auth/mode')).toBe(1);
+    expect(service).toHaveAttribute('aria-disabled', 'true');             // the newer lookup is still the pending one
+    await user.click(service);
+    expect(count(calls, PROVIDER)).toBe(2);
+    await deliver(second.release);
+    expect(go.mock.calls).toEqual([[SIGN_IN], [newer]]);
+    expect(service).toHaveAttribute('aria-disabled', 'false');
+  });
+
+  it('does not follow the lookup started by a 401 Sign out once the person chooses Continue', async () => {
+    const held = gate();
+    mockApi({
+      'GET /api/auth/mode': hostedMode, 'GET /api/auth/me': meAs(admin),
+      'POST /api/auth/logout': unauthenticated, [PROVIDER]: delayed(held.opened, available),
+    });
+    const user = open('/employees');
+    await clickSignOut(user);
+    await user.click(await screen.findByRole('button', { name: 'Continue to sign in' }));
+    await deliver(held.release);
+    expect(go).toHaveBeenCalledExactlyOnceWith(SIGN_IN);
+  });
+
+  // The sign-in screen can appear while Sign out is still unanswered, because a background poll found the session over.
+  it.each<[string, Handler]>([
+    ['401', unauthenticated],
+    ['a logout URL', available],
+  ])('a Sign out answered late with %s does not override Continue', async (_name, outcome) => {
+    const poll = gate();
+    const logout = gate();
+    const calls = mockApi({
+      'GET /api/auth/mode': hostedMode, 'GET /api/auth/me': meAs(admin),
+      'GET /api/auth/session': delayed(poll.opened, unauthenticated),
+      'POST /api/auth/logout': delayed(logout.opened, outcome),
+      [PROVIDER]: available,
+    });
+    const user = open('/employees');
+    await clickSignOut(user);
+    await deliver(poll.release);
+    await user.click(screen.getByRole('button', { name: 'Continue to sign in' }));
+    await deliver(logout.release);
+    expect(go).toHaveBeenCalledExactlyOnceWith(SIGN_IN);
+    expect(count(calls, PROVIDER)).toBe(0);
   });
 
   it('has no such button in local mode', async () => {

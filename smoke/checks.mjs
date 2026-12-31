@@ -446,7 +446,7 @@ export async function runChecks({ browserPath, control, app, idp, launchArgs = [
         expect(lookups(s.seen).length === 0 && s.seen.logouts.length === 0, 'no lookup or provider visit without a click');
         expect(await providerCookie(s.context), 'the provider session outlived the app session');
         const injected = await apiFetch(s.page, `${LOOKUP}?logout_uri=https%3A%2F%2Fevil.example.invalid%2F&logoutUrl=https%3A%2F%2Fevil.example.invalid%2F`);
-        expect(injected.status === 200 && !String(injected.body?.logoutUrl).includes('evil.example'), 'a caller-supplied destination is ignored');
+        expect(injected.status === 200 && String(injected.body?.logoutUrl).startsWith(`${IDP}/logout?`) && !String(injected.body?.logoutUrl).includes('evil.example'), 'a caller-supplied destination is ignored and the configured one returned');
         await useServiceButton(s);
         await s.context.close();
         return 'lookup 200; provider /logout; provider cookie cleared; back at /login';

@@ -72,6 +72,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [providerSigningOut, setProviderSigningOut] = useState(false);
   const [providerSignOutError, setProviderSignOutError] = useState<string | null>(null);
   const [sessionFoundLive, setSessionFoundLive] = useState(false);
+  // Numbers the person's choices about leaving (sign in, sign out). An answer to an earlier choice never navigates, reports or restores.
+  const latestChoice = useRef(0);
   const lookingUpProvider = useRef(false);
   const userRef = useRef<Me | null>(null);
   userRef.current = user;
@@ -201,10 +203,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(result.user);
   }, []);
 
-  const startHostedSignIn = useCallback(() => browser.go(HOSTED_LOGIN_PATH), []);
+  /** Supersedes whatever is pending, and unlocks the provider lookup so that it can be chosen again. */
+  const newChoice = useCallback(() => {
+    lookingUpProvider.current = false;
+    setProviderSigningOut(false);
+    return ++latestChoice.current;
+  }, []);
+
+  const startHostedSignIn = useCallback(() => {
+    newChoice();
+    browser.go(HOSTED_LOGIN_PATH);
+  }, [newChoice]);
 
   const signOutOfProvider = useCallback(() => {
     if (lookingUpProvider.current) return;
+    const mine = newChoice();
     lookingUpProvider.current = true;
     setProviderSigningOut(true);
     setProviderSignOutError(null);
@@ -215,12 +228,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
     api.providerLogout().then(
       (result) => {
+        if (mine !== latestChoice.current) return;
         settled();
         const target = providerLogoutTarget(result?.logoutUrl);
         if (target) browser.go(target);
         else setProviderSignOutError(PROVIDER_SIGN_OUT_FAILED);
       },
       (e: unknown) => {
+        if (mine !== latestChoice.current) return;
         settled();
         if (e instanceof ApiError && e.status === 409 && e.type === SESSION_LIVE_PROBLEM_TYPE) {
           // Signed in again since this screen loaded (another tab, for example): show that session rather than leave it.
@@ -233,7 +248,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setProviderSignOutError(PROVIDER_SIGN_OUT_FAILED);
       },
     );
-  }, []);
+  }, [newChoice]);
 
   const logout = useCallback(() => {
     if (status !== 'hosted') {
@@ -241,6 +256,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setUser(null);
       return;
     }
+    const mine = newChoice();
     setLoggingOut(true);
     setLogoutError(null);
     api.hostedLogout().then(
@@ -250,11 +266,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setNotice(null);
         setLoggingOut(false);
         const target = providerLogoutTarget(result?.logoutUrl);
-        if (target) browser.go(target);
+        // A background poll can bring up the sign-in screen first; if the person has chosen something there, stay with that.
+        if (target && mine === latestChoice.current) browser.go(target);
       },
       (e: unknown) => {
         // The outcome is unknown: a lost response can follow a completed sign-out. The view is kept so the person can retry.
         setLoggingOut(false);
+        if (mine !== latestChoice.current) return;
         if (e instanceof ApiError && e.status === 401) {
           // Already over here (the unauthorized handler cleared it), but the person asked to sign out: finish at the sign-in service.
           signOutOfProvider();
@@ -263,7 +281,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setLogoutError('Sign-out could not be confirmed. Please try again.');
       },
     );
-  }, [status, signOutOfProvider]);
+  }, [status, newChoice, signOutOfProvider]);
 
   const retry = useCallback(() => setAttempt((n) => n + 1), []);
 

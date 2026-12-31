@@ -58,7 +58,7 @@ paths only; it contains no cookie values, codes, states, tokens or subjects.
 20. A lost logout response, a failed retry and a failed lookup are reported, and provider logout stays reachable.
 21. After signing in from another tab, the button answers 409, explains and restores the application.
 
-Checks 13 to 21 and the stub's provider session were added with the re-authentication change. **They have not been run yet**; the recorded runs below cover checks 1 to 12.
+Checks 13 to 21 and the stub's provider session were added with the re-authentication change. All 21 passed locally on 2026-12-31 (disposable PostgreSQL, the provider stub, headless Chrome 159; no AWS). The recorded runs below are older and cover checks 1 to 12.
 
 ## First-Officer provisioning sequence
 
