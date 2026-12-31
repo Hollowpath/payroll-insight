@@ -9,6 +9,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.net.URI;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import org.springframework.http.HttpHeaders;
@@ -21,8 +22,8 @@ import org.springframework.web.filter.OncePerRequestFilter;
 import tools.jackson.databind.ObjectMapper;
 
 /**
- * Hosted-mode authentication, once per request. The identity comes ONLY from an opaque session cookie (the newest one the browser
- * holds, see {@link SessionCookies}), re-checked in PostgreSQL
+ * Hosted-mode authentication, once per request. The identity comes ONLY from the opaque secret and proof cookies together (see
+ * {@link SessionCookies}), re-checked in PostgreSQL
  * every time (session unrevoked and unexpired, link ACTIVE and of this issuer and account, account active); role and employee id
  * come from the database. The Authorization header is never read, so a bearer token cannot grant access in this mode. CSRF
  * protection for unsafe methods: the configured same origin first, then the session-bound token in X-XSRF-TOKEN. A plain class
@@ -49,12 +50,13 @@ public class HostedSessionFilter extends OncePerRequestFilter {
     public static final String TIMING_PATH = "/api/auth/session";
     /** Asking where to finish a provider sign-out is never activity either: it must not keep alive the session it reports. */
     public static final String PROVIDER_LOGOUT_PATH = "/api/auth/hosted/provider-logout";
+    /** A sign-in start is never activity either: a refused one changes nothing, and an accepted one ends the session. */
+    private static final String LOGIN_PATH = "/api/auth/hosted/login";
     private static final String ME_PATH = "/api/auth/me";
     private static final String STEP_UP_PATH = "/api/account/email-change/step-up";
     private static final Set<String> SAFE_METHODS = Set.of("GET", "HEAD", "OPTIONS");
 
-    /** The raw cookie is kept in the request only so logout can revoke by it; it is never logged or exposed in a response. */
-    public record HostedSession(String cookieValue, SessionStore.Resolved resolved) {}
+    public record HostedSession(SessionStore.Resolved resolved) {}
 
     private final SessionStore sessions;
     private final HostedAuthSettings settings;
@@ -74,18 +76,7 @@ public class HostedSessionFilter extends OncePerRequestFilter {
             refuse(response, HttpStatus.FORBIDDEN, ORIGIN_PROBLEM_TYPE, "The request origin is not allowed.");
             return;
         }
-        HostedSession session = null;
-        SessionCookies.Selection cookies = SessionCookies.select(request, sessions, settings.csrfKey());
-        if (cookies.newest() != null) {
-            Optional<SessionStore.Resolved> resolved = sessions.resolve(cookies.newest(), settings.issuer());
-            if (resolved.isPresent()) session = new HostedSession(cookies.newest(), resolved.get());
-        }
-        // A cookie that no longer authenticates is not deleted: it must keep outranking the older ones. Only /me tidies up, and only
-        // cookies the server recognises that are strictly older than the newest, which no late answer can turn into anything current.
-        if ("GET".equals(request.getMethod()) && ME_PATH.equals(request.getRequestURI())) {
-            cookies.older().stream().limit(SessionCookies.MAX_PRUNED)
-                    .forEach(name -> response.addHeader(HttpHeaders.SET_COOKIE, SessionCookies.expired(name).toString()));
-        }
+        HostedSession session = authenticate(request);
         if (session != null && needsExpectedAccount(request)
                 && !session.resolved().userIdentityId().toString().equals(request.getHeader(EXPECTED_ACCOUNT_HEADER))) {
             refuse(response, HttpStatus.CONFLICT, ACCOUNT_CHANGED_PROBLEM_TYPE, "The signed-in account in this browser is not the one this page was opened for.");
@@ -110,6 +101,19 @@ public class HostedSessionFilter extends OncePerRequestFilter {
         }
     }
 
+    /**
+     * Exactly one secret and a proof that matches it, or no session. Of several matching proofs only the newest session counts: if that one is
+     * dead there is no falling back to an older one.
+     */
+    private HostedSession authenticate(HttpServletRequest request) {
+        Optional<String> secret = SessionCookies.presentedSecret(request);
+        Map<String, String> proofs = SessionCookies.presentedProofs(request);
+        if (secret.isEmpty() || proofs.isEmpty()) return null;
+        String binder = SessionCookies.binderFor(settings.csrfKey(), secret.get());
+        return sessions.newest(proofs.values().stream().map(p -> SessionStore.tokenHash(binder, p)).toList())
+                .flatMap(hash -> sessions.resolveHash(hash, settings.issuer())).map(HostedSession::new).orElse(null);
+    }
+
     private static boolean needsExpectedAccount(HttpServletRequest request) {
         String path = request.getRequestURI();
         if (ME_PATH.equals(path) || "/api/auth/mode".equals(path) || path.startsWith("/api/auth/hosted/")) return false;
@@ -119,9 +123,10 @@ public class HostedSessionFilter extends OncePerRequestFilter {
 
     private static boolean countsAsActivity(HttpServletRequest request, boolean unsafe, HostedSession session) {
         String path = request.getRequestURI();
-        if (TIMING_PATH.equals(path) || PROVIDER_LOGOUT_PATH.equals(path)) return false;
-        // The step-up cannot carry the expected-account header: a page naming another account (or none) starts nothing and is not activity.
+        if (TIMING_PATH.equals(path) || PROVIDER_LOGOUT_PATH.equals(path) || LOGIN_PATH.equals(path)) return false;
+        // The step-up cannot carry the expected-account header: a page naming another account (or none), or a request from elsewhere, starts nothing and is not activity.
         if (STEP_UP_PATH.equals(path)) {
+            if (!HostedAuthEndpoints.sameOrigin(request)) return false;
             String[] account = request.getParameterValues("account");
             if (account == null || account.length != 1 || !account[0].equals(session.resolved().userIdentityId().toString())) return false;
         }

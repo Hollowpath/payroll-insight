@@ -134,14 +134,16 @@ class AccountLifecycleIT extends IntegrationTestBase {
         return OWNER_JDBC.queryForObject("SELECT subject FROM identity_link WHERE id = ?", String.class, link);
     }
 
+    static final String BINDER = "test-binder";
+
     String signIn(UUID employeeId) {
         UUID link = OWNER_JDBC.queryForObject("SELECT l.id FROM identity_link l JOIN user_identity u ON u.id = l.user_identity_id WHERE u.employee_id = ? AND l.status = 'ACTIVE'", UUID.class, employeeId);
-        LoginTransactionStore.Started s = transactions.start("/home");
+        LoginTransactionStore.Started s = transactions.start("/home", BINDER);
         UUID tx = transactions.consume(s.rawState(), s.rawBinder()).orElseThrow().id();
-        return sessions.issue(tx, link).orElseThrow();
+        return sessions.issue(tx, link, BINDER).orElseThrow();
     }
 
-    boolean sessionLive(String cookie) { return sessions.resolve(cookie, ISSUER).isPresent(); }
+    boolean sessionLive(String cookie) { return sessions.resolve(BINDER, cookie, ISSUER).isPresent(); }
     long audits(String type) { return OWNER_JDBC.queryForObject("SELECT count(*) FROM audit_event WHERE action = ?", Long.class, type); }
     String sync(UUID employeeId) {
         List<String> r = OWNER_JDBC.queryForList("SELECT s.state FROM account_provider_sync s JOIN user_identity u ON u.id = s.user_identity_id WHERE u.employee_id = ?", String.class, employeeId);

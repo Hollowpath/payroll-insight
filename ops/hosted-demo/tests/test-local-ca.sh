@@ -141,7 +141,8 @@ case "$*" in
   *--version*) printf 'curl 8.0.0 (x86_64-pc-mingw64) %s\n' "${STUB_CURL_SSL:-libcurl/8.0.0 OpenSSL/3.0.0}"; exit 0 ;;
   *"http://"*) exit 7 ;;
   *remote_ip*) printf '%s' "$STUB_IP" ;;
-  *"-D -"*) printf 'HTTP/1.1 302 Found\r\nLocation: https://x.auth.ap-southeast-1.amazoncognito.com/oauth2/authorize?code_challenge_method=S256&redirect_uri=https%%3A%%2F%%2F%s%%2Fapi%%2Fauth%%2Fhosted%%2Fcallback\r\n\r\n' "$STUB_HOST" ;;
+  *"-D -"*) case "$*" in *"Sec-Fetch-Site: same-origin"*) ;; *) printf 'HTTP/1.1 302 Found\r\nLocation: https://%s/login\r\n%b\r\n' "$STUB_HOST" "${STUB_BARE_COOKIE:-}"; exit 0 ;; esac
+             printf 'HTTP/1.1 302 Found\r\nLocation: https://x.auth.ap-southeast-1.amazoncognito.com/oauth2/authorize?code_challenge_method=S256&redirect_uri=https%%3A%%2F%%2F%s%%2Fapi%%2Fauth%%2Fhosted%%2Fcallback\r\n\r\n' "$STUB_HOST" ;;
   *http_code*) case "$*" in *api/auth/me*) printf 401 ;; *) printf 200 ;; esac ;;
 esac
 exit 0
@@ -157,6 +158,9 @@ smoke pass
 yes_ "with the Windows-store check passing, every automated smoke item passes (exit 0)" '[ "$SRC" -eq 0 ] && ! printf "%s" "$SOUT" | grep -q "^FAIL"'
 yes_ "the Windows-store script was run for this host and the Elastic IP" 'grep -q -- "-DemoHost $HOSTN -ExpectedIp 198.51.100.7" "$CURL_LOG"'
 yes_ "curl verified against the demo CA certificate and never skipped verification (-k / --insecure)" 'grep -q -- "--cacert $CAPEM" "$CURL_LOG" && ! grep -qE -- "(^| )(-k|--insecure)( |$)" "$CURL_LOG"'
+yes_ "a sign-in start without the same-origin header is checked to change nothing" 'printf "%s" "$SOUT" | grep -q "^PASS a sign-in start that is not same-origin"'
+export STUB_BARE_COOKIE='Set-Cookie: __Host-hrp_session=x\r\n'; smoke pass; unset STUB_BARE_COOKIE
+yes_ "a host that sets a cookie on a start that is not same-origin FAILS the smoke test" '[ "$SRC" -ne 0 ] && printf "%s" "$SOUT" | grep -q "^FAIL a sign-in start without Sec-Fetch-Site"'
 echo "--- Schannel curl: revocation best-effort, verification kept"
 yes_ "an OpenSSL curl gets no --ssl-revoke-best-effort" '! grep -q -- "--ssl-revoke-best-effort" "$CURL_LOG" && ! printf "%s" "$SOUT" | grep -q "^INFO curl uses Schannel"'
 sch() { export CURL_LOG="$TMP/curl.log"; : > "$CURL_LOG"; SOUT="$(env HOSTED_DEMO_RUNS_DIR="$RUNS" PATH="$BIN:$PATH" CURL_LOG="$CURL_LOG" STUB_IP=198.51.100.7 STUB_HOST="$HOSTN" STUB_PS=pass STUB_CURL_SSL="${1:-Schannel}" LOCAL_CA_CERT="$CAPEM" bash "$OPS/50-smoke.sh" "$RID" 2>&1)"; SRC=$?; }

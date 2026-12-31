@@ -206,32 +206,47 @@ A session ends **30 minutes after the last activity** or **8 hours after sign-in
   guard refuses the same thing independently. Logout, link revocation and suspension still end a session immediately.
 - The 8-hour end is fixed when the session is issued (`expires_at`, immutable) and activity never moves it. "Stay signed in" (`POST /api/auth/activity`) therefore
   helps only against the inactivity end; the page says so when the 8-hour end is the nearer.
-- Session and marker cookies carry `Max-Age=28800`; the server, not the cookie, decides when the session is over (see "Cookies after a session or sign-in ends" below).
+- The proof cookie carries `Max-Age=28800` and the secret 29400; the server, not the cookie, decides when the session is over (see "Cookies after a session or sign-in ends" below).
 - Migration V27 keeps every existing session's original `expires_at` (15 minutes) and backfills `last_seen_at = created_at`, including revoked rows.
 
 ### Cookies after a session or sign-in ends
 
-A browser applies `Set-Cookie` by cookie name, so a late reply to an old request could otherwise replace or delete something newer. Each sign-in
-therefore gets its own session cookie, `__Host-hrp_session_<random>`, and the server decides which one counts.
+A session needs two values, so that no single late reply and no single copied cookie is enough.
 
-- **The latest-started sign-in wins.** The server ranks every presented cookie by when its sign-in started and resolves only the newest. If the newest
-  is revoked, expired or otherwise dead the request is anonymous; it never falls back to an older session.
-- **Markers.** Signing out, and a sign-in that fails after reaching the callback, set a server-signed marker under the same name prefix. A marker
-  grants nothing; it only outranks older sign-ins. It is stamped from the sign-in it follows, never from the current time, so a late reply cannot
-  outrank a newer sign-in. **A failed or cancelled newer sign-in also signs out the session that was already there.**
-- **Sign-out during a sign-in.** Sign-out also stops the sign-in named by the browser's binder: an unused one is consumed, and one already being
-  completed gets a pre-revoked session row, so no session can be issued for it. That is audited as `PENDING_SIGN_IN_BLOCKED`, under the account
-  that signed out, not as a `SIGN_OUT`. It needs a presented session whose identity link is still active; otherwise only the marker applies.
-- **Stale pages.** The page sends the account it is showing in `X-Expected-Account`. A different account gets 409 `account-changed` before any side
-  effect, and the page asks to be reloaded. The CSRF token is returned by `/api/auth/me` and kept in memory; there is no `XSRF-TOKEN` cookie.
-- **Cleanup.** Only `/api/auth/me` deletes cookies, and only verified ones strictly older than the newest, at most 20 per reply. The callback,
-  sign-out and stale-session rejection delete nothing. Without a page load in between, about 90 to 100 sign-ins exceed the 8 KB request header limit,
-  and every page then fails until the cookies are cleared or expire.
-- **Deployment.** Frontend and backend change together, old and new backend instances cannot be mixed, and everyone signs in once afterwards. There
-  is no schema change, so rollback is a redeploy followed by another sign-in.
-- **Rotating the CSRF key** also invalidates markers. Rotate it together with revoking sessions.
-- **Limit: a late sign-in start.** A delayed reply that starts a sign-in (or an email-change re-authentication) still sets the binder, so it could
-  overwrite a newer one. That newer sign-in then fails and has to be retried; no session is issued.
+| Cookie | Written by | Purpose |
+|---|---|---|
+| `__Host-hrp_session` (Strict) | starting a sign-in, only | the secret chosen at the start; alone it authenticates nothing |
+| `__Host-hrp_tx` (Lax, 10 minutes) | starting a sign-in or an email re-authentication | the binder, derived from the secret |
+| `__Host-hrp_p_<sign-in>` (Strict) | a successful callback, only | the proof; a session needs the secret and the proof |
+
+- **Starting a new sign-in signs this browser out**, even if the new one is then cancelled, abandoned or fails. Use **Sign in** only when you mean to
+  replace the session, and close other tabs on a shared computer.
+- **Sign-out** revokes the sessions and cancels the pending sign-ins named by the secret, on the server, even if its reply is lost. A cancelled
+  sign-in can never issue a session (`auth_login_transaction.cancelled_at`, migration V28).
+- **Stale pages** send the account they show in `X-Expected-Account`; a different account gets 409 `account-changed` before any side effect.
+- **Only the app can start a sign-in.** The server requires `Sec-Fetch-Site: same-origin` and otherwise changes nothing. A typed or bookmarked
+  sign-in URL, and a link from another site, land on the sign-in screen; click the button there.
+- **Browsers:** Chrome and Edge 76 or later, Firefox 90 or later, Safari 16.4 or later. Older browsers do not send `Sec-Fetch-Site` and cannot sign in.
+- **Cookie limit.** Sign-in start and sign-out expire the proof cookies the browser presents, at most 20 per reply, so ordinary use holds one. The
+  earlier design, one session cookie per sign-in, failed at about 90 real sign-ins without a successful page load; a lockout at 95 cookies was
+  reached only with injected cookies. Cookies left from that design are ignored and expire within 8 hours, but count toward the header limit until then.
+  With injected leftover proofs, measured in Chrome behind the test nginx: up to 79, everything works; at 80 to 82 the app loads but sign-in and
+  sign-out fail with HTTP 400; at 83 or more the app cannot sign the browser in. Clear the site's cookies, or wait up to 8 hours.
+- **Deployment.** Stop the old application, apply V28, then start the new backend and frontend together; do not mix old and new instances. V28
+  revokes every unrevoked session (reason `OPERATOR`, with no audit events), so everyone signs in once. Pending sign-ins are kept. The backend
+  refuses to start on an older schema (`HOSTED_SCHEMA_OUTDATED`).
+- **Rollback.** Redeploy the old code; the column stays and is ignored. Sessions from before the upgrade stay revoked, sessions made by the new
+  code do not resolve, and a sign-in cancelled before the rollback stays unusable. Sessions created while rolled back survive a later roll-forward,
+  because V28 does not run again: revoke all sessions before rolling back a second time.
+
+**What this does not cover**
+
+- **A newer sign-in that never reaches the server** (for example, offline when you click) changes nothing, so an older sign-in still in flight can
+  still complete.
+- **A very late sign-in start**, or two started at once, can replace the secret and sign the newer session out. It never switches accounts. The
+  unreachable session ends by the inactivity timeout.
+- **A very late email re-authentication start** can replace a newer sign-in's binder, so that sign-in fails and the browser stays signed out.
+- **A copied secret** cannot authenticate, but with a forged `Origin` header it can sign that browser's session out.
 
 ### Sign-in and sign-out at the provider
 

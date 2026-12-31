@@ -91,8 +91,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const serverNow = useCallback(() => Date.now() + clockOffset.current, []);
 
   /**
-   * Gives up on an unanswered Sign out, which belongs to an earlier session, so that its answer changes nothing on screen. The
-   * server deletes no cookie on sign-out, so a late answer cannot remove a newer session's cookie either.
+   * Gives up on an unanswered Sign out, which belongs to an earlier session, so that its answer changes nothing on screen. In the
+   * browser a late answer can only expire the proof cookies that request presented, each under its own sign-in's name, so it cannot
+   * remove a newer sign-in's proof; sign-out never rewrites the start secret.
    */
   const abandonLogout = useCallback(() => {
     pendingLogout.current?.abort();

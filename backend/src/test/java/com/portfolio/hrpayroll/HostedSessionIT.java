@@ -102,7 +102,7 @@ class HostedSessionIT extends IntegrationTestBase {
     UUID employeeId;
     UUID employeeBId;
 
-    record Signed(String cookie, String csrf, UUID sessionId, UUID linkId, UUID account) {}
+    record Signed(HostedTestSupport.Credential cookie, String csrf, UUID sessionId, UUID linkId, UUID account) {}
 
     @BeforeEach
     void setUp() throws Exception {
@@ -129,15 +129,15 @@ class HostedSessionIT extends IntegrationTestBase {
     }
 
     Signed signInWithLink(UUID link) {
-        LoginTransactionStore.Started s = transactions.start("/home");
-        UUID tx = transactions.consume(s.rawState(), s.rawBinder()).orElseThrow().id();
-        HostedSessions.Issued issued = hostedSessions.signIn(tx, link).orElseThrow();
+        HostedTestSupport.Credential cookie = HostedTestSupport.signIn(transactions, hostedSessions, settings.csrfKey(), link);
+        UUID sessionId = OWNER_JDBC.queryForObject("SELECT id FROM auth_session WHERE login_transaction_id = ?", UUID.class,
+                HostedTestSupport.transactionOf(cookie.proofName()));
         UUID account = OWNER_JDBC.queryForObject("SELECT user_identity_id FROM identity_link WHERE id = ?", UUID.class, link);
-        return new Signed(issued.cookieValue(), CsrfTokens.forSession(settings.csrfKey(), issued.sessionId()), issued.sessionId(), link, account);
+        return new Signed(cookie, CsrfTokens.forSession(settings.csrfKey(), sessionId), sessionId, link, account);
     }
 
     static MockHttpServletRequestBuilder withCookie(MockHttpServletRequestBuilder b, Signed s) {
-        return s == null ? b : b.cookie(HostedTestSupport.sessionCookie(s.cookie())).header(HostedSessionFilter.EXPECTED_ACCOUNT_HEADER, s.account().toString());
+        return s == null ? b : b.cookie(s.cookie().cookies()).header(HostedSessionFilter.EXPECTED_ACCOUNT_HEADER, s.account().toString());
     }
 
     /** A state-changing request as the SPA would send it: right origin and the session-bound CSRF header. */
@@ -166,7 +166,7 @@ class HostedSessionIT extends IntegrationTestBase {
         assertThat(me.get("userId").asText()).isEqualTo(employeeId.toString());
         assertThat(r.getResponse().getHeader(HttpHeaders.CACHE_CONTROL)).isEqualTo("no-store");
         assertThat(status(get("/api/auth/me"))).isEqualTo(401);                                          // no cookie
-        assertThat(status(get("/api/auth/me").cookie(HostedTestSupport.sessionCookie("not-a-session")))).isEqualTo(401);
+        assertThat(status(get("/api/auth/me").cookie(new HostedTestSupport.Credential("not-a-secret", "__Host-hrp_p_x", "not-a-proof").cookies()))).isEqualTo(401);
     }
 
     @Test
@@ -373,7 +373,7 @@ class HostedSessionIT extends IntegrationTestBase {
         java.util.concurrent.CountDownLatch go = new java.util.concurrent.CountDownLatch(1);
         List<java.util.concurrent.Future<?>> work = new java.util.ArrayList<>();
         for (int i = 0; i < 6; i++) work.add(pool.submit(() -> { go.await(); for (int k = 0; k < 20; k++) sessions.touch(raced.sessionId()); return null; }));
-        work.add(pool.submit(() -> { go.await(); return sessions.revoke(raced.cookie(), "LOGOUT"); }));
+        work.add(pool.submit(() -> { go.await(); return sessions.revoke(raced.cookie().binder(settings.csrfKey()), raced.cookie().proof(), "LOGOUT"); }));
         go.countDown();
         for (java.util.concurrent.Future<?> f : work) f.get();
         pool.shutdown();
@@ -465,14 +465,14 @@ class HostedSessionIT extends IntegrationTestBase {
         JsonNode out = mapper.readTree(body(r));
         assertThat(out.get("logoutUrl").asText()).isEqualTo(settings.logoutUrl())
                 .startsWith("https://idp.example.invalid/logout?client_id=").contains("logout_uri=https%3A%2F%2Fapp.example.invalid%2Fsigned-out");
-        HostedTestSupport.assertOnlyAMarker(r);                       // nothing deleted; the marker outranks the sign-ins presented
+        HostedTestSupport.assertOnlyExpiresProofs(r);
         // Revoked in the database, with exactly one SIGN_OUT audit event carrying the session id and nothing secret.
         assertThat(OWNER_JDBC.queryForObject("SELECT revoked_reason FROM auth_session WHERE id = ?", String.class, first.sessionId())).isEqualTo("LOGOUT");
         var audit = OWNER_JDBC.queryForList("SELECT actor_user_id, target_id, summary::text AS summary FROM audit_event WHERE action = 'SIGN_OUT'");
         assertThat(audit).hasSize(1);
         assertThat(audit.get(0).get("actor_user_id")).isEqualTo(employeeId);
         assertThat(audit.get(0).get("summary").toString()).isEqualTo("{\"sessionId\": \"" + first.sessionId() + "\"}");
-        assertThat(OWNER_JDBC.queryForObject("SELECT count(*) FROM audit_event a WHERE a::text LIKE '%' || ? || '%'", Long.class, first.cookie())).isZero();
+        assertThat(OWNER_JDBC.queryForObject("SELECT count(*) FROM audit_event a WHERE a::text LIKE '%' || ? || '%'", Long.class, first.cookie().proof())).isZero();
 
         // A copied cookie is useless after logout; so is a second logout; the other session of the account is unaffected.
         assertThat(status(withCookie(get("/api/auth/me"), first))).isEqualTo(401);
@@ -529,8 +529,8 @@ class HostedSessionIT extends IntegrationTestBase {
             for (MockHttpServletRequestBuilder b : attempts) {
                 MvcResult r = hosted.perform(b).andReturn();
                 assertThat(r.getResponse().getStatus()).as(r.getRequest().getMethod() + " " + r.getRequest().getRequestURI()).isEqualTo(401);
-                if (r.getRequest().getRequestURI().equals("/api/auth/logout")) HostedTestSupport.assertOnlyAMarker(r);
-                else assertThat(r.getResponse().getHeaders(HttpHeaders.SET_COOKIE)).isEmpty();      // the newest cookie is never deleted, even dead
+                if (r.getRequest().getRequestURI().equals("/api/auth/logout")) HostedTestSupport.assertOnlyExpiresProofs(r);
+                else assertThat(r.getResponse().getHeaders(HttpHeaders.SET_COOKIE)).isEmpty();      // nothing else removes a cookie, even a dead one
             }
             assertThat(lastSeen(dead)).as("a retained cookie records no activity").isEqualTo(seen);
         }

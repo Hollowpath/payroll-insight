@@ -6,16 +6,13 @@ import com.portfolio.hrpayroll.employee.MeView;
 import com.portfolio.hrpayroll.identity.Role;
 import jakarta.servlet.http.HttpServletRequest;
 import java.net.URI;
-import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
-import org.springframework.http.ResponseCookie;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -93,70 +90,47 @@ public class HostedSessionEndpoints {
             problem.setType(URI.create(SESSION_LIVE_PROBLEM_TYPE));
             return ResponseEntity.status(HttpStatus.CONFLICT).header(HttpHeaders.CACHE_CONTROL, "no-store").body(problem);
         }
-        var answer = ResponseEntity.ok().header(HttpHeaders.CACHE_CONTROL, "no-store");
         // Only for the application's own page: a cross-site link to this address must not sign anyone out.
-        if ("same-origin".equals(request.getHeader("Sec-Fetch-Site"))) {
-            sessions.signOutMarker(request, settings.csrfKey()).ifPresent(m -> answer.header(HttpHeaders.SET_COOKIE, m.toString()));
+        if (HostedAuthEndpoints.sameOrigin(request)) {
+            try {
+                endCurrentSignIn(request);
+            } catch (RuntimeException e) {
+                return logoutFailed();
+            }
         }
-        return answer.body(Map.of("logoutUrl", settings.logoutUrl()));
+        return ResponseEntity.ok().header(HttpHeaders.CACHE_CONTROL, "no-store").body(Map.of("logoutUrl", settings.logoutUrl()));
     }
 
     /**
-     * Revokes first: every session this browser presented and the one its current login would produce, each with its SIGN_OUT audit,
-     * atomically; only then is the logout URL returned, with a marker cookie that outranks the sign-ins this request presented. No cookie
-     * is deleted (see {@link HostedAuthEndpoints}): this answer can arrive after the browser already holds a newer session.
+     * Revokes first: every session of the browser's current sign-in, each with its SIGN_OUT audit, atomically, and cancels that sign-in so one
+     * still in flight produces nothing; only then is the logout URL returned. With a live session the filter has already checked origin, account
+     * and CSRF token. Without one the answer is 401 and the same is done on the authority of the origin check and the Strict secret cookie,
+     * which names only this browser's current sign-in. The secret is never rewritten here (this answer can arrive after a newer start); only
+     * the proofs this request presented are expired.
      */
     @PostMapping("/logout")
     public ResponseEntity<?> logout(HttpServletRequest request) {
-        if (request.getAttribute(HostedSessionFilter.SESSION_ATTRIBUTE) == null) return logoutWithoutSession(request);
-        Optional<ResponseCookie> marker;
         try {
-            marker = sessions.signOutMarker(request, settings.csrfKey());
-            // false means another request already revoked it: still a successful logout
-            sessions.signOut(SessionCookies.sessionValues(request), SessionCookies.binder(request));
+            endCurrentSignIn(request);                   // nothing left to revoke is still a successful logout
         } catch (RuntimeException e) {
             return logoutFailed();
         }
-        var answer = ResponseEntity.ok().header(HttpHeaders.CACHE_CONTROL, "no-store");
-        marker.ifPresent(m -> answer.header(HttpHeaders.SET_COOKIE, m.toString()));
-        return answer.body(Map.of("logoutUrl", settings.logoutUrl()));
+        boolean signedIn = request.getAttribute(HostedSessionFilter.SESSION_ATTRIBUTE) != null;
+        var answer = ResponseEntity.status(signedIn ? HttpStatus.OK : HttpStatus.UNAUTHORIZED).header(HttpHeaders.CACHE_CONTROL, "no-store");
+        SessionCookies.expirePresentedProofs(request).forEach(c -> answer.header(HttpHeaders.SET_COOKIE, c));
+        if (signedIn) return answer.body(Map.of("logoutUrl", settings.logoutUrl()));
+        return answer.contentType(MediaType.APPLICATION_PROBLEM_JSON)
+                .body(GlobalExceptionHandler.problem(HttpStatus.UNAUTHORIZED, HttpStatus.UNAUTHORIZED.getReasonPhrase(), "Authentication is required.", null));
     }
 
-    /**
-     * Sign-out when the newest cookie no longer authenticates (the chain lets this one path through to here; the filter has checked the
-     * origin). The answer is 401 and carries the marker. Older sessions the browser still holds may be live: they are revoked only if the
-     * page proves it holds the CSRF token of one of the presented sessions, and never if the newest is another account's than the page's.
-     */
-    private ResponseEntity<?> logoutWithoutSession(HttpServletRequest request) {
-        Optional<ResponseCookie> marker;
-        try {
-            UUID newest = sessions.newestAccount(request, settings.csrfKey());
-            if (newest != null && !newest.toString().equals(request.getHeader(HostedSessionFilter.EXPECTED_ACCOUNT_HEADER))) {
-                return problem(HttpStatus.CONFLICT, "The signed-in account in this browser is not the one this page was opened for.",
-                        HostedSessionFilter.ACCOUNT_CHANGED_PROBLEM_TYPE, Optional.empty());
-            }
-            marker = sessions.signOutMarker(request, settings.csrfKey());
-            List<String> values = SessionCookies.sessionValues(request);
-            String token = request.getHeader(HostedSessionFilter.CSRF_HEADER);
-            if (token != null && sessions.known(values).stream().anyMatch(r -> CsrfTokens.matches(settings.csrfKey(), r.sessionId(), token))) {
-                sessions.signOut(values, SessionCookies.binder(request));
-            }
-        } catch (RuntimeException e) {
-            return logoutFailed();
-        }
-        return problem(HttpStatus.UNAUTHORIZED, "Authentication is required.", null, marker);
-    }
-
-    private static ResponseEntity<?> problem(HttpStatus status, String detail, String type, Optional<ResponseCookie> cookie) {
-        var body = GlobalExceptionHandler.problem(status, status.getReasonPhrase(), detail, null);
-        if (type != null) body.setType(URI.create(type));
-        var answer = ResponseEntity.status(status).contentType(MediaType.APPLICATION_PROBLEM_JSON).header(HttpHeaders.CACHE_CONTROL, "no-store");
-        cookie.ifPresent(c -> answer.header(HttpHeaders.SET_COOKIE, c.toString()));
-        return answer.body(body);
+    private void endCurrentSignIn(HttpServletRequest request) {
+        SessionCookies.presentedSecret(request).ifPresent(s -> sessions.signOut(SessionCookies.binderFor(settings.csrfKey(), s)));
     }
 
     private static ResponseEntity<?> logoutFailed() {
         log.warn("hosted logout failed");                        // nothing was revoked: the user can retry
-        return problem(HttpStatus.INTERNAL_SERVER_ERROR, "Sign-out could not be completed.", null, Optional.empty());
+        return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).contentType(MediaType.APPLICATION_PROBLEM_JSON).header(HttpHeaders.CACHE_CONTROL, "no-store")
+                .body(GlobalExceptionHandler.problem(HttpStatus.INTERNAL_SERVER_ERROR, HttpStatus.INTERNAL_SERVER_ERROR.getReasonPhrase(),
+                        "Sign-out could not be completed.", null));
     }
 }

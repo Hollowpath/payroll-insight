@@ -122,7 +122,7 @@ class StepUpLoginFlowIT extends IntegrationTestBase {
 
     // ---- helpers ------------------------------------------------------------------------------------------------------
 
-    record Started(String state, String nonce, String challenge, String binder, String location) {}
+    record Started(String state, String nonce, String challenge, String binder, String secret, String location) {}
 
     static Map<String, String> query(URI u) {
         Map<String, String> m = new HashMap<>();
@@ -135,17 +135,18 @@ class StepUpLoginFlowIT extends IntegrationTestBase {
 
     Started parse(HostedLoginService.Started s) {
         Map<String, String> q = query(s.authorizationUrl());
-        return new Started(q.get("state"), q.get("nonce"), q.get("code_challenge"), s.binderCookieValue(), s.authorizationUrl().toString());
+        return new Started(q.get("state"), q.get("nonce"), q.get("code_challenge"), s.binderCookieValue(), s.secretCookieValue(), s.authorizationUrl().toString());
     }
 
-    record Initiator(UUID accountId, UUID sessionId, String cookie) {}
+    record Initiator(UUID accountId, UUID sessionId, HostedTestSupport.Credential cookie) {}
 
     /** A real, live application session for the account (an ordinary sign-in), with the provider's revocation counters reset afterwards. */
     Initiator signedIn(UUID account) throws Exception {
         String subject = account.equals(accountA) ? "sub-A" : "sub-B";
-        MvcResult r = callback(ordinary("/home"), subject, now());
+        Started l = ordinary("/home");
+        MvcResult r = callback(l, subject, now());
         assertThat(issuedSession(r)).isTrue();
-        Initiator i = new Initiator(account, sessionIdOf(r), sessionCookie(r));
+        Initiator i = new Initiator(account, sessionIdOf(r), credential(l, r));
         stub.revokeHits.set(0);
         stub.revokedTokens.clear();
         return i;
@@ -156,11 +157,11 @@ class StepUpLoginFlowIT extends IntegrationTestBase {
     }
 
     Started stepUpFrom(Initiator i) {
-        return parse(service.startStepUp(i.accountId(), i.sessionId()));
+        return parse(service.startStepUp(i.accountId(), i.sessionId(), i.cookie().secret()));
     }
 
     Started ordinary(String returnPath) {
-        return parse(service.start(returnPath));
+        return parse(service.start(returnPath, null));
     }
 
     /** The callback with an ID token for {@code subject}; {@code authTime} null omits the claim. */
@@ -175,21 +176,23 @@ class StepUpLoginFlowIT extends IntegrationTestBase {
         String code = "code-" + UUID.randomUUID();
         stub.challengeByCode.put(code, l.challenge());
         return mockMvc.perform(get("/api/auth/hosted/callback").param("code", code).param("state", l.state())
-                .cookie(new Cookie(HostedAuthEndpoints.BINDER_COOKIE, l.binder()))).andReturn();
+                .cookie(new Cookie(com.portfolio.hrpayroll.hostedauth.SessionCookies.BINDER, l.binder()))).andReturn();
     }
 
     long now() { return clock.instant().getEpochSecond(); }
 
     static boolean issuedSession(MvcResult r) {
-        return HostedTestSupport.issuedSessionValue(r) != null;
+        return HostedTestSupport.issuedProof(r) != null;
     }
 
-    static String sessionCookie(MvcResult r) {
-        return java.util.Objects.requireNonNull(HostedTestSupport.issuedSessionValue(r));
+    static HostedTestSupport.Credential credential(Started l, MvcResult r) {
+        Cookie proof = java.util.Objects.requireNonNull(HostedTestSupport.issuedProof(r));
+        return new HostedTestSupport.Credential(l.secret(), proof.getName(), proof.getValue());
     }
 
     UUID sessionIdOf(MvcResult r) {
-        return sessions.resolve(sessionCookie(r), ISSUER).orElseThrow().sessionId();
+        return OWNER_JDBC.queryForObject("SELECT id FROM auth_session WHERE login_transaction_id = ?", UUID.class,
+                HostedTestSupport.transactionOf(HostedTestSupport.issuedProof(r).getName()));
     }
 
     // ---- the flow -----------------------------------------------------------------------------------------------------
@@ -306,11 +309,10 @@ class StepUpLoginFlowIT extends IntegrationTestBase {
 
     @Test
     void signingOutEndsTheTokensAtTheProvider() throws Exception {
-        MvcResult r = callback(stepUpFor(accountA), "sub-A", now());
-        String cookie = sessionCookie(r);
-        SessionStore.Resolved who = sessions.resolve(cookie, ISSUER).orElseThrow();
-        assertThat(hostedSessions.signOut(List.of(cookie), null)).isTrue();
-        assertThat(stepUp.ready(who.sessionId())).isFalse();
+        Started up = stepUpFor(accountA);
+        UUID session = sessionIdOf(callback(up, "sub-A", now()));
+        assertThat(hostedSessions.signOut(up.binder())).isTrue();
+        assertThat(stepUp.ready(session)).isFalse();
         assertThat(stub.revokedTokens).hasSize(1);
     }
 
@@ -341,13 +343,13 @@ class StepUpLoginFlowIT extends IntegrationTestBase {
     void loggingOutWhileTheAuthenticationIsOpenEndsTheStepUpAndKeepsNothing() throws Exception {
         Initiator i = signedIn(accountA);
         Started up = stepUpFrom(i);
-        assertThat(hostedSessions.signOut(List.of(i.cookie()), null)).isTrue();
+        assertThat(hostedSessions.signOut(i.cookie().binder(new byte[32]))).isTrue();
 
         MvcResult r = callback(up, "sub-A", now());
 
         assertThat(issuedSession(r)).as("no new session for a step-up whose initiating session is gone").isFalse();
         assertThat(r.getResponse().getHeader(HttpHeaders.LOCATION)).isEqualTo("/signin/error");
-        assertThat(stub.revokeHits.get()).as("what the provider issued is revoked, not kept").isEqualTo(1);
+        assertThat(stub.revokeHits.get()).as("the cancelled transaction is never exchanged, so there is nothing to revoke").isZero();
         assertThat(OWNER_JDBC.queryForObject("SELECT count(*) FROM auth_session WHERE revoked_at IS NULL", Long.class)).isZero();
     }
 
@@ -382,7 +384,7 @@ class StepUpLoginFlowIT extends IntegrationTestBase {
     @Test
     void aStepUpStartedFromAnotherAccountsSessionIsRefused() throws Exception {
         Initiator b = signedIn(accountB);
-        Started up = parse(service.startStepUp(accountA, b.sessionId()));          // account A, but B's session
+        Started up = parse(service.startStepUp(accountA, b.sessionId(), b.cookie().secret()));          // account A, but B's session
         MvcResult r = callback(up, "sub-A", now());
         assertThat(issuedSession(r)).isFalse();
         assertThat(stub.revokeHits.get()).isEqualTo(1);
@@ -413,7 +415,7 @@ class StepUpLoginFlowIT extends IntegrationTestBase {
         Initiator i = signedIn(accountA);
         Started up = stepUpFrom(i);
         // The early check has passed; the logout lands after it and before the session is issued.
-        hostedSessions.hooksForTest(() -> assertThat(hostedSessions.signOut(List.of(i.cookie()), null)).isTrue(), () -> {});
+        hostedSessions.hooksForTest(() -> assertThat(hostedSessions.signOut(i.cookie().binder(new byte[32]))).isTrue(), () -> {});
 
         MvcResult r = callback(up, "sub-A", now());
 
@@ -432,7 +434,7 @@ class StepUpLoginFlowIT extends IntegrationTestBase {
         try {
             // Inside the issuing transaction, with the initiating session locked: a concurrent logout must block until the transaction ends.
             hostedSessions.hooksForTest(() -> {}, () -> {
-                logout.set(pool.submit(() -> hostedSessions.signOut(List.of(i.cookie()), null)));
+                logout.set(pool.submit(() -> hostedSessions.signOut(i.cookie().binder(new byte[32]))));
                 assertThatThrownBy(() -> logout.get().get(700, java.util.concurrent.TimeUnit.MILLISECONDS)).isInstanceOf(java.util.concurrent.TimeoutException.class);
             });
 

@@ -38,6 +38,13 @@ function appGet(pathname) {                                              // heal
   });
 }
 
+/** The Sec-Fetch-Site the browser sent with each sign-in start, oldest first, from the proxy's own log line ("-" when it sent none). */
+async function loginFetchSites() {
+  const logs = run('docker', ['logs', NGINX], { maxBuffer: 64 * 1024 * 1024 });
+  if (logs.status !== 0) throw new Error(`docker logs ${NGINX} failed`);
+  return [...logs.stdout.matchAll(/^FETCHSITE sfs=(\S+)/gm)].map((m) => m[1]);
+}
+
 function controlCall(stubPort) {
   return (p) => new Promise((resolve, reject) => {
     http.get({ host: '127.0.0.1', port: stubPort, path: p }, (res) => {
@@ -100,7 +107,7 @@ try {
   await waitFor(async () => (await appGet('/api/auth/mode')) === 200, 'nginx -> backend /api/auth/mode', 60000);
 
   step('browser checks');
-  const { meta, results } = await runChecks({ browserPath, control: controlCall(ready.stubPort), trustedCert: TRUSTED_CERT });
+  const { meta, results } = await runChecks({ browserPath, control: controlCall(ready.stubPort), trustedCert: TRUSTED_CERT, loginFetchSites });
   const failed = results.filter((r) => !r.ok);
   writeFileSync(path.join(OUT, 'report.json'), JSON.stringify({ date: new Date().toISOString(), ...meta, results }, null, 2));
   console.log(`\n${results.length - failed.length}/${results.length} checks passed. Browser: ${meta.browser}. Report: .local/smoke/report.json`);

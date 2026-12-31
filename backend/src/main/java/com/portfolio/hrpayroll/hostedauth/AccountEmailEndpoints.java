@@ -66,20 +66,21 @@ public class AccountEmailEndpoints {
      * Starts an explicit step-up for the signed-in holder: a forced fresh authentication bound to this account and session. The browser is
      * redirected to the provider; the callback keeps the provider tokens only if the same account signs in again. This is a navigation, which
      * cannot send the expected-account header, so the page names its account in {@code account}: if that is missing or is not the signed-in
-     * account, nothing is started and the browser goes back to the email page.
+     * account, or the request did not come from the application's own page, nothing is started and the browser goes back to the email page.
      */
     @GetMapping("/account/email-change/step-up")
     public ResponseEntity<Void> stepUp(@AuthenticationPrincipal AppPrincipal caller, @RequestParam(name = "account", required = false) String account,
                                        HttpServletRequest http) {
         UUID sessionId = sessionId(http);
         if (sessionId == null) return ResponseEntity.status(HttpStatus.UNAUTHORIZED).header(HttpHeaders.CACHE_CONTROL, "no-store").build();
-        if (!caller.userId().toString().equals(account)) {
+        String secret = SessionCookies.presentedSecret(http).orElse(null);
+        if (secret == null || !HostedAuthEndpoints.sameOrigin(http) || !caller.userId().toString().equals(account)) {
             return ResponseEntity.status(HttpStatus.FOUND).header(HttpHeaders.LOCATION, HostedLoginService.STEP_UP_RETURN)
                     .header(HttpHeaders.CACHE_CONTROL, "no-store").build();
         }
-        HostedLoginService.Started started = login.startStepUp(caller.userId(), sessionId);
+        HostedLoginService.Started started = login.startStepUp(caller.userId(), sessionId, secret);
         return ResponseEntity.status(HttpStatus.FOUND).header(HttpHeaders.LOCATION, started.authorizationUrl().toString())
-                .header(HttpHeaders.SET_COOKIE, HostedAuthEndpoints.cookie(HostedAuthEndpoints.BINDER_COOKIE, started.binderCookieValue(), "Lax", java.time.Duration.ofMinutes(10)).toString())
+                .header(HttpHeaders.SET_COOKIE, SessionCookies.binder(started.binderCookieValue()).toString())
                 .header(HttpHeaders.CACHE_CONTROL, "no-store").build();
     }
 

@@ -253,11 +253,11 @@ class EmployeeInvitationIT extends IntegrationTestBase {
     @Autowired EmployeeAccessService access;
     @Autowired ObjectMapper mapper;
 
-    record Browser(String session, String csrf, String account) {}
+    record Browser(HostedTestSupport.Credential session, String csrf, String account) {}
 
     /** What the page learns at load: its account and its CSRF token, both from /me. */
-    Browser browser(String session) throws Exception {
-        JsonNode me = new ObjectMapper().readTree(mvc.perform(get("/api/auth/me").cookie(HostedTestSupport.sessionCookie(session))).andReturn().getResponse().getContentAsString());
+    Browser browser(HostedTestSupport.Credential session) throws Exception {
+        JsonNode me = new ObjectMapper().readTree(mvc.perform(get("/api/auth/me").cookie(session.cookies())).andReturn().getResponse().getContentAsString());
         return new Browser(session, me.get("csrfToken").asText(), me.get("userId").asText());
     }
 
@@ -280,13 +280,13 @@ class EmployeeInvitationIT extends IntegrationTestBase {
 
     /** The whole redirect dance for one provider subject. Returns null when the callback issues no session. */
     Browser attemptSignIn(String subject) throws Exception {
-        MvcResult start = mvc.perform(get("/api/auth/hosted/login")).andReturn();
+        MvcResult start = mvc.perform(get("/api/auth/hosted/login").header("Sec-Fetch-Site", "same-origin")).andReturn();
         Map<String, String> q = new HashMap<>();
         for (String pair : URI.create(start.getResponse().getHeader(HttpHeaders.LOCATION)).getRawQuery().split("&")) {
             String[] kv = pair.split("=", 2);
             q.put(kv[0], URLDecoder.decode(kv[1], StandardCharsets.UTF_8));
         }
-        String binder = cookieValue(start, HostedAuthEndpoints.BINDER_COOKIE);
+        String binder = cookieValue(start, com.portfolio.hrpayroll.hostedauth.SessionCookies.BINDER);
         JWTClaimsSet claims = new JWTClaimsSet.Builder().issuer(ISSUER).audience(CLIENT_ID).subject(subject).issueTime(Date.from(CLOCK.instant()))
                 .expirationTime(Date.from(CLOCK.instant().plusSeconds(300))).claim("nonce", q.get("nonce")).claim("token_use", "id")
                 .claim("auth_time", CLOCK.instant().getEpochSecond()).build();
@@ -297,8 +297,8 @@ class EmployeeInvitationIT extends IntegrationTestBase {
         String code = "code-" + UUID.randomUUID();
         STUB.challengeByCode.put(code, q.get("code_challenge"));
         MvcResult done = mvc.perform(get("/api/auth/hosted/callback").param("code", code).param("state", q.get("state"))
-                .cookie(new Cookie(HostedAuthEndpoints.BINDER_COOKIE, binder))).andReturn();
-        String session = HostedTestSupport.issuedSessionValue(done);
+                .cookie(new Cookie(com.portfolio.hrpayroll.hostedauth.SessionCookies.BINDER, binder))).andReturn();
+        HostedTestSupport.Credential session = HostedTestSupport.credential(start, done);
         return session == null ? null : browser(session);
     }
 
@@ -309,7 +309,7 @@ class EmployeeInvitationIT extends IntegrationTestBase {
     }
 
     MockHttpServletRequestBuilder as(MockHttpServletRequestBuilder b, Browser who) {
-        return who == null ? b : b.cookie(HostedTestSupport.sessionCookie(who.session())).header(HostedSessionFilter.EXPECTED_ACCOUNT_HEADER, who.account());
+        return who == null ? b : b.cookie(who.session().cookies()).header(HostedSessionFilter.EXPECTED_ACCOUNT_HEADER, who.account());
     }
 
     MockHttpServletRequestBuilder unsafe(String path, Browser who, Object body) throws Exception {
@@ -396,7 +396,7 @@ class EmployeeInvitationIT extends IntegrationTestBase {
         List<String> actions = OWNER_JDBC.queryForList("SELECT action FROM audit_event ORDER BY occurred_at, id", String.class);
         assertThat(actions).contains("IDENTITY_LINK_CREATED", "EMPLOYEE_ACCESS_INVITE_SENT", "EMPLOYEE_ACCESS_ACCEPTED");
         String audit = OWNER_JDBC.queryForObject("SELECT string_agg(summary::text, ' ') FROM audit_event", String.class);
-        for (String secret : List.of(subject, adminSub, "a@example.invalid", employee.session(), employee.csrf())) assertThat(audit).doesNotContain(secret);
+        for (String secret : List.of(subject, adminSub, "a@example.invalid", employee.session().secret(), employee.session().proof(), employee.csrf())) assertThat(audit).doesNotContain(secret);
     }
 
     @Test

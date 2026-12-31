@@ -21,25 +21,18 @@ import org.slf4j.LoggerFactory;
 public class HostedLoginService {
     private static final Logger log = LoggerFactory.getLogger(HostedLoginService.class);
 
-    public record Started(URI authorizationUrl, String binderCookieValue) {}
+    /** {@code secretCookieValue} is null for a step-up, which keeps the browser's secret. */
+    public record Started(URI authorizationUrl, String secretCookieValue, String binderCookieValue) {}
 
     public sealed interface Outcome permits SignedIn, NotAuthorized, Failed {}
-    /** Success: set the session cookie and redirect to the (validated, relative) return path. */
-    public record SignedIn(String sessionCookieValue, String returnPath) implements Outcome {}
     /**
-     * A valid identity with no active link: no session. The subject is deliberately NOT returned: the Admin finds it in the provider console.
-     * {@code abandonedStartedAt} as in {@link Failed}.
+     * Success: set the proof cookie of this transaction and redirect to the (validated, relative) return path. A step-up also names the
+     * transaction whose proof it replaces (else null).
      */
-    public record NotAuthorized(java.time.Instant abandonedStartedAt) implements Outcome {
-        public NotAuthorized() { this(null); }
-    }
-    /**
-     * {@code abandonedStartedAt} is set only when an ORDINARY sign-in's transaction was consumed and then produced no session: when it
-     * started. Null for a replay, a bad state or anything unidentified, and for a step-up (its initiating session stays).
-     */
-    public record Failed(java.time.Instant abandonedStartedAt) implements Outcome {
-        public Failed() { this(null); }
-    }
+    public record SignedIn(UUID transactionId, String proof, String returnPath, UUID replacedTransactionId) implements Outcome {}
+    /** A valid identity with no active link: no session. The subject is deliberately NOT returned: the Admin finds it in the provider console. */
+    public record NotAuthorized() implements Outcome {}
+    public record Failed() implements Outcome {}
 
     private final HostedAuthSettings settings;
     private final LoginTransactionStore transactions;
@@ -76,9 +69,15 @@ public class HostedLoginService {
     public static final String STEP_UP_RETURN = "/account/email";
     static final String STEP_UP_SCOPE = "aws.cognito.signin.user.admin";
 
-    /** An ordinary sign-in: a forced fresh authentication (prompt=login), so an existing provider session alone never signs anyone in. */
-    public Started start(String requestedReturnPath) {
-        return authorize(transactions.start(ReturnPaths.sanitize(requestedReturnPath)), false);
+    /**
+     * An ordinary sign-in: a forced fresh authentication (prompt=login), so an existing provider session alone never signs anyone in. It first
+     * ends the browser's current sign-in (if {@code previousSecret} is not null), then gives the browser a new secret.
+     */
+    public Started start(String requestedReturnPath, String previousSecret) {
+        if (previousSecret != null) sessions.signOut(SessionCookies.binderFor(settings.csrfKey(), previousSecret));
+        String secret = OpaqueValue.generate();
+        String binder = SessionCookies.binderFor(settings.csrfKey(), secret);
+        return authorize(transactions.start(ReturnPaths.sanitize(requestedReturnPath), binder), secret, false);
     }
 
     /**
@@ -86,17 +85,18 @@ public class HostedLoginService {
      * address with their own token. Like every sign-in it forces a fresh authentication; the callback accepts it only if the same account signs in
      * again (see {@link IdTokenValidator} for the auth_time rule).
      */
-    public Started startStepUp(UUID accountId, UUID sessionId) {
-        return authorize(transactions.startStepUp(STEP_UP_RETURN, accountId, sessionId), true);
+    public Started startStepUp(UUID accountId, UUID sessionId, String secret) {
+        String binder = SessionCookies.binderFor(settings.csrfKey(), secret);
+        return authorize(transactions.startStepUp(STEP_UP_RETURN, accountId, sessionId, binder), null, true);
     }
 
-    private Started authorize(LoginTransactionStore.Started tx, boolean stepUp) {
+    private Started authorize(LoginTransactionStore.Started tx, String secret, boolean stepUp) {
         String challenge = Base64.getUrlEncoder().withoutPadding().encodeToString(sha256(verifier(tx.id()).getBytes(StandardCharsets.US_ASCII)));
         String url = settings.authorizeEndpoint() + (settings.authorizeEndpoint().getQuery() == null ? "?" : "&")
                 + "response_type=code&scope=openid" + (stepUp ? "%20" + STEP_UP_SCOPE : "") + "&client_id=" + enc(settings.clientId()) + "&redirect_uri=" + enc(settings.redirectUri().toString())
                 + "&state=" + enc(tx.rawState()) + "&nonce=" + enc(tx.nonce()) + "&code_challenge=" + enc(challenge) + "&code_challenge_method=S256"
                 + "&prompt=login";
-        return new Started(URI.create(url), tx.rawBinder());
+        return new Started(URI.create(url), secret, tx.rawBinder());
     }
 
     /**
@@ -111,24 +111,15 @@ public class HostedLoginService {
         // 2. Atomic, one-time consume, committed before any provider call. A provider error burns the transaction, then fails.
         Optional<LoginTransactionStore.Consumed> tx = transactions.consume(state.get(0), binder.get(0));
         if (tx.isEmpty()) return fail("transaction");
-        LoginTransactionStore.Consumed consumed = tx.get();
-        Outcome outcome;
         try {
-            outcome = providerErrorSeen ? fail("provider-error") : exchange(consumed, code.get(0));
+            return providerErrorSeen ? fail("provider-error") : exchange(tx.get(), code.get(0), binder.get(0));
         } catch (RuntimeException e) {
             log.warn("hosted login callback failed");               // no exception object: its message could echo input
-            outcome = new Failed();
+            return new Failed();
         }
-        if (consumed.stepUp() || outcome instanceof SignedIn) return outcome;
-        return outcome instanceof NotAuthorized ? new NotAuthorized(consumed.startedAt()) : new Failed(consumed.startedAt());
     }
 
-    /** The marker cookie for an abandoned sign-in (see {@link SessionCookies}). */
-    org.springframework.http.ResponseCookie marker(java.time.Instant startedAt) {
-        return SessionCookies.marker(settings.csrfKey(), startedAt);
-    }
-
-    private Outcome exchange(LoginTransactionStore.Consumed tx, String code) {
+    private Outcome exchange(LoginTransactionStore.Consumed tx, String code, String binder) {
         // 3. Bounded exchange with the client secret and the derived PKCE verifier. The ID token is validated; a refresh token, if
         //    any, is held in memory only and revoked (best effort) once the outcome is decided; the access token is dropped.
         ProviderTokenClient.ProviderTokens tokens;
@@ -139,7 +130,7 @@ public class HostedLoginService {
         }
         boolean[] retained = new boolean[1];
         try {
-            return complete(tx, tokens, retained);
+            return complete(tx, binder, tokens, retained);
         } finally {
             // After the session decision, so it can never delay or block issuance. Revoking a refresh token also ends the access tokens issued from it,
             // so a step-up's pair is NOT revoked here: StepUpTokens revokes it when the confirmation is done, expires or the session ends.
@@ -147,7 +138,7 @@ public class HostedLoginService {
         }
     }
 
-    private Outcome complete(LoginTransactionStore.Consumed tx, ProviderTokenClient.ProviderTokens tokens, boolean[] retained) {
+    private Outcome complete(LoginTransactionStore.Consumed tx, String binder, ProviderTokenClient.ProviderTokens tokens, boolean[] retained) {
         // 4. Validate the ID token (signature from the configured provider's keys, issuer, audience, expiry, nonce, type) ...
         String subject;
         try {
@@ -173,7 +164,8 @@ public class HostedLoginService {
         Optional<HostedSessions.Issued> issued;
         try {
             // session + SIGN_IN audit in one transaction; a step-up also re-checks (and locks) its initiating session in that same transaction
-            issued = tx.stepUp() ? sessions.signInStepUp(tx.id(), link.get(), tx.stepUpSessionId(), tx.stepUpAccountId()) : sessions.signIn(tx.id(), link.get());
+            issued = tx.stepUp() ? sessions.signInStepUp(tx.id(), link.get(), binder, tx.stepUpSessionId(), tx.stepUpAccountId())
+                    : sessions.signIn(tx.id(), link.get(), binder);
         } catch (RuntimeException e) {
             return fail("session-guard");
         }
@@ -184,7 +176,7 @@ public class HostedLoginService {
             retained[0] = true;
         }
         log.info("hosted login: session issued");
-        return new SignedIn(issued.get().cookieValue(), path);
+        return new SignedIn(tx.id(), issued.get().proof(), path, issued.get().replacedTransactionId());
     }
 
     /** The provider-issued refresh token is never used by the app, so it is revoked; a failure is logged without detail and ignored. */

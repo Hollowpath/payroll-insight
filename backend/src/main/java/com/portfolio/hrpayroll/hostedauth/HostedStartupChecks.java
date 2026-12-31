@@ -23,6 +23,7 @@ import org.springframework.stereotype.Component;
  *
  * <ul>
  *   <li>{@code HOSTED_TABLES_MISSING}: the three hosted tables are not there (migration V15 not applied to this database).</li>
+ *   <li>{@code HOSTED_SCHEMA_OUTDATED}: the tables are there but lack a column this version needs (migration V28 not applied).</li>
  *   <li>{@code LOCAL_USE_EVIDENCE}: the database has run local mode ({@link LocalUseEvidence}); a hosted deployment needs a dedicated one.</li>
  *   <li>{@code AUTH_MODE}: there is not exactly one {@link AuthMode} bean, or it is not HOSTED.</li>
  *   <li>{@code LOCAL_COMPONENT_PRESENT}: a local sign-in, token or seeding component exists in the context.</li>
@@ -39,12 +40,13 @@ class HostedStartupChecks implements SmartInitializingSingleton {
             "com.portfolio.hrpayroll.security.SecurityConfig");
 
     /** What was found in the running context and database. */
-    record Facts(boolean serverMode, boolean tablesPresent, boolean localUseEvidence, int authModeBeans, AuthMode authMode, boolean localComponentPresent,
+    record Facts(boolean serverMode, boolean tablesPresent, boolean schemaCurrent, boolean localUseEvidence, int authModeBeans, AuthMode authMode, boolean localComponentPresent,
                  boolean linkMappingPresent, int securityChains, boolean chainHasSessionFilter) {}
 
     static List<String> failures(Facts f) {
         List<String> out = new ArrayList<>();
         if (!f.tablesPresent()) out.add("HOSTED_TABLES_MISSING");
+        else if (!f.schemaCurrent()) out.add("HOSTED_SCHEMA_OUTDATED");
         if (f.localUseEvidence()) out.add("LOCAL_USE_EVIDENCE");
         if (f.authModeBeans() != 1 || f.authMode() != AuthMode.HOSTED) out.add("AUTH_MODE");
         if (f.localComponentPresent()) out.add("LOCAL_COMPONENT_PRESENT");
@@ -77,6 +79,8 @@ class HostedStartupChecks implements SmartInitializingSingleton {
     private Facts gather() {
         boolean server = !environment.acceptsProfiles(Profiles.of("operator"));
         boolean tables = TABLES.stream().allMatch(t -> Boolean.TRUE.equals(jdbc.queryForObject("SELECT to_regclass(?) IS NOT NULL", Boolean.class, t)));
+        boolean current = tables && Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS (SELECT 1 FROM information_schema.columns "
+                + "WHERE table_schema = current_schema() AND table_name = 'auth_login_transaction' AND column_name = 'cancelled_at')", Boolean.class));
         // The local-use query reads user_identity and audit_event, which exist in every schema; run it only when the hosted tables are
         // there so a missing migration is reported as that, not as a database error.
         boolean evidence = tables && LocalUseEvidence.present(jdbc);
@@ -86,7 +90,7 @@ class HostedStartupChecks implements SmartInitializingSingleton {
                 && (!server || context.getBeanNamesForType(EmployeeIdentityLinks.class).length == 1);
         Map<String, SecurityFilterChain> chains = server ? context.getBeansOfType(SecurityFilterChain.class) : Map.of();
         boolean sessionFilter = chains.size() == 1 && chains.values().iterator().next().getFilters().stream().anyMatch(HostedSessionFilter.class::isInstance);
-        return new Facts(server, tables, evidence, modes.size(), mode, localComponentPresent(), linkMapping, chains.size(), sessionFilter);
+        return new Facts(server, tables, current, evidence, modes.size(), mode, localComponentPresent(), linkMapping, chains.size(), sessionFilter);
     }
 
     private boolean localComponentPresent() {

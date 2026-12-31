@@ -2,9 +2,11 @@ package com.portfolio.hrpayroll;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import com.portfolio.hrpayroll.hostedauth.HostedAuthEndpoints;
 import com.portfolio.hrpayroll.hostedauth.HostedEndpointPolicy;
+import com.portfolio.hrpayroll.hostedauth.HostedSessions;
+import com.portfolio.hrpayroll.hostedauth.LoginTransactionStore;
 import com.portfolio.hrpayroll.hostedauth.OpaqueValue;
+import com.portfolio.hrpayroll.hostedauth.SessionCookies;
 import jakarta.servlet.http.Cookie;
 import java.net.URI;
 import java.security.SecureRandom;
@@ -37,36 +39,60 @@ final class HostedTestSupport {
 
     private HostedTestSupport() {}
 
-    /** A test browser's name for a session value: the server ranks by value, so any name of the family works; this one is stable. */
-    static String cookieName(String value) {
-        return HostedAuthEndpoints.SESSION_COOKIE_PREFIX + OpaqueValue.hash(value).substring(0, 16);
+    /** What a signed-in browser holds: the sign-in secret and the proof of one transaction. */
+    record Credential(String secret, String proofName, String proof) {
+        Cookie[] cookies() {
+            return new Cookie[] {new Cookie(SessionCookies.SECRET, secret), new Cookie(proofName, proof)};
+        }
+
+        /** As a Cookie request header. */
+        String header() {
+            return SessionCookies.SECRET + "=" + secret + "; " + proofName + "=" + proof;
+        }
+
+        String binder(byte[] csrfKey) {
+            return SessionCookies.binderFor(csrfKey, secret);
+        }
     }
 
-    static Cookie sessionCookie(String value) {
-        return new Cookie(cookieName(value), value);
+    /** The value this answer set under this name, or null (also when it only expired it). */
+    static String cookieValue(MvcResult r, String name) {
+        return r.getResponse().getHeaders(HttpHeaders.SET_COOKIE).stream().filter(c -> c.startsWith(name + "="))
+                .map(c -> c.substring(name.length() + 1, c.indexOf(';'))).filter(v -> !v.isEmpty()).findFirst().orElse(null);
     }
 
-    private static String setCookieValue(MvcResult r, boolean marker) {
-        return r.getResponse().getHeaders(HttpHeaders.SET_COOKIE).stream().filter(c -> c.startsWith(HostedAuthEndpoints.SESSION_COOKIE_PREFIX))
-                .map(c -> c.substring(c.indexOf('=') + 1, c.indexOf(';'))).filter(v -> !v.isEmpty() && v.startsWith("m1.") == marker).findFirst().orElse(null);
+    /** The proof cookie this answer issued, or null. */
+    static Cookie issuedProof(MvcResult r) {
+        return r.getResponse().getHeaders(HttpHeaders.SET_COOKIE).stream().filter(c -> c.startsWith(SessionCookies.PROOF_PREFIX))
+                .map(c -> new Cookie(c.substring(0, c.indexOf('=')), c.substring(c.indexOf('=') + 1, c.indexOf(';'))))
+                .filter(c -> !c.getValue().isEmpty()).findFirst().orElse(null);
     }
 
-    /** The session value this answer issued, or null. */
-    static String issuedSessionValue(MvcResult r) {
-        return setCookieValue(r, false);
+    /** The browser after a start and a successful callback, or null if the callback issued nothing. */
+    static Credential credential(MvcResult start, MvcResult callback) {
+        Cookie proof = issuedProof(callback);
+        return proof == null ? null : new Credential(cookieValue(start, SessionCookies.SECRET), proof.getName(), proof.getValue());
     }
 
-    /** The marker value this answer set, or null. */
-    static String markerValue(MvcResult r) {
-        return setCookieValue(r, true);
+    /** A session made through the real transaction consume and the audited, atomic sign-in, without HTTP. */
+    static Credential signIn(LoginTransactionStore transactions, HostedSessions sessions, byte[] csrfKey, UUID link) {
+        String secret = OpaqueValue.generate();
+        String binder = SessionCookies.binderFor(csrfKey, secret);
+        LoginTransactionStore.Started s = transactions.start("/home", binder);
+        UUID tx = transactions.consume(s.rawState(), binder).orElseThrow().id();
+        return new Credential(secret, SessionCookies.proofName(tx), sessions.signIn(tx, link, binder).orElseThrow().proof());
     }
 
-    /** Asserts that the answer's only cookie is one marker (which authenticates nothing and deletes nothing). */
-    static void assertOnlyAMarker(MvcResult r) {
-        List<String> cookies = r.getResponse().getHeaders(HttpHeaders.SET_COOKIE);
-        assertThat(cookies).hasSize(1);
-        assertThat(cookies.get(0)).startsWith(HostedAuthEndpoints.SESSION_COOKIE_PREFIX).contains("=m1.").contains("Max-Age=28800")
-                .contains("Secure").contains("HttpOnly").contains("SameSite=Strict");
+    /** The login transaction a proof cookie belongs to. */
+    static UUID transactionOf(String proofName) {
+        String hex = proofName.substring(SessionCookies.PROOF_PREFIX.length());
+        return UUID.fromString(hex.replaceFirst("(.{8})(.{4})(.{4})(.{4})(.{12})", "$1-$2-$3-$4-$5"));
+    }
+
+    /** Asserts that the answer only expires proofs, and in particular never touches the secret or the binder. */
+    static void assertOnlyExpiresProofs(MvcResult r) {
+        assertThat(r.getResponse().getHeaders(HttpHeaders.SET_COOKIE)).allSatisfy(c ->
+                assertThat(c).startsWith(SessionCookies.PROOF_PREFIX).contains("=;").contains("Max-Age=0"));
     }
 
     static String randomKey() {

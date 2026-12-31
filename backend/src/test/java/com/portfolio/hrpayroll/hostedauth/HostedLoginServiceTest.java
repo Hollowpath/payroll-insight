@@ -3,6 +3,7 @@ package com.portfolio.hrpayroll.hostedauth;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
@@ -27,36 +28,39 @@ class HostedLoginServiceTest {
 
     @Test
     void anOrdinarySignInForcesAFreshAuthenticationAndAsksOnlyForOpenid() {
-        when(transactions.start(any())).thenReturn(transaction());
-        String url = service.start("/home").authorizationUrl().toString();
+        when(transactions.start(any(), any())).thenReturn(transaction());
+        String url = service.start("/home", null).authorizationUrl().toString();
         assertThat(url).contains("&prompt=login").contains("scope=openid&").doesNotContain("aws.cognito.signin.user.admin");
         assertThat(url.split("prompt=")).hasSize(2);
     }
 
     @Test
     void aStepUpForcesAFreshAuthenticationAndKeepsItsExtraScope() {
-        when(transactions.startStepUp(any(), any(), any())).thenReturn(transaction());
-        String url = service.startStepUp(UUID.randomUUID(), UUID.randomUUID()).authorizationUrl().toString();
+        when(transactions.startStepUp(any(), any(), any(), any())).thenReturn(transaction());
+        String url = service.startStepUp(UUID.randomUUID(), UUID.randomUUID(), "secret").authorizationUrl().toString();
         assertThat(url).contains("&prompt=login").contains("scope=openid%20aws.cognito.signin.user.admin&");
         assertThat(url.split("prompt=")).hasSize(2);
     }
 
     @Test
-    void onlyAConsumedOrdinarySignInThatFailedReportsWhenItStarted() throws Exception {
-        Instant startedAt = Instant.parse("2026-12-01T10:00:00Z");
-        assertThat(service.callback(List.of("code"), List.of("state"), false, List.of("binder")))
-                .as("nothing consumed: a replay or a bad state").isEqualTo(new HostedLoginService.Failed());
-        assertThat(service.callback(List.of(), List.of(), false, List.of("binder"))).isEqualTo(new HostedLoginService.Failed());
+    void anOrdinaryStartEndsThePresentedSignInAndGivesANewSecretWithItsDerivedBinder() {
+        when(transactions.start(any(), any())).thenReturn(transaction());
+        HostedLoginService.Started first = service.start("/home", null);
+        verifyNoInteractions(sessions);
+        HostedLoginService.Started second = service.start("/home", "old-secret");
+        verify(sessions).signOut(SessionCookies.binderFor(IdTokenValidatorTest.SETTINGS.csrfKey(), "old-secret"));
+        assertThat(second.secretCookieValue()).hasSize(43).isNotEqualTo(first.secretCookieValue());
+        verify(transactions).start("/home", SessionCookies.binderFor(IdTokenValidatorTest.SETTINGS.csrfKey(), second.secretCookieValue()));
+    }
 
-        LoginTransactionStore.Consumed ordinary = new LoginTransactionStore.Consumed(UUID.randomUUID(), "n-1", "/home", null, null, startedAt);
-        when(transactions.consume("state", "binder")).thenReturn(Optional.of(ordinary));
-        assertThat(service.callback(List.of(), List.of("state"), true, List.of("binder"))).isEqualTo(new HostedLoginService.Failed(startedAt));
-        when(provider.exchange(any(), any())).thenThrow(new IllegalStateException("unexpected"));
-        assertThat(service.callback(List.of("code"), List.of("state"), false, List.of("binder"))).isEqualTo(new HostedLoginService.Failed(startedAt));
-
-        LoginTransactionStore.Consumed stepUp = new LoginTransactionStore.Consumed(UUID.randomUUID(), "n-1", "/home", UUID.randomUUID(), UUID.randomUUID(), startedAt);
-        when(transactions.consume("state", "binder")).thenReturn(Optional.of(stepUp));
-        assertThat(service.callback(List.of(), List.of("state"), true, List.of("binder"))).isEqualTo(new HostedLoginService.Failed());
+    @Test
+    void aStepUpKeepsTheSecretAndDerivesItsBinderFromIt() {
+        when(transactions.startStepUp(any(), any(), any(), any())).thenReturn(transaction());
+        UUID account = UUID.randomUUID();
+        UUID session = UUID.randomUUID();
+        assertThat(service.startStepUp(account, session, "secret").secretCookieValue()).isNull();
+        verify(transactions).startStepUp("/account/email", account, session, SessionCookies.binderFor(IdTokenValidatorTest.SETTINGS.csrfKey(), "secret"));
+        verifyNoInteractions(sessions);
     }
 
     @Test
@@ -79,7 +83,7 @@ class HostedLoginServiceTest {
         when(provider.exchange(any(), any())).thenReturn(new ProviderTokenClient.ProviderTokens("id-token", null, null));
         when(validator.validate("id-token", "n-1", startedAt)).thenThrow(new IdTokenValidator.InvalidIdTokenException());
         assertThat(service.callback(List.of("code"), List.of("state"), false, List.of("binder"))).isInstanceOf(HostedLoginService.Failed.class);
-        org.mockito.Mockito.verify(validator).validate("id-token", "n-1", startedAt);
+        verify(validator).validate("id-token", "n-1", startedAt);
         verifyNoInteractions(sessions, links);
     }
 }

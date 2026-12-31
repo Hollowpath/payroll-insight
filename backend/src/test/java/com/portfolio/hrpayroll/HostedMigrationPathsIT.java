@@ -215,4 +215,92 @@ class HostedMigrationPathsIT {
         assertThat(h4.queryForObject("SELECT confirm_started_at IS NOT NULL FROM account_email_change", Boolean.class)).as("lease kept for reconcile").isTrue();
         assertThatThrownBy(() -> h4.update("UPDATE account_email_change SET confirm_attempt = NULL")).hasMessageContaining("ck_email_change_attempt");
     }
+
+    static String hex() {
+        return (java.util.UUID.randomUUID().toString() + java.util.UUID.randomUUID()).replace("-", "").substring(0, 64);
+    }
+
+    /**
+     * V28 (cancelled_at): pending sign-ins survive the upgrade unchanged; live sessions are revoked, so an older version refuses them after a
+     * rollback; the statements an older application version runs still
+     * work (a rollback needs no down-migration) and cannot use a sign-in this version cancelled; the guard allows cancelled_at to be set once and
+     * loosens nothing else.
+     */
+    @Test
+    void theCancellationMigrationKeepsPendingSignInsAndOlderStatementsAndCannotBeUndone() {
+        createDatabase("v28", null);
+        JdbcTemplate owner = admin("v28");
+        runProvisioning(owner, "/db/provisioning/runtime_role.sql", "app.runtime_role_password", RUNTIME_PW);
+        migrate("v28", PG.getUsername(), PG.getPassword(), "27");
+        JdbcTemplate app = new JdbcTemplate(ds("v28", "hrpayroll_app", RUNTIME_PW));
+
+        java.util.UUID account = java.util.UUID.randomUUID();
+        java.util.UUID link = java.util.UUID.randomUUID();
+        java.time.OffsetDateTime now = java.time.OffsetDateTime.parse("2026-12-20T10:00:00Z");
+        owner.update("INSERT INTO user_identity (id, email, password_hash, role, employee_id, display_name, active, created_at) VALUES (?, 'admin@example.invalid', NULL, 'ADMIN', NULL, 'Test Admin', true, ?)", account, now.minusDays(30));
+        owner.update("INSERT INTO identity_link (id, user_identity_id, issuer, subject, status, created_at) VALUES (?, ?, 'https://idp.example.invalid/pool-1', 'synthetic-subject', 'ACTIVE', ?)", link, account, now.minusDays(30));
+        // The older version's insert, consume and issue statements.
+        String start = "INSERT INTO auth_login_transaction (id, state_hash, binder_hash, nonce, return_path, created_at, expires_at, step_up_account_id, step_up_session_id) "
+                + "VALUES (?, ?, ?, 'nonce-nonce-nonce-1', '/', ?, ?, ?, ?)";
+        String consume = "UPDATE auth_login_transaction SET consumed_at = ? WHERE id = ? AND consumed_at IS NULL AND expires_at > ?";
+        String issue = "INSERT INTO auth_session (id, token_hash, user_identity_id, identity_link_id, login_transaction_id, created_at, expires_at, last_seen_at) "
+                + "VALUES (?, ?, ?, ?, ?, ?, ?, ?)";
+        java.util.UUID unconsumed = java.util.UUID.randomUUID();
+        java.util.UUID exchanging = java.util.UUID.randomUUID();
+        java.util.UUID signedIn = java.util.UUID.randomUUID();
+        for (java.util.UUID tx : List.of(unconsumed, exchanging, signedIn)) app.update(start, tx, hex(), hex(), now, now.plusMinutes(10), null, null);
+        for (java.util.UUID tx : List.of(exchanging, signedIn)) assertThat(app.update(consume, now, tx, now)).isEqualTo(1);
+        String sessionHash = hex();
+        app.update(issue, java.util.UUID.randomUUID(), sessionHash, account, link, signedIn, now, now.plusHours(8), now);
+        // The older version's per-request lookup.
+        String resolve = "SELECT count(*) FROM auth_session s JOIN identity_link l ON l.id = s.identity_link_id AND l.user_identity_id = s.user_identity_id "
+                + "JOIN user_identity u ON u.id = s.user_identity_id WHERE s.token_hash = ? AND s.revoked_at IS NULL AND s.expires_at > ? AND s.last_seen_at > ? "
+                + "AND l.status = 'ACTIVE' AND l.issuer = 'https://idp.example.invalid/pool-1' AND u.active "
+                + "AND NOT EXISTS (SELECT 1 FROM account_suspension sp WHERE sp.user_identity_id = u.id AND sp.reinstated_at IS NULL)";
+        assertThat(app.queryForObject(resolve, Long.class, sessionHash, now, now.minusMinutes(30))).isEqualTo(1);
+        String transactionColumns = "SELECT (id, state_hash, binder_hash, nonce, return_path, created_at, expires_at, consumed_at, step_up_account_id, "
+                + "step_up_session_id)::text FROM auth_login_transaction ORDER BY id";
+        String sessionColumns = "SELECT (id, token_hash, user_identity_id, identity_link_id, login_transaction_id, created_at, expires_at, last_seen_at)::text "
+                + "FROM auth_session ORDER BY id";
+        List<String> transactionsBefore = owner.queryForList(transactionColumns, String.class);
+        List<String> sessionsBefore = owner.queryForList(sessionColumns, String.class);
+
+        migrate("v28", PG.getUsername(), PG.getPassword(), "28");
+
+        assertThat(owner.queryForList(transactionColumns, String.class)).isEqualTo(transactionsBefore);
+        assertThat(owner.queryForList(sessionColumns, String.class)).isEqualTo(sessionsBefore);
+        assertThat(owner.queryForObject("SELECT count(*) FROM auth_login_transaction WHERE cancelled_at IS NOT NULL", Long.class)).isZero();
+        assertThat(owner.queryForList("SELECT revoked_reason FROM auth_session", String.class)).containsExactly("OPERATOR");
+        assertThat(app.queryForObject(resolve, Long.class, sessionHash, now, now.minusMinutes(30))).as("older code after a rollback").isZero();
+
+        // Older statements still work on the new schema, including for a sign-in that was pending during the upgrade.
+        assertThat(app.update(consume, now, unconsumed, now)).isEqualTo(1);
+        app.update(issue, java.util.UUID.randomUUID(), hex(), account, link, exchanging, now.plusSeconds(1), now.plusHours(8), now.plusSeconds(1));
+        java.util.UUID later = java.util.UUID.randomUUID();
+        app.update(start, later, hex(), hex(), now, now.plusMinutes(10), null, null);
+
+        // Cancelling: once, on consumed and unconsumed rows alike; an unconsumed one is consumed with it, so older code cannot use it.
+        String cancel = "UPDATE auth_login_transaction SET cancelled_at = ?, consumed_at = COALESCE(consumed_at, ?) WHERE id = ? AND cancelled_at IS NULL";
+        for (java.util.UUID tx : List.of(later, signedIn)) {
+            assertThat(app.queryForList("SELECT id FROM auth_login_transaction WHERE id = ? FOR UPDATE", java.util.UUID.class, tx)).containsExactly(tx);
+        }
+        assertThat(app.update(cancel, now.plusSeconds(2), now.plusSeconds(2), later)).isEqualTo(1);
+        assertThat(app.update(cancel, now.plusSeconds(2), now.plusSeconds(2), signedIn)).isEqualTo(1);
+        assertThat(app.update(consume, now, later, now)).as("older code after a rollback").isZero();
+
+        for (java.util.UUID tx : List.of(later, signedIn)) {
+            for (String change : List.of("cancelled_at = NULL", "cancelled_at = cancelled_at + interval '1 second'")) {
+                assertThatThrownBy(() -> app.update("UPDATE auth_login_transaction SET " + change + " WHERE id = ?", tx)).rootCause().hasMessageContaining("stays cancelled");
+            }
+        }
+        for (String change : List.of("consumed_at = NULL", "consumed_at = consumed_at + interval '1 second'", "return_path = '/x'", "consumed_at = consumed_at")) {
+            assertThatThrownBy(() -> owner.update("UPDATE auth_login_transaction SET " + change + " WHERE id = ?", exchanging))
+                    .as(change).rootCause().hasMessageContaining("consumed login transaction is immutable");
+        }
+        assertThatThrownBy(() -> owner.update("UPDATE auth_login_transaction SET cancelled_at = ?, return_path = '/x' WHERE id = ?", now.plusSeconds(3), exchanging))
+                .rootCause().hasMessageContaining("immutable");
+        assertThatThrownBy(() -> app.update("UPDATE auth_login_transaction SET cancelled_at = ? WHERE id = ?", now.minusSeconds(1), exchanging))
+                .rootCause().hasMessageContaining("ck_login_tx_cancelled");
+        assertThatThrownBy(() -> app.update("UPDATE auth_login_transaction SET return_path = '/x' WHERE id = ?", exchanging)).rootCause().hasMessageContaining("permission denied");
+    }
 }

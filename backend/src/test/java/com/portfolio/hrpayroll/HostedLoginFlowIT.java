@@ -21,6 +21,7 @@ import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.jwt.PlainJWT;
 import com.nimbusds.jwt.SignedJWT;
 import com.portfolio.hrpayroll.hostedauth.HostedAuthEndpoints;
+import com.portfolio.hrpayroll.hostedauth.SessionCookies;
 import com.portfolio.hrpayroll.audit.AuditService;
 import com.portfolio.hrpayroll.hostedauth.HostedAuthSettings;
 import com.portfolio.hrpayroll.hostedauth.HostedSessions;
@@ -154,12 +155,12 @@ class HostedLoginFlowIT extends IntegrationTestBase {
     record Login(String state, String nonce, String challenge, String binder, String location) {}
 
     Login begin(String returnPath) throws Exception {
-        MvcResult r = mockMvc.perform(returnPath == null ? get("/api/auth/hosted/login") : get("/api/auth/hosted/login").param("return_path", returnPath)).andReturn();
+        var request = get("/api/auth/hosted/login").header("Sec-Fetch-Site", "same-origin");
+        MvcResult r = mockMvc.perform(returnPath == null ? request : request.param("return_path", returnPath)).andReturn();
         assertThat(r.getResponse().getStatus()).isEqualTo(302);
         String location = r.getResponse().getHeader(HttpHeaders.LOCATION);
         Map<String, String> q = query(URI.create(location));
-        String setCookie = r.getResponse().getHeaders(HttpHeaders.SET_COOKIE).get(0);
-        String binder = setCookie.substring(setCookie.indexOf('=') + 1, setCookie.indexOf(';'));
+        String binder = HostedTestSupport.cookieValue(r, SessionCookies.BINDER);
         assertThat(q.get("prompt")).as("every sign-in forces a fresh authentication").isEqualTo("login");
         return new Login(q.get("state"), q.get("nonce"), q.get("code_challenge"), binder, location);
     }
@@ -198,7 +199,7 @@ class HostedLoginFlowIT extends IntegrationTestBase {
         var req = get("/api/auth/hosted/callback");
         if (code != null) req.param("code", code);
         if (state != null) req.param("state", state);
-        if (binder != null) req.cookie(new Cookie(HostedAuthEndpoints.BINDER_COOKIE, binder));
+        if (binder != null) req.cookie(new Cookie(SessionCookies.BINDER, binder));
         return mockMvc.perform(req).andReturn();
     }
 
@@ -215,11 +216,12 @@ class HostedLoginFlowIT extends IntegrationTestBase {
     }
 
     static boolean issuedSession(MvcResult r) {
-        return HostedTestSupport.issuedSessionValue(r) != null;
+        return HostedTestSupport.issuedProof(r) != null;
     }
 
-    static String sessionCookie(MvcResult r) {
-        return java.util.Objects.requireNonNull(HostedTestSupport.issuedSessionValue(r));
+    /** The proof value the answer issued. */
+    static String proofOf(MvcResult r) {
+        return java.util.Objects.requireNonNull(HostedTestSupport.issuedProof(r)).getValue();
     }
 
     long sessionRows() {
@@ -230,8 +232,8 @@ class HostedLoginFlowIT extends IntegrationTestBase {
         assertThat(r.getResponse().getStatus()).isEqualTo(302);
         assertThat(r.getResponse().getHeader(HttpHeaders.LOCATION)).isEqualTo("/signin/error");
         assertThat(issuedSession(r)).isFalse();
-        assertThat(r.getResponse().getHeaders(HttpHeaders.SET_COOKIE)).as("at most a marker, which authenticates nothing")
-                .allSatisfy(c -> assertThat(c).contains("=m1."));
+        assertThat(r.getResponse().getHeaders(HttpHeaders.SET_COOKIE)).as("a failure writes no cookie")
+                .isEmpty();
         assertThat(sessionRows()).isZero();
     }
 
@@ -259,16 +261,16 @@ class HostedLoginFlowIT extends IntegrationTestBase {
         assertThat(r.getResponse().getHeader(HttpHeaders.LOCATION)).isEqualTo("/payroll/runs?month=2026-11");
         assertThat(r.getResponse().getHeader(HttpHeaders.CACHE_CONTROL)).isEqualTo("no-store");
         List<String> cookies = r.getResponse().getHeaders(HttpHeaders.SET_COOKIE);
-        String session = cookies.stream().filter(c -> c.startsWith(HostedAuthEndpoints.SESSION_COOKIE_PREFIX)).findFirst().orElseThrow();
-        assertThat(session.substring(0, session.indexOf('='))).matches("__Host-hrp_session_[A-Za-z0-9_-]{16}");
+        String session = cookies.stream().filter(c -> c.startsWith(SessionCookies.PROOF_PREFIX)).findFirst().orElseThrow();
+        assertThat(session.substring(0, session.indexOf('='))).matches("__Host-hrp_p_[0-9a-f]{32}");
         assertThat(session).contains("Secure").contains("HttpOnly").contains("SameSite=Strict").contains("Path=/").contains("Max-Age=28800").doesNotContain("Domain");
-        assertThat(cookies).as("one session cookie; the binder is not touched and no CSRF cookie is set").hasSize(1).noneMatch(c -> c.startsWith("__Host-hrp_tx="));
+        assertThat(cookies).as("one proof cookie; the secret and binder are not touched and no CSRF cookie is set").hasSize(1).noneMatch(c -> c.startsWith("__Host-hrp_tx="));
         // One exchange, with the client secret and a verifier that matches the challenge sent at the start.
         assertThat(stub.exchanges.get()).isEqualTo(1);
         assertThat(stub.badClientAuth.get()).isZero();
         assertThat(stub.badVerifier.get()).isZero();
         // The cookie authenticates through the session lookup, with the role from the database.
-        SessionStore.Resolved resolved = sessions.resolve(sessionCookie(r), ISSUER).orElseThrow();
+        SessionStore.Resolved resolved = sessions.resolve(l.binder(), proofOf(r), ISSUER).orElseThrow();
         assertThat(resolved.userIdentityId()).isEqualTo(accountA);
         assertThat(resolved.role().name()).isEqualTo("EMPLOYEE");
         assertThat(sessionRows()).isEqualTo(1);
@@ -284,8 +286,8 @@ class HostedLoginFlowIT extends IntegrationTestBase {
         String refreshRaw = stub.refreshToken;
         String code = newCode(l);
         MvcResult r = callback(l, code, l.state(), l.binder());
-        String session = sessionCookie(r);
-        assertThat(sessions.resolve(session, ISSUER)).isPresent();
+        String session = proofOf(r);
+        assertThat(sessions.resolve(l.binder(), session, ISSUER)).isPresent();
         // A failing callback too, so the failure paths are covered by the same scan.
         Login l2 = begin(null);
         stub.idToken = () -> "not-a-jwt";
@@ -330,8 +332,8 @@ class HostedLoginFlowIT extends IntegrationTestBase {
         links.create(accountA, ISSUER, "sub-A", null);
         Login l = loginIssuing("sub-A", null);
         String code = newCode(l);
-        String session = sessionCookie(callback(l, code, l.state(), l.binder()));
-        assertThat(sessions.revoke(session, "LOGOUT")).isTrue();
+        String session = proofOf(callback(l, code, l.state(), l.binder()));
+        assertThat(sessions.revoke(l.binder(), session, "LOGOUT")).isTrue();
 
         // The browser still holds the binder. Neither the same code nor a fresh one for the same transaction works.
         for (String again : List.of(code, newCode(l))) {
@@ -341,7 +343,7 @@ class HostedLoginFlowIT extends IntegrationTestBase {
         }
         assertThat(stub.exchanges.get()).isEqualTo(1);
         assertThat(sessionRows()).isEqualTo(1);
-        assertThat(sessions.resolve(session, ISSUER)).isEmpty();
+        assertThat(sessions.resolve(l.binder(), session, ISSUER)).isEmpty();
     }
 
     @Test
@@ -355,7 +357,7 @@ class HostedLoginFlowIT extends IntegrationTestBase {
 
         // Old answers that are delivered late, sent as the browser would send them: with whatever binder it holds now.
         var providerError = get("/api/auth/hosted/callback").param("error", "access_denied").param("state", abandoned.state())
-                .cookie(new Cookie(HostedAuthEndpoints.BINDER_COOKIE, newer.binder()));
+                .cookie(new Cookie(SessionCookies.BINDER, newer.binder()));
         for (MvcResult late : List.of(callback(old, oldCode, old.state(), newer.binder()),      // replayed
                 callback(old, oldCode, old.state(), old.binder()),                               // replayed, sent before the newer start
                 callback(abandoned, "unknown-code", abandoned.state(), newer.binder()),          // failed: not this binder's login
@@ -366,7 +368,7 @@ class HostedLoginFlowIT extends IntegrationTestBase {
 
         MvcResult done = callback(newer);
         assertThat(issuedSession(done)).isTrue();
-        assertThat(sessions.resolve(sessionCookie(done), ISSUER)).isPresent();
+        assertThat(sessions.resolve(newer.binder(), proofOf(done), ISSUER)).isPresent();
         assertThat(sessionRows()).isEqualTo(2);
     }
 
@@ -397,7 +399,7 @@ class HostedLoginFlowIT extends IntegrationTestBase {
         assertPlantsNothing(callback(l, code, "unknown-state", l.binder()));
         assertPlantsNothing(callback(l, code, null, l.binder()));                     // missing state
         assertPlantsNothing(callback(l, null, l.state(), l.binder()));                // missing code, no provider error
-        var repeated = get("/api/auth/hosted/callback").param("code", code, "x").param("state", l.state()).cookie(new Cookie(HostedAuthEndpoints.BINDER_COOKIE, l.binder()));
+        var repeated = get("/api/auth/hosted/callback").param("code", code, "x").param("state", l.state()).cookie(new Cookie(SessionCookies.BINDER, l.binder()));
         assertPlantsNothing(mockMvc.perform(repeated).andReturn());                   // repeated parameter
         assertThat(stub.exchanges.get()).isZero();
         assertThat(OWNER_JDBC.queryForObject("SELECT count(*) FROM auth_login_transaction WHERE consumed_at IS NOT NULL", Long.class)).isZero();
@@ -408,9 +410,8 @@ class HostedLoginFlowIT extends IntegrationTestBase {
         links.create(accountA, ISSUER, "sub-A", null);
         Login l = begin(null);
         MvcResult r = mockMvc.perform(get("/api/auth/hosted/callback").param("error", "access_denied").param("state", l.state())
-                .cookie(new Cookie(HostedAuthEndpoints.BINDER_COOKIE, l.binder()))).andReturn();
+                .cookie(new Cookie(SessionCookies.BINDER, l.binder()))).andReturn();
         assertFailedNoSession(r);
-        HostedTestSupport.assertOnlyAMarker(r);
         assertThat(stub.exchanges.get()).isZero();
         assertThat(OWNER_JDBC.queryForObject("SELECT count(*) FROM auth_login_transaction WHERE consumed_at IS NOT NULL", Long.class)).isEqualTo(1);
         stub.idToken = () -> { try { return validToken(l, "sub-A"); } catch (Exception e) { throw new IllegalStateException(e); } };
@@ -502,8 +503,7 @@ class HostedLoginFlowIT extends IntegrationTestBase {
             MvcResult r = callback(l);
             assertThat(r.getResponse().getHeader(HttpHeaders.LOCATION)).isEqualTo("/signin/not-authorized");   // no subject anywhere in the URL
             assertThat(issuedSession(r)).isFalse();
-            HostedTestSupport.assertOnlyAMarker(r);
-        }
+            }
         links.create(accountA, ISSUER, "sub-A", null);
         OWNER_JDBC.update("UPDATE user_identity SET active = false WHERE id = ?", accountA);
         Login l = begin(null);
@@ -539,7 +539,7 @@ class HostedLoginFlowIT extends IntegrationTestBase {
         String token = validToken(l, "sub-A-private-subject");
         stub.idToken = () -> token;
         MvcResult r = callback(l, newCode(l), l.state(), l.binder());
-        String session = sessionCookie(r);
+        String session = proofOf(r);
         UUID sessionId = OWNER_JDBC.queryForObject("SELECT id FROM auth_session", UUID.class);
 
         var rows = OWNER_JDBC.queryForList("SELECT actor_user_id, actor_label, action, target_type, target_id, summary::text AS summary FROM audit_event WHERE action = 'SIGN_IN'");
