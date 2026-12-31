@@ -227,7 +227,7 @@ A session needs two values, so that no single late reply and no single copied co
 - **Only the app can start a sign-in.** The server requires `Sec-Fetch-Site: same-origin` and otherwise changes nothing. A typed or bookmarked
   sign-in URL, and a link from another site, land on the sign-in screen; click the button there.
 - **Browsers:** Chrome and Edge 76 or later, Firefox 90 or later, Safari 16.4 or later. Older browsers do not send `Sec-Fetch-Site` and cannot sign in.
-- **Cookie limit.** Sign-in start and sign-out expire the proof cookies the browser presents, at most 20 per reply, so ordinary use holds one. The
+- **Cookie limit.** Sign-in start and sign-out expire the proof cookies the browser presents, at most 10 per reply, so ordinary use holds one. The
   earlier design, one session cookie per sign-in, failed at about 90 real sign-ins without a successful page load; a lockout at 95 cookies was
   reached only with injected cookies. Cookies left from that design are ignored and expire within 8 hours, but count toward the header limit until then.
   With injected leftover proofs, measured in Chrome behind the test nginx: up to 79, everything works; at 80 to 82 the app loads but sign-in and
