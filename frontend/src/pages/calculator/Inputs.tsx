@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, type ReactNode } from 'react';
 import { Field } from '../../components';
 import type { CalculatorHistory } from '../../types';
 import { currentSalaryIndex, type Draft } from './draft';
@@ -140,7 +140,8 @@ export function MainInputs({ draft, errors, onChange }: Props) {
 function Group({ title, paths, errors, shownAbove, children }: { title: string; paths: string[]; errors: Errors; shownAbove?: string; children: ReactNode }) {
   const box = useRef<HTMLDetailsElement>(null);
   const failing = Object.keys(errors).some((key) => key !== shownAbove && paths.some((p) => key.startsWith(p)));
-  useEffect(() => {
+  // Before paint, so the errors never appear with their group still closed.
+  useLayoutEffect(() => {
     if (failing && box.current) box.current.open = true;
   }, [failing, errors]);
   return (
