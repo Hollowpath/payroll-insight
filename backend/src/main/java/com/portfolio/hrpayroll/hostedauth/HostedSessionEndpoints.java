@@ -4,6 +4,7 @@ import com.portfolio.hrpayroll.common.GlobalExceptionHandler;
 import com.portfolio.hrpayroll.employee.MeService;
 import com.portfolio.hrpayroll.employee.MeView;
 import jakarta.servlet.http.HttpServletRequest;
+import java.net.URI;
 import java.time.Duration;
 import java.util.Map;
 import org.slf4j.Logger;
@@ -17,12 +18,15 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 
 /**
- * GET /api/auth/me and the CSRF-protected POST /api/auth/logout for hosted mode. Not a stereotype bean (see
- * {@link HostedAuthEndpoints}). Both run behind {@link HostedSessionFilter}, which has already authenticated the caller and
- * enforced origin and CSRF; the security chain requires authentication for these paths.
+ * GET /api/auth/me, the CSRF-protected POST /api/auth/logout and GET /api/auth/hosted/provider-logout for hosted mode. Not a
+ * stereotype bean (see {@link HostedAuthEndpoints}). All run behind {@link HostedSessionFilter}, which has already authenticated
+ * the caller and enforced origin and CSRF. The security chain requires authentication for these paths except
+ * /api/auth/hosted/**, which is open: provider-logout is for a browser whose app session is already gone.
  */
 @RequestMapping("/api/auth")
 public class HostedSessionEndpoints {
+    /** The stable problem type the SPA keys on when provider-logout is asked for while still signed in. */
+    public static final String SESSION_LIVE_PROBLEM_TYPE = "urn:hrpayroll:problem:session-live";
     private static final Logger log = LoggerFactory.getLogger(HostedSessionEndpoints.class);
 
     private final HostedSessions sessions;
@@ -65,6 +69,22 @@ public class HostedSessionEndpoints {
     @PostMapping("/activity")
     public ResponseEntity<?> activity(HttpServletRequest request) {
         return timing(request);
+    }
+
+    /**
+     * Where to finish signing out at the provider once the app session has already ended (expired, revoked, or a logout whose response was
+     * lost). The URL is built from configuration only: no parameter is read, so a caller cannot choose a destination. With a live session it
+     * answers 409 and gives no URL, so the CSRF-protected POST /logout stays the only way to end one. Never counts as activity (see
+     * {@link HostedSessionFilter#PROVIDER_LOGOUT_PATH}).
+     */
+    @GetMapping("/hosted/provider-logout")
+    public ResponseEntity<?> providerLogout(HttpServletRequest request) {
+        if (request.getAttribute(HostedSessionFilter.SESSION_ATTRIBUTE) != null) {
+            var problem = GlobalExceptionHandler.problem(HttpStatus.CONFLICT, "Conflict", "An application session is still signed in.", null);
+            problem.setType(URI.create(SESSION_LIVE_PROBLEM_TYPE));
+            return ResponseEntity.status(HttpStatus.CONFLICT).header(HttpHeaders.CACHE_CONTROL, "no-store").body(problem);
+        }
+        return ResponseEntity.ok().header(HttpHeaders.CACHE_CONTROL, "no-store").body(Map.of("logoutUrl", settings.logoutUrl()));
     }
 
     /** Revokes the session first (with its SIGN_OUT audit, atomically); only then are the cookies cleared and the logout URL returned. */

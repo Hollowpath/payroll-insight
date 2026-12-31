@@ -300,6 +300,12 @@ try {
       return adminRepeat;
     }
     if (p === '/control/link-officer') return (await operator('link-officer', 'officer')).line.split('result=')[1] ?? '';
+    if (p === '/control/expire-sessions') {
+      // Past the idle limit: all three times move together. Owner only, guard off for the one statement; disposable database.
+      const r = compose(['exec', '-T', 'postgres', 'psql', '-U', 'rehearsal_admin', '-d', 'hrpayroll_hosted', '-v', 'ON_ERROR_STOP=1', '-c',
+        "BEGIN; ALTER TABLE auth_session DISABLE TRIGGER auth_session_update_guard; UPDATE auth_session SET created_at = created_at - interval '31 minutes', last_seen_at = last_seen_at - interval '31 minutes', expires_at = expires_at - interval '31 minutes' WHERE revoked_at IS NULL; ALTER TABLE auth_session ENABLE TRIGGER auth_session_update_guard; COMMIT;"]);
+      return `expired=${/UPDATE (\d+)/.exec(r.out)?.[1] ?? 0}`;
+    }
     return stubControl(p);
   };
   const browser = await runChecks({ browserPath, control, app: APP, idp: IDP, launchArgs: [`--host-resolver-rules=MAP ${IDP_HOST} 127.0.0.1`], trustedCert: TRUSTED_CERT });

@@ -1,4 +1,4 @@
-import { Link } from 'react-router-dom';
+import { Link, Navigate } from 'react-router-dom';
 import { useAuth } from '../auth';
 import { AuthFrame } from '../components';
 
@@ -24,11 +24,33 @@ export function AuthUnavailable() {
 }
 
 /**
+ * Hosted mode, signed-out screens: always offered, because the sign-in service can keep its own session after the app's has ended and this
+ * screen cannot tell. It states nothing about whether anyone is signed in there.
+ */
+export function ProviderSignOut() {
+  const { signOutOfProvider, providerSigningOut, providerSignOutError } = useAuth();
+  return (
+    <div style={{ marginTop: 'var(--space-4)' }}>
+      {providerSignOutError && <p role="alert" className="state state-error">{providerSignOutError}</p>}
+      {/* aria-disabled, not disabled: a disabled button loses focus. */}
+      <button type="button" className="button" onClick={providerSigningOut ? undefined : signOutOfProvider} aria-disabled={providerSigningOut}>
+        Sign out of the sign-in service
+      </button>
+    </div>
+  );
+}
+
+/**
  * The generic outcome pages the backend redirects to. They say nothing about the account (no subject, no reason) and never start
  * a sign-in by themselves: the user must choose to try again, so a refused account cannot loop through the provider.
  */
 export function SignInRefused({ kind }: { kind: 'not-authorized' | 'error' }) {
-  const { status, startHostedSignIn } = useAuth();
+  const { status, user, startHostedSignIn, sessionFoundLive } = useAuth();
+  if (sessionFoundLive) {
+    if (status === 'loading') return <AuthLoading />;
+    if (status === 'error') return <AuthUnavailable />;
+    if (user) return <Navigate to="/" replace />;
+  }
   return (
     <AuthFrame>
       <h1>{kind === 'not-authorized' ? 'Not authorized' : 'Sign-in failed'}</h1>
@@ -42,6 +64,7 @@ export function SignInRefused({ kind }: { kind: 'not-authorized' | 'error' }) {
       ) : (
         <Link to="/login" className="button">Back to sign in</Link>
       )}
+      {status === 'hosted' && <ProviderSignOut />}
     </AuthFrame>
   );
 }

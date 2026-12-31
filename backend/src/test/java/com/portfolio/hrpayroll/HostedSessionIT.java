@@ -507,4 +507,65 @@ class HostedSessionIT extends IntegrationTestBase {
         assertThat(status(unsafe("/api/auth/logout", s, "{}"))).isEqualTo(200);                                  // the user can simply retry
         assertThat(status(withCookie(get("/api/auth/me"), s))).isEqualTo(401);
     }
+
+    // ---- finishing the provider sign-out once the app session is gone ---------------------------------------------------
+
+    static final String PROVIDER_LOGOUT = "/api/auth/hosted/provider-logout";
+
+    /** 200 with exactly the configured URL, never cached. */
+    void assertGivesTheConfiguredLogoutUrl(MockHttpServletRequestBuilder b, String as) throws Exception {
+        MvcResult r = hosted.perform(b).andReturn();
+        assertThat(r.getResponse().getStatus()).as(as).isEqualTo(200);
+        assertThat(r.getResponse().getHeader(HttpHeaders.CACHE_CONTROL)).as(as).isEqualTo("no-store");
+        assertThat(mapper.readTree(body(r)).get("logoutUrl").asText()).as(as).isEqualTo(settings.logoutUrl());
+    }
+
+    @Test
+    void providerLogoutGivesTheConfiguredUrlWhenThereIsNoLiveSession() throws Exception {
+        assertGivesTheConfiguredLogoutUrl(get(PROVIDER_LOGOUT), "no cookie");
+
+        Signed expired = signIn(employeeId, "sub-A");
+        CLOCK.advance(SessionStore.IDLE);
+        assertGivesTheConfiguredLogoutUrl(withCookie(get(PROVIDER_LOGOUT), expired), "expired");
+        assertThat(hosted.perform(withCookie(get(PROVIDER_LOGOUT), expired)).andReturn().getResponse().getHeaders(HttpHeaders.SET_COOKIE))
+                .as("the stale cookie is cleared").anyMatch(c -> c.startsWith("__Host-hrp_session=;") && c.contains("Max-Age=0"));
+
+        Signed revoked = signIn(officerId, "sub-B");
+        links.revoke(revoked.linkId(), null, "test");
+        assertGivesTheConfiguredLogoutUrl(withCookie(get(PROVIDER_LOGOUT), revoked), "revoked");
+
+        Signed loggedOut = signIn(adminId, "sub-C");
+        assertThat(status(unsafe("/api/auth/logout", loggedOut, ""))).isEqualTo(200);
+        assertGivesTheConfiguredLogoutUrl(withCookie(get(PROVIDER_LOGOUT), loggedOut), "logged out");
+    }
+
+    @Test
+    void providerLogoutRefusesALiveSessionWithoutExtendingItAndIgnoresCallerDestinations() throws Exception {
+        Signed s = signIn(employeeId, "sub-A");
+        OffsetDateTime issued = lastSeen(s);
+        CLOCK.advance(Duration.ofMinutes(10));
+        MvcResult r = hosted.perform(withCookie(get(PROVIDER_LOGOUT), s).param("logout_uri", "https://evil.example.invalid/")
+                .param("redirect_uri", "https://evil.example.invalid/")).andReturn();
+        assertThat(r.getResponse().getStatus()).isEqualTo(409);
+        assertThat(r.getResponse().getHeader(HttpHeaders.CACHE_CONTROL)).isEqualTo("no-store");
+        assertThat(mapper.readTree(body(r)).get("type").asText()).isEqualTo(HostedSessionEndpoints.SESSION_LIVE_PROBLEM_TYPE);
+        assertThat(body(r)).doesNotContain("logoutUrl").doesNotContain("idp.example.invalid").doesNotContain("evil");
+        assertThat(lastSeen(s)).as("asking is not activity").isEqualTo(issued);
+        assertThat(status(withCookie(get("/api/auth/me"), s))).as("still signed in").isEqualTo(200);
+
+        assertGivesTheConfiguredLogoutUrl(get(PROVIDER_LOGOUT).param("logout_uri", "https://evil.example.invalid/")
+                .param("client_id", "attacker"), "caller parameters are ignored");
+    }
+
+    @Test
+    void aLostLogoutResponseEndsAtTheProviderLogoutAndASignInFromAnotherTabIsNotSignedOutByIt() throws Exception {
+        Signed s = signIn(employeeId, "sub-A");
+        assertThat(status(unsafe("/api/auth/logout", s, ""))).isEqualTo(200);                  // the browser never sees this answer
+        assertThat(status(unsafe("/api/auth/logout", s, ""))).as("the retry").isEqualTo(401);
+        assertGivesTheConfiguredLogoutUrl(withCookie(get(PROVIDER_LOGOUT), s), "after the retry");
+
+        Signed again = signInWithLink(s.linkId());                                             // signed in again in another tab
+        assertThat(status(withCookie(get(PROVIDER_LOGOUT), again))).isEqualTo(409);
+        assertThat(status(withCookie(get("/api/auth/me"), again))).isEqualTo(200);
+    }
 }

@@ -209,9 +209,25 @@ A session ends **30 minutes after the last activity** or **8 hours after sign-in
 - Both cookies carry `Max-Age=28800`; the server, not the cookie, decides when the session is over.
 - Migration V27 keeps every existing session's original `expires_at` (15 minutes) and backfills `last_seen_at = created_at`, including revoked rows.
 
-### Sign-out limitation
+### Sign-in and sign-out at the provider
 
-The page follows the provider's logout URL only when `POST /api/auth/logout` succeeds and the reply reaches the browser. If the reply is lost or the server
-reports a failure, the page says sign-out could not be confirmed and asks the person to try again. If the application session has already ended (expiry,
-revocation, or an earlier sign-out whose reply was lost), the retry gets 401: the page returns to sign-in and does **not** go to the provider's logout page.
-The provider may therefore still be signed in, and a later **Sign in** in that browser may complete without asking for credentials.
+The provider keeps its own sign-in session (documented by AWS as one hour for Cognito managed login), separate from the application's.
+
+- **Every sign-in asks for credentials again.** The authorization request carries `prompt=login`, and the callback requires an ID-token `auth_time` no
+  earlier than the start of that login transaction, less the clock skew. A missing or older value is refused with no session. A provider authentication
+  made within the skew allowance before the transaction would pass that check, so `prompt=login` is the control inside that window.
+- **The server and provider clocks must agree.** If the application's clock is ahead of the provider's by more than the allowed skew, every sign-in is refused.
+- **prompt=login needs Cognito managed login.** The classic hosted UI does not honour it. `ops/hosted-demo/20-cognito.sh` creates a managed login (version 2) domain.
+- **Sign out that gets 401** (expiry, revocation, or an earlier sign-out whose reply was lost) continues to the provider's logout page.
+- **Every hosted sign-in screen offers "Sign out of the sign-in service"**, for a session that ended before anyone clicked Sign out.
+- Both use `GET /api/auth/hosted/provider-logout`. It returns only the configured logout URL, takes no destination from the caller, answers 409 while the
+  browser still has a live application session, and never counts as activity.
+
+Limits: a person who leaves without using either control stays signed in at the provider until its session ends, although this application will ask for
+credentials again. Other applications that share the provider are not covered.
+
+**Still to confirm with real Cognito** (tested here only against the local stub):
+
+1. `prompt=login` asks for credentials while a provider session exists, including the first-password and forgot-password flows.
+2. The ID token carries a numeric `auth_time` for that new authentication, within the clock skew.
+3. The logout URL ends a live provider session when the application session is already gone, and redirects back when there is no provider session.

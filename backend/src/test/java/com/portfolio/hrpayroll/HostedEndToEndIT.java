@@ -186,7 +186,8 @@ class HostedEndToEndIT extends IntegrationTestBase {
         }
         String binder = cookieValue(start, HostedAuthEndpoints.BINDER_COOKIE);
         JWTClaimsSet claims = new JWTClaimsSet.Builder().issuer(ISSUER).audience(CLIENT_ID).subject(subject).issueTime(Date.from(CLOCK.instant()))
-                .expirationTime(Date.from(CLOCK.instant().plusSeconds(300))).claim("nonce", q.get("nonce")).claim("token_use", "id").build();
+                .expirationTime(Date.from(CLOCK.instant().plusSeconds(300))).claim("nonce", q.get("nonce")).claim("token_use", "id")
+                .claim("auth_time", CLOCK.instant().getEpochSecond()).build();
         SignedJWT jwt = new SignedJWT(new JWSHeader.Builder(JWSAlgorithm.RS256).keyID("k1").type(JOSEObjectType.JWT).build(), claims);
         jwt.sign(new RSASSASigner(KEY));
         String idToken = jwt.serialize();

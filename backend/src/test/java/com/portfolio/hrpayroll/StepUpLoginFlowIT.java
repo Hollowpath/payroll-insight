@@ -142,7 +142,7 @@ class StepUpLoginFlowIT extends IntegrationTestBase {
     /** A real, live application session for the account (an ordinary sign-in), with the provider's revocation counters reset afterwards. */
     Initiator signedIn(UUID account) throws Exception {
         String subject = account.equals(accountA) ? "sub-A" : "sub-B";
-        MvcResult r = callback(ordinary("/home"), subject, null);
+        MvcResult r = callback(ordinary("/home"), subject, now());
         assertThat(issuedSession(r)).isTrue();
         Initiator i = new Initiator(account, sessionIdOf(r), sessionCookie(r));
         stub.revokeHits.set(0);
@@ -195,11 +195,11 @@ class StepUpLoginFlowIT extends IntegrationTestBase {
     // ---- the flow -----------------------------------------------------------------------------------------------------
 
     @Test
-    void aStepUpAsksForFreshAuthenticationAndTheExtraScopeAndAnOrdinarySignInDoesNot() throws Exception {
+    void everySignInAsksForFreshAuthenticationButOnlyAStepUpAsksForTheExtraScope() throws Exception {
         Started up = stepUpFor(accountA);
         assertThat(up.location()).contains("prompt=login").contains("scope=openid%20aws.cognito.signin.user.admin").contains("response_type=code");
         Started plain = ordinary("/account/email");
-        assertThat(plain.location()).doesNotContain("prompt=").doesNotContain("aws.cognito.signin.user.admin");
+        assertThat(plain.location()).contains("&prompt=login").contains("scope=openid&").doesNotContain("aws.cognito.signin.user.admin");
     }
 
     @Test

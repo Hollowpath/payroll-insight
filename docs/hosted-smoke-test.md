@@ -48,6 +48,17 @@ paths only; it contains no cookie values, codes, states, tokens or subjects.
 10. First Officer sequence (below): refused before the link, then signs in as `PAYROLL_OFFICER`.
 11. Logout is a CSRF-protected POST, follows the provider logout and returns to the signed-out sign-in screen with the cookie cleared.
 12. A copy of the session cookie, replayed in a fresh browser after logout, gets 401 on reads, writes and session restore.
+13. Ordinary sign-in sends `prompt=login` and no step-up scope.
+14. A browser that already has a provider session is authenticated again.
+15. A stale `auth_time` is refused with no session, and the error screen offers provider sign-out.
+16. A missing `auth_time` is refused the same way.
+17. After the application session expires, the sign-in screen's button reaches the provider logout.
+18. The same after revocation.
+19. Sign out that gets 401 continues to the provider logout.
+20. A lost logout response, a failed retry and a failed lookup are reported, and provider logout stays reachable.
+21. After signing in from another tab, the button answers 409, explains and restores the application.
+
+Checks 13 to 21 and the stub's provider session were added with the re-authentication change. **They have not been run yet**; the recorded runs below cover checks 1 to 12.
 
 ## First-Officer provisioning sequence
 

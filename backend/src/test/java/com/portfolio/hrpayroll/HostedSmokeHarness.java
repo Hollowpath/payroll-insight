@@ -90,7 +90,8 @@ class HostedSmokeHarness extends IntegrationTestBase {
     /** Synthetic provider subjects per role; they never leave this JVM except through the loopback control endpoint. */
     static final Map<String, String> SUBJECTS = Map.of("admin", "smoke-admin-" + UUID.randomUUID(), "officer", "smoke-officer-" + UUID.randomUUID(),
             "employee", "smoke-employee-" + UUID.randomUUID(), "unlinked", "smoke-unlinked-" + UUID.randomUUID());
-    record Grant(String subject, String nonce) {}
+    record Grant(HostedRehearsalStub.ProviderSessions.Session session, String nonce) {}
+    static final HostedRehearsalStub.ProviderSessions PROVIDER_SESSIONS = new HostedRehearsalStub.ProviderSessions();
     static final Map<String, Grant> GRANTS = new ConcurrentHashMap<>();
     static volatile String currentRole = "admin";
     static volatile HostedProvisioning provisioning;
@@ -130,7 +131,7 @@ class HostedSmokeHarness extends IntegrationTestBase {
         ex.close();
     }
 
-    /** Signs the person in at once as the role the script selected: a real authorization endpoint, minus the login page. */
+    /** Signs the person in at once, minus the login page: as the role the script selected, or silently from a standing provider session. */
     static void authorize(HttpExchange ex) throws java.io.IOException {
         Map<String, String> q = query(ex);
         boolean valid = CLIENT_ID.equals(q.get("client_id")) && (APP + "/api/auth/hosted/callback").equals(q.get("redirect_uri"))
@@ -139,7 +140,7 @@ class HostedSmokeHarness extends IntegrationTestBase {
         if (!valid) { reply(ex, 400, null, "bad authorization request"); return; }
         String code = "code-" + UUID.randomUUID();
         STUB.challengeByCode.put(code, q.get("code_challenge"));
-        GRANTS.put(code, new Grant(SUBJECTS.get(currentRole), q.get("nonce")));
+        GRANTS.put(code, new Grant(PROVIDER_SESSIONS.authorize(ex, q.get("prompt"), SUBJECTS.get(currentRole), CLOCK.instant()), q.get("nonce")));
         reply(ex, 302, q.get("redirect_uri") + "?code=" + code + "&state=" + java.net.URLEncoder.encode(q.get("state"), StandardCharsets.UTF_8), "");
     }
 
@@ -147,6 +148,7 @@ class HostedSmokeHarness extends IntegrationTestBase {
         Map<String, String> q = query(ex);
         boolean valid = CLIENT_ID.equals(q.get("client_id")) && q.get("logout_uri") != null && q.get("logout_uri").startsWith(APP + "/");
         if (!valid) { reply(ex, 400, null, "bad logout request"); return; }
+        PROVIDER_SESSIONS.logout(ex);
         reply(ex, 302, q.get("logout_uri"), "");
     }
 
@@ -154,8 +156,10 @@ class HostedSmokeHarness extends IntegrationTestBase {
         try {
             Grant g = GRANTS.get(code);
             if (g == null) throw new IllegalStateException("unknown code");
-            JWTClaimsSet claims = new JWTClaimsSet.Builder().issuer(ISSUER).audience(CLIENT_ID).subject(g.subject()).issueTime(Date.from(CLOCK.instant()))
-                    .expirationTime(Date.from(CLOCK.instant().plusSeconds(300))).claim("nonce", g.nonce()).claim("token_use", "id").build();
+            JWTClaimsSet.Builder builder = new JWTClaimsSet.Builder().issuer(ISSUER).audience(CLIENT_ID).subject(g.session().subject()).issueTime(Date.from(CLOCK.instant()))
+                    .expirationTime(Date.from(CLOCK.instant().plusSeconds(300))).claim("nonce", g.nonce()).claim("token_use", "id");
+            PROVIDER_SESSIONS.authTime(builder, g.session());
+            JWTClaimsSet claims = builder.build();
             SignedJWT jwt = new SignedJWT(new JWSHeader.Builder(JWSAlgorithm.RS256).keyID("smoke-k1").type(JOSEObjectType.JWT).build(), claims);
             jwt.sign(new RSASSASigner(KEY));
             return jwt.serialize();
@@ -180,13 +184,32 @@ class HostedSmokeHarness extends IntegrationTestBase {
                 case "/control/provision-admin" -> answer = provisioning.provisionAdmin(ISSUER, SUBJECTS.get("admin"), "admin@example.invalid", "Smoke Admin", att()).name();
                 case "/control/link-officer" -> answer = provisioning.linkOfficer(ISSUER, SUBJECTS.get("officer"), att()).name();
                 case "/control/health" -> answer = "ok";
-                default -> { reply(ex, 404, null, "unknown"); return; }
+                case "/control/expire-sessions" -> answer = "expired=" + expireSessions();
+                default -> {
+                    answer = PROVIDER_SESSIONS.control(path, q);
+                    if (answer == null) { reply(ex, 404, null, "unknown"); return; }
+                }
             }
         } catch (RuntimeException e) {
             reply(ex, 409, null, e.getMessage() == null ? "refused" : e.getMessage());          // the refusal reason code only
             return;
         }
         reply(ex, 200, null, answer);
+    }
+
+    /**
+     * Pushes every unrevoked session past its 30-minute idle limit by moving all three of its times back together (so the table's
+     * constraints still hold). The database forbids this to the application, so it runs as the owner with the update guard off: only
+     * ever against the disposable test database.
+     */
+    static int expireSessions() {
+        OWNER_JDBC.execute("ALTER TABLE auth_session DISABLE TRIGGER auth_session_update_guard");
+        try {
+            return OWNER_JDBC.update("UPDATE auth_session SET created_at = created_at - interval '31 minutes', "
+                    + "last_seen_at = last_seen_at - interval '31 minutes', expires_at = expires_at - interval '31 minutes' WHERE revoked_at IS NULL");
+        } finally {
+            OWNER_JDBC.execute("ALTER TABLE auth_session ENABLE TRIGGER auth_session_update_guard");
+        }
     }
 
     static Attestation att() { return new Attestation("smoke-operator", "EVD_SMOKE", "SMOKE-RUN", true); }

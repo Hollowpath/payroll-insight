@@ -45,6 +45,8 @@ public class HostedSessionFilter extends OncePerRequestFilter {
     public static final String BACKGROUND_HEADER = "X-Background-Poll";
     /** Reading the session's end times is never activity, whatever the caller sends. */
     public static final String TIMING_PATH = "/api/auth/session";
+    /** Asking where to finish a provider sign-out is never activity either: it must not keep alive the session it reports. */
+    public static final String PROVIDER_LOGOUT_PATH = "/api/auth/hosted/provider-logout";
     private static final Set<String> SAFE_METHODS = Set.of("GET", "HEAD", "OPTIONS");
 
     /** The raw cookie is kept in the request only so logout can revoke by it; it is never logged or exposed in a response. */
@@ -100,7 +102,8 @@ public class HostedSessionFilter extends OncePerRequestFilter {
     }
 
     private static boolean countsAsActivity(HttpServletRequest request, boolean unsafe) {
-        if (TIMING_PATH.equals(request.getRequestURI())) return false;
+        String path = request.getRequestURI();
+        if (TIMING_PATH.equals(path) || PROVIDER_LOGOUT_PATH.equals(path)) return false;
         return unsafe || request.getHeader(BACKGROUND_HEADER) == null;
     }
 

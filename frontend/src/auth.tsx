@@ -12,6 +12,9 @@ export type AuthStatus = 'loading' | 'error' | 'local' | 'hosted';
 
 export const HOSTED_LOGIN_PATH = '/api/auth/hosted/login';
 const SESSION_ENDED = 'Your session has ended. Please sign in again.';
+const SESSION_LIVE_PROBLEM_TYPE = 'urn:hrpayroll:problem:session-live';
+const PROVIDER_SIGN_OUT_FAILED = 'Sign-out of the sign-in service could not be started. Please try again.';
+const SESSION_STILL_LIVE = 'You are still signed in to Payroll Insight here. To sign out, use Sign out in the account menu.';
 
 /**
  * How the browser keeps track of the session's two limits (the server enforces them; this only tells the person in time).
@@ -47,6 +50,12 @@ interface AuthState {
   serverNow: () => number;
   logoutError: string | null;
   loggingOut: boolean;
+  /** Hosted mode: signs out of the sign-in service when there is no app session. Only ever called from a user action. */
+  signOutOfProvider: () => void;
+  providerSigningOut: boolean;
+  providerSignOutError: string | null;
+  /** Hosted mode: that request found a live app session, so the signed-in shell is being restored. */
+  sessionFoundLive: boolean;
   /** Repeats mode discovery and session restore after a failure. */
   retry: () => void;
 }
@@ -60,6 +69,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [logoutError, setLogoutError] = useState<string | null>(null);
   const [loggingOut, setLoggingOut] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  const [providerSigningOut, setProviderSigningOut] = useState(false);
+  const [providerSignOutError, setProviderSignOutError] = useState<string | null>(null);
+  const [sessionFoundLive, setSessionFoundLive] = useState(false);
+  const lookingUpProvider = useRef(false);
   const userRef = useRef<Me | null>(null);
   userRef.current = user;
   const [sessionWarning, setSessionWarning] = useState<SessionWarning | null>(null);
@@ -190,6 +203,38 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const startHostedSignIn = useCallback(() => browser.go(HOSTED_LOGIN_PATH), []);
 
+  const signOutOfProvider = useCallback(() => {
+    if (lookingUpProvider.current) return;
+    lookingUpProvider.current = true;
+    setProviderSigningOut(true);
+    setProviderSignOutError(null);
+    setSessionFoundLive(false);
+    const settled = () => {
+      lookingUpProvider.current = false;
+      setProviderSigningOut(false);
+    };
+    api.providerLogout().then(
+      (result) => {
+        settled();
+        const target = providerLogoutTarget(result?.logoutUrl);
+        if (target) browser.go(target);
+        else setProviderSignOutError(PROVIDER_SIGN_OUT_FAILED);
+      },
+      (e: unknown) => {
+        settled();
+        if (e instanceof ApiError && e.status === 409 && e.type === SESSION_LIVE_PROBLEM_TYPE) {
+          // Signed in again since this screen loaded (another tab, for example): show that session rather than leave it.
+          setNotice(null);
+          setLogoutError(SESSION_STILL_LIVE);
+          setSessionFoundLive(true);
+          setAttempt((n) => n + 1);
+          return;
+        }
+        setProviderSignOutError(PROVIDER_SIGN_OUT_FAILED);
+      },
+    );
+  }, []);
+
   const logout = useCallback(() => {
     if (status !== 'hosted') {
       setAccessToken(null);
@@ -210,17 +255,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       (e: unknown) => {
         // The outcome is unknown: a lost response can follow a completed sign-out. The view is kept so the person can retry.
         setLoggingOut(false);
-        if (e instanceof ApiError && e.status === 401) return;       // already ended: the unauthorized handler handled it
+        if (e instanceof ApiError && e.status === 401) {
+          // Already over here (the unauthorized handler cleared it), but the person asked to sign out: finish at the sign-in service.
+          signOutOfProvider();
+          return;
+        }
         setLogoutError('Sign-out could not be confirmed. Please try again.');
       },
     );
-  }, [status]);
+  }, [status, signOutOfProvider]);
 
   const retry = useCallback(() => setAttempt((n) => n + 1), []);
 
   const value = useMemo(
-    () => ({ status, user, notice, login, startHostedSignIn, logout, sessionWarning, staySignedIn, serverNow, logoutError, loggingOut, retry }),
-    [status, user, notice, login, startHostedSignIn, logout, sessionWarning, staySignedIn, serverNow, logoutError, loggingOut, retry],
+    () => ({ status, user, notice, login, startHostedSignIn, logout, sessionWarning, staySignedIn, serverNow, logoutError, loggingOut, signOutOfProvider, providerSigningOut, providerSignOutError, sessionFoundLive, retry }),
+    [status, user, notice, login, startHostedSignIn, logout, sessionWarning, staySignedIn, serverNow, logoutError, loggingOut, signOutOfProvider, providerSigningOut, providerSignOutError, sessionFoundLive, retry],
   );
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

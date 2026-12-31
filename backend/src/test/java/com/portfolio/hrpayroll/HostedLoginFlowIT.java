@@ -161,6 +161,7 @@ class HostedLoginFlowIT extends IntegrationTestBase {
         Map<String, String> q = query(URI.create(location));
         String setCookie = r.getResponse().getHeaders(HttpHeaders.SET_COOKIE).get(0);
         String binder = setCookie.substring(setCookie.indexOf('=') + 1, setCookie.indexOf(';'));
+        assertThat(q.get("prompt")).as("every sign-in forces a fresh authentication").isEqualTo("login");
         return new Login(q.get("state"), q.get("nonce"), q.get("code_challenge"), binder, location);
     }
 
@@ -176,7 +177,8 @@ class HostedLoginFlowIT extends IntegrationTestBase {
     JWTClaimsSet.Builder claims(Login l, String subject) {
         Date now = Date.from(clock.instant());
         return new JWTClaimsSet.Builder().issuer(ISSUER).audience(CLIENT_ID).subject(subject).issueTime(now)
-                .expirationTime(Date.from(clock.instant().plusSeconds(300))).claim("nonce", l.nonce()).claim("token_use", "id");
+                .expirationTime(Date.from(clock.instant().plusSeconds(300))).claim("nonce", l.nonce()).claim("token_use", "id")
+                .claim("auth_time", clock.instant().getEpochSecond());
     }
 
     String sign(JWTClaimsSet claims, RSAKey key, JOSEObjectType type) throws Exception {
@@ -413,6 +415,27 @@ class HostedLoginFlowIT extends IntegrationTestBase {
         assertThat(stub.badVerifier.get()).isZero();
         assertThat(stub.attackerHits.get()).as("token-supplied key URLs are never fetched").isZero();
         assertThat(stub.jwksHits.get()).as("a known key id never triggers a refresh, however many bad tokens arrive").isEqualTo(1);
+    }
+
+    @Test
+    void anAuthTimeThatDoesNotProveAFreshSignInGetsNoSessionAtTheCallback() throws Exception {
+        links.create(accountA, ISSUER, "sub-A", null);
+        // The clock skew is 60 seconds in this wiring. Values are relative to the moment the transaction began.
+        Map<String, java.util.function.LongFunction<Object>> bad = new java.util.LinkedHashMap<>();
+        bad.put("missing", start -> null);
+        bad.put("an earlier provider session", start -> start - 61);
+        bad.put("in the future", start -> start + 120);
+        bad.put("not a number", start -> Long.toString(start));
+        for (var e : bad.entrySet()) {
+            Login l = begin(null);
+            long start = clock.instant().getEpochSecond();
+            String token = sign(claims(l, "sub-A").claim("auth_time", e.getValue().apply(start)).build(), signingKey, JOSEObjectType.JWT);
+            stub.idToken = () -> token;
+            MvcResult r = callback(l);
+            assertThat(r.getResponse().getHeader(HttpHeaders.LOCATION)).as(e.getKey()).isEqualTo("/signin/error");
+            assertThat(issuedSession(r)).as(e.getKey()).isFalse();
+        }
+        assertThat(sessionRows()).isZero();
     }
 
     @Test

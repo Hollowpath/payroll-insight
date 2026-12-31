@@ -75,6 +75,11 @@ export const api = {
   /** "Stay signed in": an explicit sign of activity. It cannot extend the absolute end. */
   sessionActivity: () => request<SessionTiming>('/auth/activity', { method: 'POST' }),
   hostedLogout: () => request<{ logoutUrl?: string }>('/auth/logout', { method: 'POST' }),
+  /**
+   * Hosted mode, without an app session: the server-configured provider logout URL. Read-only and never counts as activity; 409 while an
+   * app session is live. It takes no input, so no destination can come from the browser.
+   */
+  providerLogout: () => request<{ logoutUrl?: string }>('/auth/hosted/provider-logout', background()),
   login: (email: string, password: string) =>
     request<LoginResponse>('/auth/login', { method: 'POST', ...json({ email, password }) }),
   me: () => request<Me>('/me'),

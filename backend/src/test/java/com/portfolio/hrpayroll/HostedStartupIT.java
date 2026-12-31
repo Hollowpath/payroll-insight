@@ -163,7 +163,8 @@ class HostedStartupIT {
         assertThat(q.get("code_challenge_method")).isEqualTo("S256");
         Instant now = Instant.now();
         JWTClaimsSet claims = new JWTClaimsSet.Builder().issuer(HostedTestSupport.ISSUER).audience(HostedTestSupport.CLIENT_ID).subject(subject).issueTime(Date.from(now))
-                .expirationTime(Date.from(now.plusSeconds(300))).claim("nonce", q.get("nonce")).claim("token_use", "id").build();
+                .expirationTime(Date.from(now.plusSeconds(300))).claim("nonce", q.get("nonce")).claim("token_use", "id")
+                .claim("auth_time", now.getEpochSecond()).build();
         SignedJWT jwt = new SignedJWT(new JWSHeader.Builder(JWSAlgorithm.RS256).keyID("k1").type(JOSEObjectType.JWT).build(), claims);
         jwt.sign(new RSASSASigner(KEY));
         String idToken = jwt.serialize();

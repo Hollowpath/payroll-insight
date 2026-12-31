@@ -65,14 +65,15 @@ public class HostedLoginService {
     public static final String STEP_UP_RETURN = "/account/email";
     static final String STEP_UP_SCOPE = "aws.cognito.signin.user.admin";
 
+    /** An ordinary sign-in: a forced fresh authentication (prompt=login), so an existing provider session alone never signs anyone in. */
     public Started start(String requestedReturnPath) {
         return authorize(transactions.start(ReturnPaths.sanitize(requestedReturnPath)), false);
     }
 
     /**
-     * An explicit step-up for a signed-in holder: bound to that account and session, with a forced fresh authentication (prompt=login) and the extra
-     * scope that lets the holder confirm a new login address with their own token. The callback accepts it only if the same account signs in again,
-     * with an ID token whose auth_time is after this transaction began (see {@link IdTokenValidator}).
+     * An explicit step-up for a signed-in holder: bound to that account and session, with the extra scope that lets the holder confirm a new login
+     * address with their own token. Like every sign-in it forces a fresh authentication; the callback accepts it only if the same account signs in
+     * again (see {@link IdTokenValidator} for the auth_time rule).
      */
     public Started startStepUp(UUID accountId, UUID sessionId) {
         return authorize(transactions.startStepUp(STEP_UP_RETURN, accountId, sessionId), true);
@@ -83,7 +84,7 @@ public class HostedLoginService {
         String url = settings.authorizeEndpoint() + (settings.authorizeEndpoint().getQuery() == null ? "?" : "&")
                 + "response_type=code&scope=openid" + (stepUp ? "%20" + STEP_UP_SCOPE : "") + "&client_id=" + enc(settings.clientId()) + "&redirect_uri=" + enc(settings.redirectUri().toString())
                 + "&state=" + enc(tx.rawState()) + "&nonce=" + enc(tx.nonce()) + "&code_challenge=" + enc(challenge) + "&code_challenge_method=S256"
-                + (stepUp ? "&prompt=login" : "");
+                + "&prompt=login";
         return new Started(URI.create(url), tx.rawBinder());
     }
 
@@ -122,7 +123,7 @@ public class HostedLoginService {
         // 4. Validate the ID token (signature from the configured provider's keys, issuer, audience, expiry, nonce, type) ...
         String subject;
         try {
-            subject = tx.stepUp() ? validator.validate(tokens.idToken(), tx.nonce(), tx.startedAt()) : validator.validate(tokens.idToken(), tx.nonce());
+            subject = validator.validate(tokens.idToken(), tx.nonce(), tx.startedAt());
         } catch (IdTokenValidator.InvalidIdTokenException e) {
             return fail("id-token");
         }

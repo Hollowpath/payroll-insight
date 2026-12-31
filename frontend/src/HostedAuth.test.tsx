@@ -105,7 +105,7 @@ describe('hosted sign-in and restore', () => {
     open('/login');
     expect(await screen.findByRole('heading', { name: 'Sign in' })).toBeInTheDocument();
     const page = screen.getByRole('main');
-    expect(within(page).getAllByRole('button')).toHaveLength(1);
+    expect(within(page).getAllByRole('button').map((b) => b.textContent)).toEqual(['Continue to sign in', 'Sign out of the sign-in service']);
     expect(page).toHaveTextContent('First time? Sign in with the temporary password from your invitation email.');
     expect(page).toHaveTextContent('Forgot your password? Choose that option on the next screen.');
     expect(page).toHaveTextContent(RESET_SIGN_IN_HELP);
@@ -318,6 +318,177 @@ describe('hosted logout', () => {
       await user.click(await screen.findByRole('button', { name: 'Sign out' }));
       await screen.findByRole('button', { name: /continue to sign in/i });
       expect(go).not.toHaveBeenCalled();
+      document.body.innerHTML = '';
+    }
+  });
+});
+
+describe('hosted provider sign-out', () => {
+  const PROVIDER = 'GET /api/auth/hosted/provider-logout';
+  const SERVICE_BUTTON = 'Sign out of the sign-in service';
+  const FAILED = 'Sign-out of the sign-in service could not be started. Please try again.';
+  const LIVE = 'You are still signed in to Payroll Insight here. To sign out, use Sign out in the account menu.';
+  const available: Handler = () => ({ status: 200, body: { logoutUrl: LOGOUT_URL } });
+  const sessionLive: Handler = () => ({ status: 409, body: { type: 'urn:hrpayroll:problem:session-live', title: 'Conflict', detail: 'Any wording at all.' } });
+  const signedOut = { 'GET /api/auth/mode': hostedMode, 'GET /api/auth/me': unauthenticated };
+
+  async function clickSignOut(user: ReturnType<typeof userEvent.setup>) {
+    await user.click(await screen.findByRole('button', { name: /account menu/ }));
+    await user.click(await screen.findByRole('button', { name: 'Sign out' }));
+  }
+
+  it('continues to the provider when an explicit Sign out finds the session already over', async () => {
+    const calls = mockApi({
+      'GET /api/auth/mode': hostedMode, 'GET /api/auth/me': meAs(admin),
+      'POST /api/auth/logout': unauthenticated, [PROVIDER]: available,
+    });
+    const user = open('/employees');
+    await clickSignOut(user);
+    await waitFor(() => expect(go).toHaveBeenCalledExactlyOnceWith(LOGOUT_URL));
+    const lookup = only(calls, PROVIDER)[0];
+    expect(lookup.headers.get('X-Background-Poll')).toBe('1');                  // never counts as activity
+    expect(lookup.body).toBeNull();                                             // no destination is ever sent
+    expect(screen.queryByRole('navigation', { name: 'Main' })).not.toBeInTheDocument();
+    expect(noAuthMaterial(calls)).toBe(true);
+    storageEmpty();
+  });
+
+  it('ends at the provider when the first response is lost and the retry answers 401', async () => {
+    let lost = true;
+    const calls = mockApi({
+      'GET /api/auth/mode': hostedMode, 'GET /api/auth/me': meAs(admin),
+      'POST /api/auth/logout': () => {
+        if (lost) throw new TypeError('Failed to fetch');
+        return { status: 401, body: { title: 'Unauthorized', detail: 'Sign in required.' } };
+      },
+      [PROVIDER]: available,
+    });
+    const user = open('/employees');
+    await clickSignOut(user);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Sign-out could not be confirmed. Please try again.');
+    expect(count(calls, PROVIDER)).toBe(0);
+    expect(go).not.toHaveBeenCalled();
+    lost = false;
+    await user.click(screen.getByRole('button', { name: 'Sign out' }));
+    await waitFor(() => expect(go).toHaveBeenCalledExactlyOnceWith(LOGOUT_URL));
+  });
+
+  it('does not go to the provider when a background poll gets 401, until the person asks', async () => {
+    const calls = mockApi({
+      'GET /api/auth/mode': hostedMode, 'GET /api/auth/me': meAs(admin),
+      'GET /api/auth/session': unauthenticated, [PROVIDER]: available,
+    });
+    const user = open('/employees');
+    expect(await screen.findByText('Your session has ended. Please sign in again.')).toBeInTheDocument();
+    expect(count(calls, PROVIDER)).toBe(0);
+    expect(go).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: SERVICE_BUTTON }));
+    await waitFor(() => expect(go).toHaveBeenCalledExactlyOnceWith(LOGOUT_URL));
+  });
+
+  it('does not go to the provider on a reload without a session, until the person asks', async () => {
+    const calls = mockApi({ ...signedOut, [PROVIDER]: available });
+    const user = open('/payroll');
+    const button = await screen.findByRole('button', { name: SERVICE_BUTTON });
+    expect(count(calls, PROVIDER)).toBe(0);
+    expect(go).not.toHaveBeenCalled();
+    await user.click(button);
+    await waitFor(() => expect(go).toHaveBeenCalledExactlyOnceWith(LOGOUT_URL));
+    expect(document.body.textContent).not.toMatch(/signed out/i);
+  });
+
+  it.each(['/signin/not-authorized', '/signin/error'])('%s offers it too', async (path) => {
+    const calls = mockApi({ ...signedOut, [PROVIDER]: available });
+    const user = open(path);
+    const button = await screen.findByRole('button', { name: SERVICE_BUTTON });
+    expect(count(calls, PROVIDER)).toBe(0);
+    await user.click(button);
+    await waitFor(() => expect(go).toHaveBeenCalledExactlyOnceWith(LOGOUT_URL));
+  });
+
+  it('sends one lookup for repeated clicks, and keeps the button focusable while it is pending', async () => {
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const calls = mockApi({ ...signedOut, [PROVIDER]: async () => { await gate; return { status: 200, body: { logoutUrl: LOGOUT_URL } }; } });
+    const user = open('/login');
+    const button = await screen.findByRole('button', { name: SERVICE_BUTTON });
+    await user.click(button);
+    await user.click(button);
+    expect(button).toHaveAttribute('aria-disabled', 'true');
+    expect(button).not.toBeDisabled();
+    expect(button).toHaveFocus();
+    expect(count(calls, PROVIDER)).toBe(1);
+    release();
+    await waitFor(() => expect(go).toHaveBeenCalledExactlyOnceWith(LOGOUT_URL));
+    await waitFor(() => expect(button).toHaveAttribute('aria-disabled', 'false'));
+  });
+
+  it.each<[string, Handler]>([
+    ['a network failure', () => { throw new TypeError('Failed to fetch'); }],
+    ['a server failure', () => ({ status: 500, body: { title: 'Error', detail: 'boom' } })],
+    ['a missing URL', () => ({ status: 200, body: {} })],
+    ['another kind of 409', () => ({ status: 409, body: { title: 'Conflict', detail: 'boom' } })],
+  ])('says so after %s and can be retried', async (_name, failure) => {
+    let healthy = false;
+    const calls = mockApi({ ...signedOut, [PROVIDER]: (init) => (healthy ? available(init) : failure(init)) });
+    const user = open('/login');
+    await user.click(await screen.findByRole('button', { name: SERVICE_BUTTON }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(FAILED);
+    expect(go).not.toHaveBeenCalled();
+    healthy = true;
+    await user.click(screen.getByRole('button', { name: SERVICE_BUTTON }));
+    await waitFor(() => expect(go).toHaveBeenCalledExactlyOnceWith(LOGOUT_URL));
+    expect(screen.queryByText(FAILED)).not.toBeInTheDocument();
+    expect(count(calls, PROVIDER)).toBe(2);
+  });
+
+  it('shows the same failure when the lookup after an explicit Sign out fails', async () => {
+    mockApi({
+      'GET /api/auth/mode': hostedMode, 'GET /api/auth/me': meAs(admin), 'POST /api/auth/logout': unauthenticated,
+      [PROVIDER]: () => ({ status: 500, body: { title: 'Error', detail: 'boom' } }),
+    });
+    const user = open('/employees');
+    await clickSignOut(user);
+    expect(await screen.findByRole('alert')).toHaveTextContent(FAILED);
+    expect(screen.getByRole('button', { name: SERVICE_BUTTON })).toBeInTheDocument();
+    expect(go).not.toHaveBeenCalled();
+  });
+
+  it('does not follow a looked-up URL that is not absolute https', async () => {
+    for (const url of ['javascript:alert(1)', '/relative', 'http://idp.example.invalid/logout', 42]) {
+      mockApi({ ...signedOut, [PROVIDER]: () => ({ status: 200, body: { logoutUrl: url } }) });
+      const user = open('/login');
+      await user.click(await screen.findByRole('button', { name: SERVICE_BUTTON }));
+      expect(await screen.findByRole('alert')).toHaveTextContent(FAILED);
+      expect(go).not.toHaveBeenCalled();
+      document.body.innerHTML = '';
+    }
+  });
+
+  it.each(['/login', '/signin/error', '/signin/not-authorized'])('on 409 from %s restores the signed-in shell and explains, without leaving', async (path) => {
+    let elsewhere = false;                                                      // another tab signs in after this screen loaded
+    mockApi({
+      'GET /api/auth/mode': hostedMode,
+      'GET /api/auth/me': (init) => (elsewhere ? meAs(officer)(init) : unauthenticated(init)),
+      [PROVIDER]: sessionLive,
+    });
+    const user = open(path);
+    const button = await screen.findByRole('button', { name: SERVICE_BUTTON });
+    elsewhere = true;
+    await user.click(button);
+    expect(await screen.findByRole('navigation', { name: 'Main' })).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent(LIVE);
+    expect(go).not.toHaveBeenCalled();
+  });
+
+  it('has no such button in local mode', async () => {
+    for (const path of ['/login', '/signin/error', '/signin/not-authorized']) {
+      const calls = mockApi({});
+      open(path);
+      if (path === '/login') await screen.findByLabelText('Email');
+      else await screen.findByRole('link', { name: 'Back to sign in' });
+      await waitFor(() => expect(count(calls, 'GET /api/auth/mode')).toBe(1));
+      expect(screen.queryByRole('button', { name: SERVICE_BUTTON })).not.toBeInTheDocument();
       document.body.innerHTML = '';
     }
   });
