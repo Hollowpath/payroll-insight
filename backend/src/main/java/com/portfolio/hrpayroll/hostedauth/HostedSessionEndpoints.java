@@ -5,13 +5,11 @@ import com.portfolio.hrpayroll.employee.MeService;
 import com.portfolio.hrpayroll.employee.MeView;
 import jakarta.servlet.http.HttpServletRequest;
 import java.net.URI;
-import java.time.Duration;
 import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
-import org.springframework.http.ResponseCookie;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -87,7 +85,10 @@ public class HostedSessionEndpoints {
         return ResponseEntity.ok().header(HttpHeaders.CACHE_CONTROL, "no-store").body(Map.of("logoutUrl", settings.logoutUrl()));
     }
 
-    /** Revokes the session first (with its SIGN_OUT audit, atomically); only then are the cookies cleared and the logout URL returned. */
+    /**
+     * Revokes the session first (with its SIGN_OUT audit, atomically); only then is the logout URL returned. No cookie is deleted
+     * (see {@link HostedAuthEndpoints}): this answer can arrive after the browser already holds a newer session.
+     */
     @PostMapping("/logout")
     public ResponseEntity<?> logout(HttpServletRequest request) {
         HostedSessionFilter.HostedSession s = (HostedSessionFilter.HostedSession) request.getAttribute(HostedSessionFilter.SESSION_ATTRIBUTE);
@@ -95,18 +96,10 @@ public class HostedSessionEndpoints {
         try {
             sessions.signOut(s.cookieValue(), s.resolved());    // false means another request already revoked it: still a successful logout
         } catch (RuntimeException e) {
-            log.warn("hosted logout failed");                    // nothing was revoked, so nothing is cleared: the user can retry
+            log.warn("hosted logout failed");                    // nothing was revoked: the user can retry
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).header(HttpHeaders.CACHE_CONTROL, "no-store")
                     .body(GlobalExceptionHandler.problem(HttpStatus.INTERNAL_SERVER_ERROR, "Error", "Sign-out could not be completed.", null));
         }
-        return ResponseEntity.ok().header(HttpHeaders.CACHE_CONTROL, "no-store")
-                .header(HttpHeaders.SET_COOKIE, clear(HostedAuthEndpoints.SESSION_COOKIE, true, "Strict"))
-                .header(HttpHeaders.SET_COOKIE, clear(HostedAuthEndpoints.CSRF_COOKIE, false, "Strict"))
-                .header(HttpHeaders.SET_COOKIE, clear(HostedAuthEndpoints.BINDER_COOKIE, true, "Lax"))
-                .body(Map.of("logoutUrl", settings.logoutUrl()));
-    }
-
-    private static String clear(String name, boolean httpOnly, String sameSite) {
-        return ResponseCookie.from(name, "").httpOnly(httpOnly).secure(true).path("/").sameSite(sameSite).maxAge(Duration.ZERO).build().toString();
+        return ResponseEntity.ok().header(HttpHeaders.CACHE_CONTROL, "no-store").body(Map.of("logoutUrl", settings.logoutUrl()));
     }
 }

@@ -121,7 +121,7 @@ export async function runSpike({ browserPath, control, creds, cfg, trustedCert }
     const page = await context.newPage();
     let landed = null;
     // Plain 302 redirects to the callback cannot be intercepted reliably, so the callback URL is read from the browser's request event.
-    // That request carries no binder cookie, so the backend refuses it before any token exchange; the guard below proves it.
+    // Its state belongs to no login of this app (a retained binder may be sent with it), so the backend refuses it before any token exchange; the guard below proves it.
     page.on('request', (req) => { const u = new URL(req.url()); if (u.origin === APP && u.pathname === CALLBACK_PATH && !landed) landed = req.url(); });
     const before = (await counters()).tokenRequests;
     let w = '';
@@ -217,7 +217,7 @@ export async function runSpike({ browserPath, control, creds, cfg, trustedCert }
       expect(s.secure && s.httpOnly && s.sameSite === 'Strict' && s.path === '/' && s.domain === 'app.localhost', `flags=${JSON.stringify({ secure: s.secure, httpOnly: s.httpOnly, sameSite: s.sameSite, path: s.path, domain: s.domain })}`);
       const life = s.expires - Date.now() / 1000;
       expect(life > 28700 && life <= 28800, `lifetime=${Math.round(life)}s`);
-      expect((await cookieNamed(A.context, BINDER)) === undefined, 'binder cookie is gone');
+      expect((await cookieNamed(A.context, BINDER)) !== undefined, 'binder cookie is retained (its login is consumed)');
       const x = await cookieNamed(A.context, XSRF);
       expect(x && x.secure && !x.httpOnly && x.sameSite === 'Strict', 'XSRF-TOKEN flags');
       copiedCookie = s.value;                                                              // held in memory for the logout step only
@@ -237,7 +237,7 @@ export async function runSpike({ browserPath, control, creds, cfg, trustedCert }
       expect(onApp.every((u) => new URL(u).search === '' && new URL(u).hash === ''), `app-origin history entries carry no query or fragment (${onApp.length} entries)`);
       const db = await dbCounts();
       expect(db.hashesOnly === db.sessions, 'every stored token_hash is a 64-hex hash (schema check also enforces it)');
-      return `__Host- session cookie: Secure, HttpOnly, SameSite=Strict, Path=/, host-only, ~${Math.round(life)}s; binder cleared; XSRF-TOKEN Secure+readable; no token/code/cookie value in storage or address bar; history ${history.length} entries (${onApp.length} on the app origin, all clean; ${onProvider.length} on the provider origin with parameters [${providerParamNames.join(', ')}] - the authorize request's own state is visible there by necessity); only hashes in the database`;
+      return `__Host- session cookie: Secure, HttpOnly, SameSite=Strict, Path=/, host-only, ~${Math.round(life)}s; binder retained; XSRF-TOKEN Secure+readable; no token/code/cookie value in storage or address bar; history ${history.length} entries (${onApp.length} on the app origin, all clean; ${onProvider.length} on the provider origin with parameters [${providerParamNames.join(', ')}] - the authorize request's own state is visible there by necessity); only hashes in the database`;
     });
 
     await check('BT-1.4', 'a write without the CSRF header and one with a foreign Origin are 403; the SPA\'s normal write succeeds', async () => {
@@ -275,6 +275,10 @@ export async function runSpike({ browserPath, control, creds, cfg, trustedCert }
       expect(after === before, 'the session cookie is unchanged by the replay');
       const me = await apiFetch(A.page, '/api/auth/me');
       expect(me.status === 200 && me.body?.role === 'ADMIN', `me after replay=${me.status}`);
+      const list = await apiFetch(A.page, '/api/employees');
+      const token = decodeURIComponent((await cookieNamed(A.context, XSRF))?.value ?? '');
+      const write = await apiFetch(A.page, '/api/auth/activity', { method: 'POST', headers: { 'X-XSRF-TOKEN': token } });
+      expect(list.status === 200 && write.status === 200, `after replay: list=${list.status} write=${write.status}`);
       const db = await dbCounts();
       expect(db.sessions === 1, `sessions after replay=${db.sessions}`);
       const c = await counters();
@@ -289,7 +293,7 @@ export async function runSpike({ browserPath, control, creds, cfg, trustedCert }
       return 'prompt=none returned an authorization code without any login page (the code was discarded, never redeemed)';
     });
 
-    await check('BT-1.6b', 'Sign out: CSRF-protected POST, the provider logout, back to the signed-out app; the cookie is cleared', async () => {
+    await check('BT-1.6b', 'Sign out: CSRF-protected POST, the provider logout, back to the signed-out app; the retained cookie is refused', async () => {
       await A.page.goto(`${APP}/employees`);
       await nav(A.page).waitFor({ timeout: 20000 });
       const logoutReq = A.page.waitForRequest((r) => new URL(r.url()).pathname === '/api/auth/logout');
@@ -297,12 +301,17 @@ export async function runSpike({ browserPath, control, creds, cfg, trustedCert }
       const req = await logoutReq;
       const h = await req.allHeaders();
       expect(req.method() === 'POST' && (h['x-xsrf-token'] ?? '').length > 10, 'POST with X-XSRF-TOKEN');
-      expect((await req.response()).status() === 200, 'logout 200');
+      const answer = await req.response();
+      expect(answer.status() === 200, 'logout 200');
+      expect(!(await answer.headersArray()).some((x) => x.name.toLowerCase() === 'set-cookie'), 'the logout response sets and deletes no cookie');
       await signInButton(A.page).waitFor({ timeout: 45000 });
       expect(new URL(A.page.url()).origin === APP && new URL(A.page.url()).pathname === '/login', `ended at ${new URL(A.page.url()).origin === APP ? new URL(A.page.url()).pathname : 'a foreign origin'}`);
-      expect(await cookieNamed(A.context, SESSION) === undefined, 'cookie cleared');
-      expect((await apiFetch(A.page, '/api/auth/me')).status === 401, 'me is 401 from the browser');
-      return 'POST /api/auth/logout 200; Cognito /logout redirected back to /login; session cookie cleared; /api/auth/me 401';
+      expect((await cookieNamed(A.context, SESSION))?.value === copiedCookie, 'the browser retains the session cookie');
+      const xsrf = (await cookieNamed(A.context, XSRF))?.value ?? '';
+      const me = await apiFetch(A.page, '/api/auth/me');
+      const write = await apiFetch(A.page, '/api/auth/activity', { method: 'POST', headers: { 'X-XSRF-TOKEN': decodeURIComponent(xsrf) } });
+      expect(me.status === 401 && write.status === 401, `retained cookie: me=${me.status} write=${write.status}`);
+      return 'POST /api/auth/logout 200 with no Set-Cookie; Cognito /logout redirected back to /login; retained session cookie refused (read 401, write 401)';
     });
 
     await check('BT-1.6c', 'after provider logout, a silent (prompt=none) authorization returns login_required, not a code', async () => {

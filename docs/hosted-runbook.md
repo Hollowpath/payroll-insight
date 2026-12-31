@@ -206,8 +206,28 @@ A session ends **30 minutes after the last activity** or **8 hours after sign-in
   guard refuses the same thing independently. Logout, link revocation and suspension still end a session immediately.
 - The 8-hour end is fixed when the session is issued (`expires_at`, immutable) and activity never moves it. "Stay signed in" (`POST /api/auth/activity`) therefore
   helps only against the inactivity end; the page says so when the 8-hour end is the nearer.
-- Both cookies carry `Max-Age=28800`; the server, not the cookie, decides when the session is over.
+- Both cookies carry `Max-Age=28800`; the server, not the cookie, decides when the session is over (see "Cookies after a session or sign-in ends" below).
 - Migration V27 keeps every existing session's original `expires_at` (15 minutes) and backfills `last_seen_at = created_at`, including revoked rows.
+
+### Cookies after a session or sign-in ends
+
+The backend does not send a cookie-deleting `Set-Cookie` on a successful sign-out, when it rejects a session that no longer authenticates, or on a
+login callback response. A browser applies `Set-Cookie` by cookie name, so a late reply to an old request could otherwise delete a newer session or
+the binder of a newer sign-in.
+
+- **Dead cookies stay in the browser** until they expire or are overwritten: the session and `XSRF-TOKEN` cookies for up to 8 hours from sign-in, the
+  login binder (`__Host-hrp_tx`) for up to 10 minutes.
+- **They carry no authority.** Sign-out, expiry and revocation are enforced on the server, so a retained session cookie is refused; a consumed login
+  transaction is single-use, so a retained binder cannot replay it. Sign-out still writes its audit row atomically with the revocation. Cookie
+  lifetimes, CSRF and origin checks and provider sign-out are unchanged.
+- **Trade-off.** Signing out no longer removes these values from the browser's cookie store, so someone inspecting that browser profile can still see
+  them. Do not treat the presence of a cookie as evidence of a signed-in session.
+- **Limit: a late successful callback.** A successful callback still sets the session and `XSRF-TOKEN` cookies. Because these are set by name, a
+  delayed successful reply replaces the cookies of a newer session in the same browser. Removing the deletions does not prevent that. Reproduced with
+  the local stub: after a second tab signed in as another account, the earlier reply left the browser holding the first account's session, so later requests
+  from either tab ran as that account. The second session stayed live on the server. On a shared computer, close other tabs before signing in.
+- **Limit: a late sign-in start.** A delayed reply that starts a sign-in (or an email-change re-authentication) still sets the binder, so it could overwrite a
+  newer one. That newer sign-in then fails and has to be retried; no session is issued.
 
 ### Sign-in and sign-out at the provider
 
@@ -222,6 +242,9 @@ The provider keeps its own sign-in session (documented by AWS as one hour for Co
 - **Every hosted sign-in screen offers "Sign out of the sign-in service"**, for a session that ended before anyone clicked Sign out.
 - Both use `GET /api/auth/hosted/provider-logout`. It returns only the configured logout URL, takes no destination from the caller, answers 409 while the
   browser still has a live application session, and never counts as activity.
+- **A session restored from another tab** (that 409) makes the page abort any Sign out still waiting for an answer and ignore its late result, so the
+  restored session can be signed out straight away. Aborting does not undo a sign-out the server has already carried out. If the session ends while
+  it is being restored, the page says so and asks the person to sign in again.
 
 Limits: a person who leaves without using either control stays signed in at the provider until its session ends, although this application will ask for
 credentials again. Other applications that share the provider are not covered.
@@ -231,3 +254,5 @@ credentials again. Other applications that share the provider are not covered.
 1. `prompt=login` asks for credentials while a provider session exists, including the first-password and forgot-password flows.
 2. The ID token carries a numeric `auth_time` for that new authentication, within the clock skew.
 3. The logout URL ends a live provider session when the application session is already gone, and redirects back when there is no provider session.
+
+The cookie and late-reply behaviour above has likewise not been verified against real Cognito.

@@ -266,6 +266,9 @@ try {
       let json = null; try { json = await r.json(); } catch { /* none */ }
       return { status: r.status, json };
     }, [method, url, body, method === 'GET' ? null : await xsrf(), method === 'POST' ? crypto.randomUUID() : null]);
+    // After every new sign-in: an authenticated read and a CSRF-protected write.
+    const read = await api('GET', '/api/auth/me'), write = await api('POST', '/api/auth/activity');
+    expect(read.status === 200 && write.status === 200, `new ${role} session: read=${read.status} write=${write.status}`);
     return { context, page, api };
   };
   const adminSession = await signIn('admin');

@@ -79,6 +79,63 @@ export async function runChecks({ browserPath, control, app, idp, launchArgs = [
     return { status: r.status, body };
   }, [path, init]);
   const xsrfOf = async (context) => (await cookieNamed(context, XSRF))?.value ?? '';
+  /** A real authenticated read and write with the browser's own cookies. The token is read inside the page and never leaves it. */
+  const readAndWrite = (page) => page.evaluate(async () => {
+    const status = (url, init = {}) => fetch(url, { credentials: 'same-origin', ...init }).then((r) => r.status);
+    const me = await fetch('/api/auth/me', { credentials: 'same-origin' });
+    const role = me.ok ? (await me.json()).role : null;
+    const list = await status('/api/employees');
+    const token = document.cookie.split('; ').find((c) => c.startsWith('XSRF-TOKEN='))?.slice('XSRF-TOKEN='.length);
+    const write = await status('/api/auth/activity', { method: 'POST', headers: token ? { 'X-XSRF-TOKEN': decodeURIComponent(token) } : {} });
+    return { me: me.status, role, list, write };
+  });
+  /** After every new sign-in: the session reads and makes a CSRF-protected write. Returns its cookie value (memory only). */
+  const verifySignedIn = async (context, page, role) => {
+    const r = await readAndWrite(page);
+    expect(r.me === 200 && r.role === role && r.list === 200 && r.write === 200, `new ${role} session: me=${r.me}/${r.role} list=${r.list} write=${r.write}`);
+    const value = (await cookieNamed(context, SESSION))?.value;
+    expect(value, 'session cookie present');
+    sensitive.add(value);
+    return value;
+  };
+  /** Cookies the browser still holds after the session ended must be refused for reads and writes. */
+  const expectRefused = async (page) => {
+    const r = await readAndWrite(page);
+    expect(r.me === 401 && r.list === 401 && r.write === 401, `retained cookie: me=${r.me} list=${r.list} write=${r.write}`);
+  };
+  /** A request from Node, outside the browser: nothing it receives (Set-Cookie included) reaches any browser context. */
+  const outside = (method, pathname, headers) => new Promise((resolve, reject) => {
+    const u = new URL(APP);
+    const req = https.request({ host: '127.0.0.1', port: u.port, method, path: pathname, headers: { ...headers, Host: u.host }, ...trustOnly(trustedCert, u.hostname) }, (res) => {
+      res.resume();
+      res.on('end', () => resolve({ status: res.statusCode, location: res.headers.location ?? '', setCookies: res.headers['set-cookie'] ?? [] }));
+    });
+    req.setTimeout(20000, () => req.destroy(new Error(`${method} ${pathname} timed out`)));
+    req.on('error', reject);
+    req.end();
+  });
+  const setCookiesOf = async (response) => (await response.headersArray()).filter((h) => h.name.toLowerCase() === 'set-cookie').map((h) => h.value);
+  const deletes = (setCookie) => /max-age=0|expires=thu, 01[ -]jan[ -]1970/i.test(setCookie);
+  /**
+   * A callback the browser has made: its answer deletes no cookie and does not touch the binder, the browser still holds the binder,
+   * and sending the same callback again with it is refused with no session, so the login was consumed.
+   */
+  const expectConsumed = async (context, request) => {
+    const answered = await setCookiesOf(await request.response());
+    expect(!answered.some((c) => c.startsWith(`${BINDER}=`) || deletes(c)), 'the callback response deletes no cookie and does not touch the binder');
+    const binder = (await cookieNamed(context, BINDER))?.value;
+    expect(binder, 'the binder cookie is retained');
+    sensitive.add(binder);
+    const u = new URL(request.url());
+    for (const v of u.searchParams.values()) sensitive.add(v);
+    const again = await outside('GET', `${u.pathname}${u.search}`, { cookie: `${BINDER}=${binder}` });
+    expect(again.status === 302 && again.location.endsWith('/signin/error') && again.setCookies.length === 0, `replay status=${again.status} cookies set=${again.setCookies.length}`);
+  };
+  /** An ended session's cookie, sent again: refused, and the refusal deletes no cookie. */
+  const expectStaleRefusal = async (value) => {
+    const r = await outside('GET', '/api/auth/me', { cookie: `${SESSION}=${value}` });
+    expect(r.status === 401 && r.setCookies.length === 0, `stale cookie: status=${r.status} cookies set=${r.setCookies.length}`);
+  };
 
   try {
     // ---- the Admin: sign in from a protected route -------------------------------------------------------------------------
@@ -118,6 +175,8 @@ export async function runChecks({ browserPath, control, app, idp, launchArgs = [
       const names = await cookieNames(seen.callbacks[0]);
       expect(names.includes(BINDER), `callback cookies=${names.join(',')}`);
       expect(!names.includes(SESSION), 'no session cookie yet on the callback');
+      await page.waitForLoadState('networkidle');
+      await verifySignedIn(context, page, 'ADMIN');
       return `callback sent cookies: ${names.join(', ')}; landed on ${new URL(page.url()).pathname}`;
     });
 
@@ -126,8 +185,11 @@ export async function runChecks({ browserPath, control, app, idp, launchArgs = [
       expect(raw, 'login response set the binder');
       const attrs = raw.split(';').slice(1).map((a) => a.trim().toLowerCase());
       expect(attrs.includes('secure') && attrs.includes('httponly') && attrs.includes('samesite=lax') && attrs.includes('path=/') && !attrs.some((a) => a.startsWith('domain')), `attrs=${attrs.join('; ')}`);
-      expect((await cookieNamed(context, BINDER)) === undefined, 'binder is cleared after the callback');
-      return attrs.join('; ');
+      expect(attrs.includes('max-age=600'), `attrs=${attrs.join('; ')}`);
+      const issued = raw.split(';')[0].slice(BINDER.length + 1);
+      expect((await cookieNamed(context, BINDER))?.value === issued, 'the binder is retained after the callback');
+      await expectConsumed(context, seen.callbacks[0]);
+      return `${attrs.join('; ')}; retained after the callback, which deleted nothing; replay of the consumed login refused with no session`;
     });
 
     await check('session cookie attributes in the browser jar (__Host-, Secure, HttpOnly, Strict, Path=/, host-only, ~8 h)', async () => {
@@ -233,6 +295,7 @@ export async function runChecks({ browserPath, control, app, idp, launchArgs = [
       expect(await cookieNamed(unlinked.context, SESSION) === undefined, 'no session before the link');
       await unlinked.page.getByRole('button', { name: /sign in again/i }).waitFor({ timeout: 10000 });   // explicit retry only
       expect(unlinked.seen.authorizes.length === 1, 'no sign-in loop');
+      await expectConsumed(unlinked.context, unlinked.seen.callbacks[0]);
       await unlinked.context.close();
 
       expect((await control('/control/link-officer')).trim() === 'CREATED', 'operator link');
@@ -242,6 +305,7 @@ export async function runChecks({ browserPath, control, app, idp, launchArgs = [
       await nav(officer.page).waitFor({ timeout: 30000 });
       const me = await apiFetch(officer.page, '/api/auth/me');
       expect(me.status === 200 && me.body.role === 'PAYROLL_OFFICER', `officer me=${me.status}/${me.body?.role}`);
+      await verifySignedIn(officer.context, officer.page, 'PAYROLL_OFFICER');
       await officer.context.close();
       return 'refused before the link; PAYROLL_OFFICER after';
     });
@@ -255,12 +319,16 @@ export async function runChecks({ browserPath, control, app, idp, launchArgs = [
       const req = await logoutReq;
       const headers = await req.allHeaders();
       expect(req.method() === 'POST' && typeof headers['x-xsrf-token'] === 'string' && headers['x-xsrf-token'].length > 10, 'POST with X-XSRF-TOKEN');
-      expect((await (await req.response()).status()) === 200, 'logout 200');
+      const answer = await req.response();
+      expect(answer.status() === 200, 'logout 200');
+      expect((await setCookiesOf(answer)).length === 0, 'the logout response sets and deletes no cookie');
       await providerLogout;
       await signInButton(page).waitFor({ timeout: 20000 });
       expect(new URL(page.url()).origin === APP && new URL(page.url()).pathname === '/login', `ended at ${new URL(page.url()).pathname}`);
-      expect(await cookieNamed(context, SESSION) === undefined, 'session cookie cleared in the browser');
-      return 'POST /api/auth/logout -> 200; provider logout followed; back at /login; cookie cleared';
+      expect(copied && (await cookieNamed(context, SESSION))?.value === copied, 'the browser retains the session cookie');
+      await expectRefused(page);
+      await expectConsumed(context, seen.callbacks[0]);
+      return 'POST /api/auth/logout -> 200 with no Set-Cookie; provider logout followed; back at /login; retained cookie refused (read 401, write 401); consumed login not replayable';
     });
 
     await check('a copied session cookie is rejected after logout (reads, writes and restore)', async () => {
@@ -274,7 +342,8 @@ export async function runChecks({ browserPath, control, app, idp, launchArgs = [
       const write = await apiFetch(thief.page, '/api/employees', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-XSRF-TOKEN': 'x'.repeat(40) }, body: '{}' });
       await thief.context.close();
       expect(me.status === 401 && list.status === 401, `me=${me.status} list=${list.status}`);
-      expect([401, 403].includes(write.status), `write=${write.status}`);
+      expect(write.status === 401, `write=${write.status}`);
+      await expectStaleRefusal(copied);
       return `copied cookie -> /api/auth/me ${me.status}, GET /api/employees ${list.status}, write ${write.status}; SPA showed the sign-in screen`;
     });
 
@@ -284,17 +353,6 @@ export async function runChecks({ browserPath, control, app, idp, launchArgs = [
     const serviceButton = (page) => page.getByRole('button', { name: SERVICE_BUTTON });
     const alertWith = (page, text) => page.getByRole('alert').filter({ hasText: text });
     const lookups = (seen) => seen.api.filter((r) => new URL(r.url()).pathname === LOOKUP);
-    /** A request from Node, outside the browser: nothing it receives (Set-Cookie included) reaches any browser context. */
-    const outside = (method, pathname, headers) => new Promise((resolve, reject) => {
-      const u = new URL(APP);
-      const req = https.request({ host: '127.0.0.1', port: u.port, method, path: pathname, headers: { ...headers, Host: u.host }, ...trustOnly(trustedCert, u.hostname) }, (res) => {
-        res.resume();
-        res.on('end', () => resolve(res.statusCode));
-      });
-      req.setTimeout(20000, () => req.destroy(new Error(`${method} ${pathname} timed out`)));
-      req.on('error', reject);
-      req.end();
-    });
     /** Ends the browser's server session from outside (revocation): the browser keeps its cookies and is not told. */
     const revokeOutside = async (context) => {
       const jar = await context.cookies(APP);
@@ -303,7 +361,9 @@ export async function runChecks({ browserPath, control, app, idp, launchArgs = [
       expect(session && xsrf, 'session and XSRF cookies present');
       sensitive.add(session.value);
       sensitive.add(xsrf.value);
-      return outside('POST', '/api/auth/logout', { cookie: jar.map((c) => `${c.name}=${c.value}`).join('; '), 'x-xsrf-token': decodeURIComponent(xsrf.value), origin: APP });
+      const answer = await outside('POST', '/api/auth/logout', { cookie: jar.map((c) => `${c.name}=${c.value}`).join('; '), 'x-xsrf-token': decodeURIComponent(xsrf.value), origin: APP });
+      expect(answer.setCookies.length === 0, 'the logout response sets and deletes no cookie');
+      return answer.status;
     };
     /**
      * Stops every other API request (polls, activity reports, page data), so none can notice the ended session before Sign out does.
@@ -327,10 +387,13 @@ export async function runChecks({ browserPath, control, app, idp, launchArgs = [
       await startSignIn(s.page);
       await nav(s.page).waitFor({ timeout: 30000 });
       await s.page.waitForLoadState('networkidle');
+      s.session = await verifySignedIn(s.context, s.page, role === 'admin' ? 'ADMIN' : 'PAYROLL_OFFICER');
       return s;
     };
     /** A browser whose app cookies are gone while the provider still has its session. */
-    const dropAppSession = async (context) => {
+    const dropAppSession = async (s) => {
+      const { context } = s;
+      s.session = undefined;
       await context.clearCookies({ name: SESSION });
       await context.clearCookies({ name: XSRF });
       expect(await providerCookie(context), 'the provider session is still there');
@@ -338,7 +401,7 @@ export async function runChecks({ browserPath, control, app, idp, launchArgs = [
     /** Marks the current document, so a later wait can tell that the browser really left it (the sign-out often starts on /login). */
     const markDocument = (page) => page.evaluate(() => { window.__beforeProvider = true; });
     /** After the browser was sent to the provider's logout: it got there once, with the configured values, and came back signed out. */
-    const finishedAtProvider = async ({ context, page, seen }) => {
+    const finishedAtProvider = async ({ context, page, seen, session }) => {
       await page.waitForFunction(() => !window.__beforeProvider && window.location.pathname === '/login', null, { timeout: 20000 });
       expect(new URL(page.url()).origin === APP, 'back on the app origin');
       await signInButton(page).waitFor({ timeout: 20000 });
@@ -346,7 +409,9 @@ export async function runChecks({ browserPath, control, app, idp, launchArgs = [
       const q = new URL(seen.logouts[0].url()).searchParams;
       expect(q.get('logout_uri') === `${APP}/login` && q.get('client_id') === new URL(seen.authorizes[0].url()).searchParams.get('client_id'), 'configured client id and logout destination');
       expect(await providerCookie(context) === undefined, 'provider session cookie cleared');
-      expect(await cookieNamed(context, SESSION) === undefined, 'no app session cookie');
+      // A session that ended leaves its cookie behind, and it must be useless; a browser that had none still has none.
+      expect((await cookieNamed(context, SESSION))?.value === session, session ? 'the ended session cookie is retained' : 'no app session cookie');
+      await expectRefused(page);
     };
     const useServiceButton = async (s) => {
       await serviceButton(s.page).waitFor({ timeout: 10000 });
@@ -368,13 +433,14 @@ export async function runChecks({ browserPath, control, app, idp, launchArgs = [
     await check('a browser with an existing provider session is authenticated again, not signed in silently', async () => {
       const s = await signedInContext('admin');
       const silentUrl = new URL(s.seen.authorizes[0].url());
-      await dropAppSession(s.context);
+      await dropAppSession(s);
       // Proof that the stub does keep a session: the same request without prompt=login is answered silently.
       const before = await providerState();
       silentUrl.searchParams.delete('prompt');
       const probe = await s.context.newPage();
       await probe.goto(silentUrl.href);                                     // its transaction is used up, so the app refuses the callback
       await probe.close();
+      expect(await cookieNamed(s.context, SESSION) === undefined, 'the consumed login created no session');
       const probed = await providerState();
       expect(probed.silent === before.silent + 1 && probed.authenticated === before.authenticated, 'without prompt=login the stub signs in silently');
       await control('/control/idp-age');
@@ -383,6 +449,7 @@ export async function runChecks({ browserPath, control, app, idp, launchArgs = [
       await nav(s.page).waitFor({ timeout: 30000 });
       const me = await apiFetch(s.page, '/api/auth/me');
       expect(me.status === 200 && me.body.role === 'PAYROLL_OFFICER', `me=${me.status}/${me.body?.role}`);
+      await verifySignedIn(s.context, s.page, 'PAYROLL_OFFICER');
       const after = await providerState();
       expect(after.authenticated === probed.authenticated + 1 && after.silent === probed.silent, `provider state=${JSON.stringify(after)}`);
       await s.context.close();
@@ -395,13 +462,14 @@ export async function runChecks({ browserPath, control, app, idp, launchArgs = [
       await serviceButton(s.page).waitFor({ timeout: 10000 });
       expect(await cookieNamed(s.context, SESSION) === undefined, 'no session cookie');
       expect((await apiFetch(s.page, '/api/auth/me')).status === 401, 'no session');
+      await expectConsumed(s.context, s.seen.callbacks.at(-1));
       expect(await providerCookie(s.context), 'the provider session is still there until the person ends it');
       expect(s.seen.logouts.length === 0 && lookups(s.seen).length === 0, 'nothing is signed out without a click');
     };
 
     await check('a stale auth_time (provider ignores prompt=login) is refused with no session; the error screen offers provider sign-out', async () => {
       const s = await signedInContext();
-      await dropAppSession(s.context);
+      await dropAppSession(s);
       await control('/control/idp-age');
       await control('/control/idp-ignore-prompt?on=true');
       try {
@@ -444,6 +512,8 @@ export async function runChecks({ browserPath, control, app, idp, launchArgs = [
         await s.page.reload();
         await signInButton(s.page).waitFor({ timeout: 20000 });
         expect(lookups(s.seen).length === 0 && s.seen.logouts.length === 0, 'no lookup or provider visit without a click');
+        expect((await cookieNamed(s.context, SESSION))?.value === s.session, 'the refusal left the session cookie in place');
+        await expectStaleRefusal(s.session);
         expect(await providerCookie(s.context), 'the provider session outlived the app session');
         const injected = await apiFetch(s.page, `${LOOKUP}?logout_uri=https%3A%2F%2Fevil.example.invalid%2F&logoutUrl=https%3A%2F%2Fevil.example.invalid%2F`);
         expect(injected.status === 200 && String(injected.body?.logoutUrl).startsWith(`${IDP}/logout?`) && !String(injected.body?.logoutUrl).includes('evil.example'), 'a caller-supplied destination is ignored and the configured one returned');
@@ -508,6 +578,7 @@ export async function runChecks({ browserPath, control, app, idp, launchArgs = [
       const other = await first.context.newPage();
       await startSignIn(other);
       await nav(other).waitFor({ timeout: 30000 });
+      await verifySignedIn(first.context, other, 'ADMIN');
       const response = first.page.waitForResponse((r) => new URL(r.url()).pathname === LOOKUP);
       await serviceButton(first.page).click();
       const res = await response;

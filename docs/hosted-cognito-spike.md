@@ -52,6 +52,8 @@ executed **20 of 20 checks, all passed**. Earlier runs the same day failed only 
 | R-12c | A challenge-less authorization plus the right secret: 200 (Cognito does not require PKCE); the same kind of code without the secret: `400 invalid_client`. Client authentication is the enforced control |
 | R-12f | Refresh worked before revocation; revoking with a wrong secret: 401 (token still refreshed); revoking with the right credentials: 200; refresh afterwards: `400 invalid_grant` |
 
+> **Later change:** the backend no longer deletes cookies on sign-out, stale-session rejection or callback responses, so "binder cleared" (BT-1.3) and "cookie cleared" (BT-1.6) record the behaviour at the time of the spike. See [hosted-runbook.md](hosted-runbook.md#cookies-after-a-session-or-sign-in-ends).
+
 **Not run:** R-12(g) secret rotation with two secrets (optional); Cognito key-rotation timing; the 15-minute session expiry and the
 unlinked and revoked-link cases (covered by the backend integration tests); a second sign-in while a session exists (covered locally by
 the smoke test).

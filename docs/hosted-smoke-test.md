@@ -38,7 +38,7 @@ paths only; it contains no cookie values, codes, states, tokens or subjects.
 
 1. The backend reports hosted mode; opening a protected route unauthenticated shows the SPA's sign-in screen, no password form and no automatic provider redirect.
 2. Sign-in crosses to the provider site and back; the callback carries the Lax `__Host-hrp_tx` binder and no session cookie.
-3. Binder attributes: `__Host-`, Secure, HttpOnly, SameSite=Lax, Path=/, no Domain; cleared after the callback.
+3. Binder attributes: `__Host-`, Secure, HttpOnly, SameSite=Lax, Path=/, no Domain, 10-minute lifetime; the callback does not delete it, and its consumed login cannot be replayed.
 4. Session cookie attributes in the browser: `__Host-hrp_session`, Secure, HttpOnly, SameSite=Strict, Path=/, host-only, 8 hours (the absolute limit; the server also ends the session after 30 minutes without activity); `XSRF-TOKEN` Secure and readable by the SPA; nothing in local or session storage.
 5. The first same-origin API call (`/api/auth/me`) carries the Strict session cookie and no Authorization header.
 6. SameSite=Strict is enforced: a top-level navigation started from a page on the provider site carries no session cookie.
@@ -46,7 +46,7 @@ paths only; it contains no cookie values, codes, states, tokens or subjects.
 8. A normal write through the SPA sends `X-XSRF-TOKEN` equal to the cookie and succeeds; the created employee has no password.
 9. A write without the header is rejected with `urn:hrpayroll:problem:csrf-refused`, changes nothing and leaves the session intact.
 10. First Officer sequence (below): refused before the link, then signs in as `PAYROLL_OFFICER`.
-11. Logout is a CSRF-protected POST, follows the provider logout and returns to the signed-out sign-in screen with the cookie cleared.
+11. Logout is a CSRF-protected POST, follows the provider logout and returns to the signed-out sign-in screen. The response does not delete the cookies; the server has revoked the session.
 12. A copy of the session cookie, replayed in a fresh browser after logout, gets 401 on reads, writes and session restore.
 13. Ordinary sign-in sends `prompt=login` and no step-up scope.
 14. A browser that already has a provider session is authenticated again.
@@ -59,6 +59,8 @@ paths only; it contains no cookie values, codes, states, tokens or subjects.
 21. After signing in from another tab, the button answers 409, explains and restores the application.
 
 Checks 13 to 21 and the stub's provider session were added with the re-authentication change. All 21 passed locally on 2026-12-31 (disposable PostgreSQL, the provider stub, headless Chrome 159; no AWS). The recorded runs below are older and cover checks 1 to 12.
+
+Behaviour changed after those runs: the backend no longer deletes cookies on sign-out, stale-session rejection or callback responses (see [hosted-runbook.md](hosted-runbook.md#cookies-after-a-session-or-sign-in-ends)). Where an earlier run expected a cleared cookie (checks 3 and 11), its result describes the behaviour of that time.
 
 ## First-Officer provisioning sequence
 

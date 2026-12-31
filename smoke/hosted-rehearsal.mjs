@@ -383,6 +383,11 @@ try {
     await page.goto(`${APP}/employees`);
     await page.getByRole('button', { name: /continue to sign in/i }).click();
     await page.getByRole('navigation', { name: 'Main' }).waitFor({ timeout: 30000 });
+    // After every new sign-in: an authenticated read and a CSRF-protected write.
+    const xsrf = (await context.cookies(APP)).find((c) => c.name === 'XSRF-TOKEN')?.value ?? '';
+    const got = await page.evaluate(async (token) => [(await fetch('/api/auth/me', { credentials: 'same-origin' })).status,
+      (await fetch('/api/auth/activity', { method: 'POST', credentials: 'same-origin', headers: { 'X-XSRF-TOKEN': decodeURIComponent(token) } })).status], xsrf);
+    expect(got[0] === 200 && got[1] === 200, `new ${role} session: read=${got[0]} write=${got[1]}`);
     return { context, page };
   };
   const apiJson = (page, url, init) => page.evaluate(async ([u, i]) => { const r = await fetch(u, { credentials: 'same-origin', ...i }); let b = null; try { b = await r.json(); } catch { /* none */ } return { status: r.status, body: b }; }, [url, init]);

@@ -20,6 +20,10 @@ import org.springframework.web.bind.annotation.RequestParam;
  * application exposes nothing. A test registers it explicitly (standalone MockMvc); the later enabling step wires it behind the
  * hosted readiness checks. Cookies: opaque values only, __Host- prefix, Secure, HttpOnly; the binder is Lax (it must survive the
  * cross-site return from the provider), the session is Strict.
+ *
+ * <p>No response deletes a cookie. Browsers apply Set-Cookie by name, so a late answer to an old request would delete a newer
+ * session's or login's cookie. A cookie that is left behind grants nothing: sessions are checked against the database on every
+ * request, and a login transaction can be consumed only once. Cookies end by their lifetime or are replaced at the next issue.
  */
 @RequestMapping("/api/auth/hosted")
 public class HostedAuthEndpoints {
@@ -44,7 +48,7 @@ public class HostedAuthEndpoints {
                     .header(HttpHeaders.CACHE_CONTROL, "no-store").build();
         } catch (RuntimeException e) {
             log.warn("hosted login start failed");
-            return redirect(FAILED_PATH, null);
+            return redirect(FAILED_PATH);
         }
     }
 
@@ -58,28 +62,25 @@ public class HostedAuthEndpoints {
             log.warn("hosted login callback failed");               // no exception object: its message could echo input
             outcome = new HostedLoginService.Failed();
         }
-        // The binder cookie is cleared on every outcome.
-        String clearBinder = cookie(BINDER_COOKIE, "", "Lax", Duration.ZERO).toString();
+        // No outcome touches the binder cookie: by now it may belong to a newer login.
         if (outcome instanceof HostedLoginService.SignedIn ok) {
             ResponseCookie session = cookie(SESSION_COOKIE, ok.sessionCookieValue(), "Strict", SessionStore.ABSOLUTE);
             ResponseCookie csrf = ResponseCookie.from(CSRF_COOKIE, ok.csrfToken()).secure(true).path("/").sameSite("Strict")
                     .maxAge(SessionStore.ABSOLUTE).build();      // readable by the SPA (not HttpOnly) so it can echo it in a header
             return ResponseEntity.status(HttpStatus.FOUND).header(HttpHeaders.LOCATION, ok.returnPath())
-                    .header(HttpHeaders.SET_COOKIE, clearBinder).header(HttpHeaders.SET_COOKIE, session.toString())
+                    .header(HttpHeaders.SET_COOKIE, session.toString())
                     .header(HttpHeaders.SET_COOKIE, csrf.toString())
                     .header(HttpHeaders.CACHE_CONTROL, "no-store").build();
         }
         if (outcome instanceof HostedLoginService.NotAuthorized) {
-            return redirect("/signin/not-authorized", clearBinder);       // no subject in the URL, fragment or otherwise
+            return redirect("/signin/not-authorized");       // no subject in the URL, fragment or otherwise
         }
-        return redirect(FAILED_PATH, clearBinder);
+        return redirect(FAILED_PATH);
     }
 
-    private static ResponseEntity<Void> redirect(String location, String setCookie) {
-        ResponseEntity.BodyBuilder b = ResponseEntity.status(HttpStatus.FOUND).header(HttpHeaders.LOCATION, location)
-                .header(HttpHeaders.CACHE_CONTROL, "no-store");
-        if (setCookie != null) b.header(HttpHeaders.SET_COOKIE, setCookie);
-        return b.build();
+    private static ResponseEntity<Void> redirect(String location) {
+        return ResponseEntity.status(HttpStatus.FOUND).header(HttpHeaders.LOCATION, location)
+                .header(HttpHeaders.CACHE_CONTROL, "no-store").build();
     }
 
     static ResponseCookie cookie(String name, String value, String sameSite, Duration maxAge) {

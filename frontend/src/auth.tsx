@@ -88,8 +88,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const serverNow = useCallback(() => Date.now() + clockOffset.current, []);
 
   /**
-   * Gives up on an unanswered Sign out, which belongs to an earlier session. Aborting also stops the browser from applying the
-   * cookie-clearing headers of an answer that has not arrived yet.
+   * Gives up on an unanswered Sign out, which belongs to an earlier session, so that its answer changes nothing on screen. The
+   * server deletes no cookie on sign-out, so a late answer cannot remove a newer session's cookie either.
    */
   const abandonLogout = useCallback(() => {
     pendingLogout.current?.abort();

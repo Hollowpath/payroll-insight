@@ -222,7 +222,7 @@ class HostedSessionIT extends IntegrationTestBase {
         links.revoke(revokedLink.linkId(), null, "test");
         MvcResult r = hosted.perform(withCookie(get("/api/auth/me"), revokedLink)).andReturn();
         assertThat(r.getResponse().getStatus()).isEqualTo(401);
-        assertThat(r.getResponse().getHeaders(HttpHeaders.SET_COOKIE).get(0)).startsWith("__Host-hrp_session=;").contains("Max-Age=0");   // stale cookie cleared
+        assertThat(r.getResponse().getHeaders(HttpHeaders.SET_COOKIE)).as("the stale cookie is ignored, not deleted").isEmpty();
         Signed relinked = signIn(officerId, "sub-A");                                  // the same subject linked again: a new link id
         assertThat(status(withCookie(get("/api/auth/me"), relinked))).isEqualTo(200);
         assertThat(status(withCookie(get("/api/auth/me"), revokedLink))).isEqualTo(401);
@@ -451,7 +451,7 @@ class HostedSessionIT extends IntegrationTestBase {
     // ---- logout -----------------------------------------------------------------------------------------------------
 
     @Test
-    void logoutRevokesServerSideAuditsClearsCookiesAndReturnsTheConfiguredUrl() throws Exception {
+    void logoutRevokesServerSideAuditsDeletesNoCookieAndReturnsTheConfiguredUrl() throws Exception {
         Signed first = signIn(employeeId, "sub-A");
         // A second session of the same account (its own login transaction), which logout must leave alone.
         Signed second = signInWithLink(first.linkId());
@@ -465,10 +465,7 @@ class HostedSessionIT extends IntegrationTestBase {
         JsonNode out = mapper.readTree(body(r));
         assertThat(out.get("logoutUrl").asText()).isEqualTo(settings.logoutUrl())
                 .startsWith("https://idp.example.invalid/logout?client_id=").contains("logout_uri=https%3A%2F%2Fapp.example.invalid%2Fsigned-out");
-        List<String> cookies = r.getResponse().getHeaders(HttpHeaders.SET_COOKIE);
-        assertThat(cookies).hasSize(3).allMatch(c -> c.contains("Max-Age=0"));
-        assertThat(cookies.stream().filter(c -> c.startsWith("__Host-hrp_session=;")).findFirst().orElseThrow()).contains("HttpOnly").contains("Secure");
-        assertThat(cookies.stream().anyMatch(c -> c.startsWith("XSRF-TOKEN=;"))).isTrue();
+        assertThat(r.getResponse().getHeaders(HttpHeaders.SET_COOKIE)).isEmpty();
         // Revoked in the database, with exactly one SIGN_OUT audit event carrying the session id and nothing secret.
         assertThat(OWNER_JDBC.queryForObject("SELECT revoked_reason FROM auth_session WHERE id = ?", String.class, first.sessionId())).isEqualTo("LOGOUT");
         var audit = OWNER_JDBC.queryForList("SELECT actor_user_id, target_id, summary::text AS summary FROM audit_event WHERE action = 'SIGN_OUT'");
@@ -484,6 +481,7 @@ class HostedSessionIT extends IntegrationTestBase {
         assertThat(OWNER_JDBC.queryForObject("SELECT count(*) FROM audit_event WHERE action = 'SIGN_OUT'", Long.class)).isEqualTo(1);
         assertThat(status(withCookie(get("/api/auth/me"), second))).isEqualTo(200);
         assertThat(status(withCookie(get("/api/me/profile"), second))).isEqualTo(200);
+        assertThat(status(unsafe("/api/auth/activity", second, "{}"))).as("a CSRF-protected write still works").isEqualTo(200);
         assertThat(OWNER_JDBC.queryForObject("SELECT revoked_at IS NULL FROM auth_session WHERE id = ?", Boolean.class, second.sessionId())).isTrue();
     }
 
@@ -495,7 +493,7 @@ class HostedSessionIT extends IntegrationTestBase {
         try {
             MvcResult r = hosted.perform(unsafe("/api/auth/logout", s, "{}")).andReturn();
             assertThat(r.getResponse().getStatus()).isEqualTo(500);
-            assertThat(r.getResponse().getHeaders(HttpHeaders.SET_COOKIE)).isEmpty();                           // nothing cleared: the sign-out did not happen
+            assertThat(r.getResponse().getHeaders(HttpHeaders.SET_COOKIE)).isEmpty();
             assertThat(body(r)).doesNotContain("logoutUrl");
             assertThat(OWNER_JDBC.queryForObject("SELECT revoked_at IS NULL FROM auth_session WHERE id = ?", Boolean.class, s.sessionId())).isTrue();
             assertThat(OWNER_JDBC.queryForObject("SELECT count(*) FROM audit_event WHERE action = 'SIGN_OUT'", Long.class)).isZero();
@@ -506,6 +504,35 @@ class HostedSessionIT extends IntegrationTestBase {
         }
         assertThat(status(unsafe("/api/auth/logout", s, "{}"))).isEqualTo(200);                                  // the user can simply retry
         assertThat(status(withCookie(get("/api/auth/me"), s))).isEqualTo(401);
+    }
+
+    // ---- retained cookies ----------------------------------------------------------------------------------------------
+
+    /** Nothing deletes the cookie, so the browser keeps sending it. It must restore nothing, by any route. */
+    @Test
+    void aRetainedCookieCannotRestoreARevokedOrExpiredSessionByAnyRoute() throws Exception {
+        // Expire the first one before the others exist, so each of the others is refused for its own reason only.
+        Signed expired = signIn(officerId, "sub-officer");
+        CLOCK.advance(SessionStore.IDLE);
+        Signed loggedOut = signIn(adminId, "sub-admin");
+        assertThat(status(withCookie(get("/api/auth/me"), loggedOut))).isEqualTo(200);
+        assertThat(status(unsafe("/api/auth/logout", loggedOut, "{}"))).isEqualTo(200);
+        Signed unlinked = signIn(employeeId, "sub-A");
+        links.revoke(unlinked.linkId(), null, "test");
+
+        for (Signed dead : List.of(loggedOut, expired, unlinked)) {
+            OffsetDateTime seen = lastSeen(dead);
+            List<MockHttpServletRequestBuilder> attempts = List.of(
+                    withCookie(get("/api/auth/me"), dead), poll(dead), withCookie(get("/api/auth/session"), dead),
+                    unsafe("/api/auth/activity", dead, "{}"), withCookie(get("/api/me/profile"), dead),
+                    withCookie(get("/api/employees"), dead), unsafe("/api/employees", dead, "{}"), unsafe("/api/auth/logout", dead, "{}"));
+            for (MockHttpServletRequestBuilder b : attempts) {
+                MvcResult r = hosted.perform(b).andReturn();
+                assertThat(r.getResponse().getStatus()).as(r.getRequest().getMethod() + " " + r.getRequest().getRequestURI()).isEqualTo(401);
+                assertThat(r.getResponse().getHeaders(HttpHeaders.SET_COOKIE)).isEmpty();
+            }
+            assertThat(lastSeen(dead)).as("a retained cookie records no activity").isEqualTo(seen);
+        }
     }
 
     // ---- finishing the provider sign-out once the app session is gone ---------------------------------------------------
@@ -528,7 +555,7 @@ class HostedSessionIT extends IntegrationTestBase {
         CLOCK.advance(SessionStore.IDLE);
         assertGivesTheConfiguredLogoutUrl(withCookie(get(PROVIDER_LOGOUT), expired), "expired");
         assertThat(hosted.perform(withCookie(get(PROVIDER_LOGOUT), expired)).andReturn().getResponse().getHeaders(HttpHeaders.SET_COOKIE))
-                .as("the stale cookie is cleared").anyMatch(c -> c.startsWith("__Host-hrp_session=;") && c.contains("Max-Age=0"));
+                .as("the stale cookie is ignored, not deleted").isEmpty();
 
         Signed revoked = signIn(officerId, "sub-B");
         links.revoke(revoked.linkId(), null, "test");

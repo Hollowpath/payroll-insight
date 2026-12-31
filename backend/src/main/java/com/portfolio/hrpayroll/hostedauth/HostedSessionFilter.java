@@ -10,7 +10,6 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.net.URI;
-import java.time.Duration;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
@@ -18,7 +17,6 @@ import java.util.Set;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
-import org.springframework.http.ResponseCookie;
 import org.springframework.security.core.context.SecurityContext;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.core.context.SecurityContextImpl;
@@ -77,11 +75,8 @@ public class HostedSessionFilter extends OncePerRequestFilter {
             Optional<SessionStore.Resolved> resolved = sessions.resolve(cookies.get(0), settings.issuer());
             if (resolved.isPresent()) session = new HostedSession(cookies.get(0), resolved.get());
         }
-        if (!cookies.isEmpty() && session == null) {
-            // A cookie that no longer authenticates (expired, revoked, link or account changed) is cleared.
-            response.addHeader(HttpHeaders.SET_COOKIE, ResponseCookie.from(HostedAuthEndpoints.SESSION_COOKIE, "").httpOnly(true).secure(true)
-                    .path("/").sameSite("Strict").maxAge(Duration.ZERO).build().toString());
-        }
+        // A cookie that no longer authenticates (expired, revoked, link or account changed) is simply ignored, not deleted: this
+        // answer can arrive after the browser already holds a newer session under the same name.
         if (unsafe && session != null && !CsrfTokens.matches(settings.csrfKey(), session.resolved().sessionId(), request.getHeader(CSRF_HEADER))) {
             refuse(response, CSRF_PROBLEM_TYPE, "The CSRF token is missing or invalid.");
             return;

@@ -232,6 +232,7 @@ class HostedLoginFlowIT extends IntegrationTestBase {
         assertThat(r.getResponse().getStatus()).isEqualTo(302);
         assertThat(r.getResponse().getHeader(HttpHeaders.LOCATION)).isEqualTo("/signin/error");
         assertThat(issuedSession(r)).isFalse();
+        assertThat(r.getResponse().getHeaders(HttpHeaders.SET_COOKIE)).isEmpty();
         assertThat(sessionRows()).isZero();
     }
 
@@ -255,7 +256,7 @@ class HostedLoginFlowIT extends IntegrationTestBase {
         List<String> cookies = r.getResponse().getHeaders(HttpHeaders.SET_COOKIE);
         String session = cookies.stream().filter(c -> c.startsWith("__Host-hrp_session=")).findFirst().orElseThrow();
         assertThat(session).contains("Secure").contains("HttpOnly").contains("SameSite=Strict").contains("Path=/").contains("Max-Age=28800").doesNotContain("Domain");
-        assertThat(cookies.stream().filter(c -> c.startsWith("__Host-hrp_tx=")).findFirst().orElseThrow()).contains("Max-Age=0");   // binder cleared
+        assertThat(cookies).as("the binder is not touched").hasSize(2).noneMatch(c -> c.startsWith("__Host-hrp_tx="));
         // One exchange, with the client secret and a verifier that matches the challenge sent at the start.
         assertThat(stub.exchanges.get()).isEqualTo(1);
         assertThat(stub.badClientAuth.get()).isZero();
@@ -313,8 +314,54 @@ class HostedLoginFlowIT extends IntegrationTestBase {
         MvcResult replay = callback(l, code, l.state(), l.binder());
         assertThat(replay.getResponse().getHeader(HttpHeaders.LOCATION)).isEqualTo("/signin/error");
         assertThat(issuedSession(replay)).isFalse();
+        assertThat(replay.getResponse().getHeaders(HttpHeaders.SET_COOKIE)).isEmpty();
         assertThat(stub.exchanges.get()).isEqualTo(1);
         assertThat(sessionRows()).isEqualTo(1);
+    }
+
+    @Test
+    void aConsumedLoginCannotBeReplayedWithTheRetainedBinderEvenAfterItsSessionIsRevoked() throws Exception {
+        links.create(accountA, ISSUER, "sub-A", null);
+        Login l = loginIssuing("sub-A", null);
+        String code = newCode(l);
+        String session = sessionCookie(callback(l, code, l.state(), l.binder()));
+        assertThat(sessions.revoke(session, "LOGOUT")).isTrue();
+
+        // The browser still holds the binder. Neither the same code nor a fresh one for the same transaction works.
+        for (String again : List.of(code, newCode(l))) {
+            MvcResult replay = callback(l, again, l.state(), l.binder());
+            assertThat(replay.getResponse().getHeader(HttpHeaders.LOCATION)).isEqualTo("/signin/error");
+            assertThat(replay.getResponse().getHeaders(HttpHeaders.SET_COOKIE)).isEmpty();
+        }
+        assertThat(stub.exchanges.get()).isEqualTo(1);
+        assertThat(sessionRows()).isEqualTo(1);
+        assertThat(sessions.resolve(session, ISSUER)).isEmpty();
+    }
+
+    @Test
+    void anOldFailedOrReplayedCallbackLeavesANewerBinderAloneAndTheNewerLoginStillCompletes() throws Exception {
+        links.create(accountA, ISSUER, "sub-A", null);
+        Login old = loginIssuing("sub-A", null);
+        String oldCode = newCode(old);
+        assertThat(issuedSession(callback(old, oldCode, old.state(), old.binder()))).isTrue();
+        Login abandoned = begin(null);
+        Login newer = loginIssuing("sub-A", null);      // the browser's binder cookie now holds this login's value
+
+        // Old answers that are delivered late, sent as the browser would send them: with whatever binder it holds now.
+        var providerError = get("/api/auth/hosted/callback").param("error", "access_denied").param("state", abandoned.state())
+                .cookie(new Cookie(HostedAuthEndpoints.BINDER_COOKIE, newer.binder()));
+        for (MvcResult late : List.of(callback(old, oldCode, old.state(), newer.binder()),      // replayed
+                callback(old, oldCode, old.state(), old.binder()),                               // replayed, sent before the newer start
+                callback(abandoned, "unknown-code", abandoned.state(), newer.binder()),          // failed: not this binder's login
+                mockMvc.perform(providerError).andReturn())) {
+            assertThat(late.getResponse().getHeader(HttpHeaders.LOCATION)).isEqualTo("/signin/error");
+            assertThat(late.getResponse().getHeaders(HttpHeaders.SET_COOKIE)).isEmpty();
+        }
+
+        MvcResult done = callback(newer);
+        assertThat(issuedSession(done)).isTrue();
+        assertThat(sessions.resolve(sessionCookie(done), ISSUER)).isPresent();
+        assertThat(sessionRows()).isEqualTo(2);
     }
 
     @Test
@@ -448,6 +495,7 @@ class HostedLoginFlowIT extends IntegrationTestBase {
             MvcResult r = callback(l);
             assertThat(r.getResponse().getHeader(HttpHeaders.LOCATION)).isEqualTo("/signin/not-authorized");   // no subject anywhere in the URL
             assertThat(issuedSession(r)).isFalse();
+            assertThat(r.getResponse().getHeaders(HttpHeaders.SET_COOKIE)).isEmpty();
         }
         links.create(accountA, ISSUER, "sub-A", null);
         OWNER_JDBC.update("UPDATE user_identity SET active = false WHERE id = ?", accountA);

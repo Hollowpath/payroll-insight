@@ -96,7 +96,7 @@ path as the application requires, and the stub itself.
    application's sessions are all TLS in `pg_stat_ssl`). A wrong CA and a wrong host name (`postgres`, not on the certificate) were refused with a verification
    error by the psql steps, Flyway (`migrate flyway`), operator, cleanup and the web application; `PGSSLMODE=prefer` was refused before connecting by both scripts. With the server logging every DDL statement, no generated secret appears in any service or one-shot log.
 3. Only the proxy publishes a port, on loopback; each service's credential variables are its own; the SPA and API answer on one origin; the backend is uid 10001, worker off, no seed variable.
-4. The 12 browser checks of `docs/hosted-smoke-test.md` through the proxy (callback binder cookie, session cookie attributes, CSRF header and refusal, Officer link, logout, copied-cookie replay).
+4. The 12 browser checks of `docs/hosted-smoke-test.md` through the proxy (callback binder cookie, session cookie attributes, CSRF header and refusal, Officer link, logout, copied-cookie replay). The backend has since stopped deleting cookies on sign-out and callback replies (`docs/hosted-runbook.md`, "Cookies after a session or sign-in ends").
 5. Proxy log: the callback appears by path and status only; no query, code, state or credential marker; none of the captured code, state, session and XSRF values appears in any service or one-shot log.
 6. **Payslip.** With the worker explicitly enabled, the real worker rendered and issued a PDF for the fixture's Paid run; the employee, signed in through the proxy, listed
    it and downloaded it from `/api/me/payslips/{run}/document` (`application/pdf`, `no-store`; unauthenticated: 401); the sha-256 of the response equals the stored checksum

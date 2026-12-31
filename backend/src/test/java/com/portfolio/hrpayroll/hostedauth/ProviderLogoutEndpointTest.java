@@ -45,7 +45,7 @@ class ProviderLogoutEndpointTest {
         assertThat(r.getResponse().getHeader(HttpHeaders.CACHE_CONTROL)).isEqualTo("no-store");
         assertThat(new ObjectMapper().readTree(r.getResponse().getContentAsString()).get("logoutUrl").asText())
                 .isEqualTo(IdTokenValidatorTest.SETTINGS.logoutUrl());
-        assertThat(r.getResponse().getHeader(HttpHeaders.SET_COOKIE)).startsWith(HostedAuthEndpoints.SESSION_COOKIE + "=;").contains("Max-Age=0");
+        assertThat(r.getResponse().getHeaders(HttpHeaders.SET_COOKIE)).as("a stale cookie is ignored, not deleted").isEmpty();
         assertThat(mvc.perform(get(PATH)).andReturn().getResponse().getStatus()).as("no cookie at all").isEqualTo(200);
     }
 

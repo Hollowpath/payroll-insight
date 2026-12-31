@@ -262,7 +262,7 @@ class HostedEndToEndIT extends IntegrationTestBase {
         assertThat(status(unsafe("/api/identity-links/" + employeeId + "/revoke", admin, Map.of("reason", "synthetic test")))).isEqualTo(200);
         MvcResult after = run(as(get("/api/auth/me"), employee));
         assertThat(after.getResponse().getStatus()).isEqualTo(401);
-        assertThat(after.getResponse().getHeaders(HttpHeaders.SET_COOKIE).get(0)).startsWith(HostedAuthEndpoints.SESSION_COOKIE + "=;");
+        assertThat(after.getResponse().getHeaders(HttpHeaders.SET_COOKIE)).isEmpty();
         assertThat(status(get("/api/auth/hosted/login"))).as("the revoked person can start again, but is refused at the callback").isEqualTo(302);
 
         // 5. Logout: CSRF-protected POST, then the same cookie, copied, is dead.
@@ -273,7 +273,7 @@ class HostedEndToEndIT extends IntegrationTestBase {
         MvcResult out = run(unsafe("/api/auth/logout", admin, Map.of()));
         assertThat(out.getResponse().getStatus()).isEqualTo(200);
         assertThat(json(out).get("logoutUrl").asText()).startsWith("https://idp.example.invalid/logout?client_id=");
-        assertThat(out.getResponse().getHeaders(HttpHeaders.SET_COOKIE)).anyMatch(c -> c.startsWith(HostedAuthEndpoints.SESSION_COOKIE + "=;") && c.contains("Max-Age=0"));
+        assertThat(out.getResponse().getHeaders(HttpHeaders.SET_COOKIE)).isEmpty();
         assertThat(status(as(get("/api/auth/me"), admin))).as("the copied cookie").isEqualTo(401);
         assertThat(status(as(get("/api/employees"), admin))).isEqualTo(401);
         assertThat(status(unsafe("/api/employees", admin, validCreateBody("X", "000000444444", "x@example.invalid", "EMPLOYEE")))).isEqualTo(401);
