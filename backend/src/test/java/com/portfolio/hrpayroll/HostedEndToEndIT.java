@@ -155,7 +155,13 @@ class HostedEndToEndIT extends IntegrationTestBase {
     @Autowired ObjectMapper mapper;
 
     /** One signed-in browser: the session cookie value and the readable CSRF cookie value the SPA would echo. */
-    record Browser(String session, String csrf) {}
+    record Browser(String session, String csrf, String account) {}
+
+    /** What the page learns at load: its account and its CSRF token, both from /me. */
+    Browser browser(String session) throws Exception {
+        JsonNode me = new ObjectMapper().readTree(mvc.perform(get("/api/auth/me").cookie(HostedTestSupport.sessionCookie(session))).andReturn().getResponse().getContentAsString());
+        return new Browser(session, me.get("csrfToken").asText(), me.get("userId").asText());
+    }
 
     @BeforeEach
     void setUp() {
@@ -197,13 +203,13 @@ class HostedEndToEndIT extends IntegrationTestBase {
         MvcResult done = mvc.perform(get("/api/auth/hosted/callback").param("code", code).param("state", q.get("state"))
                 .cookie(new Cookie(HostedAuthEndpoints.BINDER_COOKIE, binder))).andReturn();
         assertThat(done.getResponse().getStatus()).isEqualTo(302);
-        String session = cookieValue(done, HostedAuthEndpoints.SESSION_COOKIE);
+        String session = HostedTestSupport.issuedSessionValue(done);
         assertThat(session).as("a session was issued for " + done.getResponse().getHeader(HttpHeaders.LOCATION)).isNotNull();
-        return new Browser(session, cookieValue(done, HostedAuthEndpoints.CSRF_COOKIE));
+        return browser(session);
     }
 
     MockHttpServletRequestBuilder as(MockHttpServletRequestBuilder b, Browser who) {
-        return who == null ? b : b.cookie(new Cookie(HostedAuthEndpoints.SESSION_COOKIE, who.session()));
+        return who == null ? b : b.cookie(HostedTestSupport.sessionCookie(who.session())).header(HostedSessionFilter.EXPECTED_ACCOUNT_HEADER, who.account());
     }
 
     MockHttpServletRequestBuilder unsafe(String path, Browser who, Object body) throws Exception {
@@ -273,7 +279,7 @@ class HostedEndToEndIT extends IntegrationTestBase {
         MvcResult out = run(unsafe("/api/auth/logout", admin, Map.of()));
         assertThat(out.getResponse().getStatus()).isEqualTo(200);
         assertThat(json(out).get("logoutUrl").asText()).startsWith("https://idp.example.invalid/logout?client_id=");
-        assertThat(out.getResponse().getHeaders(HttpHeaders.SET_COOKIE)).isEmpty();
+        HostedTestSupport.assertOnlyAMarker(out);                       // nothing is deleted
         assertThat(status(as(get("/api/auth/me"), admin))).as("the copied cookie").isEqualTo(401);
         assertThat(status(as(get("/api/employees"), admin))).isEqualTo(401);
         assertThat(status(unsafe("/api/employees", admin, validCreateBody("X", "000000444444", "x@example.invalid", "EMPLOYEE")))).isEqualTo(401);

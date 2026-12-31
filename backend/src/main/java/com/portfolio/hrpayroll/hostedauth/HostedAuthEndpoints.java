@@ -3,6 +3,7 @@ package com.portfolio.hrpayroll.hostedauth;
 import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.Arrays;
 import java.util.List;
 import org.slf4j.Logger;
@@ -21,15 +22,16 @@ import org.springframework.web.bind.annotation.RequestParam;
  * hosted readiness checks. Cookies: opaque values only, __Host- prefix, Secure, HttpOnly; the binder is Lax (it must survive the
  * cross-site return from the provider), the session is Strict.
  *
- * <p>No response deletes a cookie. Browsers apply Set-Cookie by name, so a late answer to an old request would delete a newer
- * session's or login's cookie. A cookie that is left behind grants nothing: sessions are checked against the database on every
- * request, and a login transaction can be consumed only once. Cookies end by their lifetime or are replaced at the next issue.
+ * <p>Each sign-in's session cookie has its own name (see {@link SessionCookies}), so a late answer can neither overwrite nor delete a
+ * newer session. Browsers apply Set-Cookie by name, so no response here deletes a cookie; only /api/auth/me expires cookies strictly
+ * older than the newest. A cookie that is left behind grants nothing: sessions are checked against the database on every request, and
+ * a login transaction can be consumed only once.
  */
 @RequestMapping("/api/auth/hosted")
 public class HostedAuthEndpoints {
     public static final String BINDER_COOKIE = "__Host-hrp_tx";
-    public static final String SESSION_COOKIE = "__Host-hrp_session";
-    public static final String CSRF_COOKIE = "XSRF-TOKEN";
+    /** Every session cookie (and marker) is named with this prefix plus 16 random characters. */
+    public static final String SESSION_COOKIE_PREFIX = SessionCookies.PREFIX;
     private static final Logger log = LoggerFactory.getLogger(HostedAuthEndpoints.class);
     static final String FAILED_PATH = "/signin/error";
 
@@ -64,18 +66,22 @@ public class HostedAuthEndpoints {
         }
         // No outcome touches the binder cookie: by now it may belong to a newer login.
         if (outcome instanceof HostedLoginService.SignedIn ok) {
-            ResponseCookie session = cookie(SESSION_COOKIE, ok.sessionCookieValue(), "Strict", SessionStore.ABSOLUTE);
-            ResponseCookie csrf = ResponseCookie.from(CSRF_COOKIE, ok.csrfToken()).secure(true).path("/").sameSite("Strict")
-                    .maxAge(SessionStore.ABSOLUTE).build();      // readable by the SPA (not HttpOnly) so it can echo it in a header
             return ResponseEntity.status(HttpStatus.FOUND).header(HttpHeaders.LOCATION, ok.returnPath())
-                    .header(HttpHeaders.SET_COOKIE, session.toString())
-                    .header(HttpHeaders.SET_COOKIE, csrf.toString())
+                    .header(HttpHeaders.SET_COOKIE, SessionCookies.session(ok.sessionCookieValue()).toString())
                     .header(HttpHeaders.CACHE_CONTROL, "no-store").build();
         }
-        if (outcome instanceof HostedLoginService.NotAuthorized) {
-            return redirect("/signin/not-authorized");       // no subject in the URL, fragment or otherwise
+        if (outcome instanceof HostedLoginService.NotAuthorized refused) {
+            return redirect("/signin/not-authorized", refused.abandonedStartedAt());   // no subject in the URL, fragment or otherwise
         }
-        return redirect(FAILED_PATH);
+        return redirect(FAILED_PATH, outcome instanceof HostedLoginService.Failed f ? f.abandonedStartedAt() : null);
+    }
+
+    /** A consumed ordinary sign-in that did not succeed still outranks the sign-ins started before it: a marker cookie says so. */
+    private ResponseEntity<Void> redirect(String location, Instant abandonedStartedAt) {
+        ResponseEntity<Void> plain = redirect(location);
+        if (abandonedStartedAt == null) return plain;
+        return ResponseEntity.status(plain.getStatusCode()).headers(plain.getHeaders())
+                .header(HttpHeaders.SET_COOKIE, service.marker(abandonedStartedAt).toString()).build();
     }
 
     private static ResponseEntity<Void> redirect(String location) {

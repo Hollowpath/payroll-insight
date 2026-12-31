@@ -5,13 +5,10 @@ import com.portfolio.hrpayroll.security.AppAuthentication;
 import com.portfolio.hrpayroll.security.AppPrincipal;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
-import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.net.URI;
-import java.util.Arrays;
-import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import org.springframework.http.HttpHeaders;
@@ -24,11 +21,15 @@ import org.springframework.web.filter.OncePerRequestFilter;
 import tools.jackson.databind.ObjectMapper;
 
 /**
- * Hosted-mode authentication, once per request. The identity comes ONLY from the opaque session cookie, re-checked in PostgreSQL
+ * Hosted-mode authentication, once per request. The identity comes ONLY from an opaque session cookie (the newest one the browser
+ * holds, see {@link SessionCookies}), re-checked in PostgreSQL
  * every time (session unrevoked and unexpired, link ACTIVE and of this issuer and account, account active); role and employee id
  * come from the database. The Authorization header is never read, so a bearer token cannot grant access in this mode. CSRF
  * protection for unsafe methods: the configured same origin first, then the session-bound token in X-XSRF-TOKEN. A plain class
  * (not a bean), registered only by the hosted chain.
+ *
+ * <p>Account binding: the browser's account can change under an open page, so an authenticated API request must name the account it was
+ * made for in {@code X-Expected-Account}. A missing or different one is refused (409) before CSRF, activity or anything else.
  */
 public class HostedSessionFilter extends OncePerRequestFilter {
     public static final String SESSION_ATTRIBUTE = HostedSessionFilter.class.getName() + ".session";
@@ -36,6 +37,9 @@ public class HostedSessionFilter extends OncePerRequestFilter {
     /** Stable, machine-readable problem types: the SPA keys on these, never on the human text. */
     public static final String CSRF_PROBLEM_TYPE = "urn:hrpayroll:problem:csrf-refused";
     public static final String ORIGIN_PROBLEM_TYPE = "urn:hrpayroll:problem:origin-refused";
+    public static final String ACCOUNT_CHANGED_PROBLEM_TYPE = "urn:hrpayroll:problem:account-changed";
+    /** The user id the page was built for (from /api/auth/me). */
+    public static final String EXPECTED_ACCOUNT_HEADER = "X-Expected-Account";
     /**
      * Sent by the SPA on its own periodic checks (not on anything the person did): such a request is authenticated as usual but does NOT count as
      * activity, so background polling can never keep an abandoned session alive. Honoured on safe methods only.
@@ -45,6 +49,8 @@ public class HostedSessionFilter extends OncePerRequestFilter {
     public static final String TIMING_PATH = "/api/auth/session";
     /** Asking where to finish a provider sign-out is never activity either: it must not keep alive the session it reports. */
     public static final String PROVIDER_LOGOUT_PATH = "/api/auth/hosted/provider-logout";
+    private static final String ME_PATH = "/api/auth/me";
+    private static final String STEP_UP_PATH = "/api/account/email-change/step-up";
     private static final Set<String> SAFE_METHODS = Set.of("GET", "HEAD", "OPTIONS");
 
     /** The raw cookie is kept in the request only so logout can revoke by it; it is never logged or exposed in a response. */
@@ -65,23 +71,31 @@ public class HostedSessionFilter extends OncePerRequestFilter {
             throws ServletException, IOException {
         boolean unsafe = !SAFE_METHODS.contains(request.getMethod());
         if (unsafe && !sameOrigin(request)) {
-            refuse(response, ORIGIN_PROBLEM_TYPE, "The request origin is not allowed.");
+            refuse(response, HttpStatus.FORBIDDEN, ORIGIN_PROBLEM_TYPE, "The request origin is not allowed.");
             return;
         }
         HostedSession session = null;
-        List<String> cookies = request.getCookies() == null ? List.of() : Arrays.stream(request.getCookies())
-                .filter(c -> HostedAuthEndpoints.SESSION_COOKIE.equals(c.getName())).map(Cookie::getValue).toList();
-        if (cookies.size() == 1) {
-            Optional<SessionStore.Resolved> resolved = sessions.resolve(cookies.get(0), settings.issuer());
-            if (resolved.isPresent()) session = new HostedSession(cookies.get(0), resolved.get());
+        SessionCookies.Selection cookies = SessionCookies.select(request, sessions, settings.csrfKey());
+        if (cookies.newest() != null) {
+            Optional<SessionStore.Resolved> resolved = sessions.resolve(cookies.newest(), settings.issuer());
+            if (resolved.isPresent()) session = new HostedSession(cookies.newest(), resolved.get());
         }
-        // A cookie that no longer authenticates (expired, revoked, link or account changed) is simply ignored, not deleted: this
-        // answer can arrive after the browser already holds a newer session under the same name.
-        if (unsafe && session != null && !CsrfTokens.matches(settings.csrfKey(), session.resolved().sessionId(), request.getHeader(CSRF_HEADER))) {
-            refuse(response, CSRF_PROBLEM_TYPE, "The CSRF token is missing or invalid.");
+        // A cookie that no longer authenticates is not deleted: it must keep outranking the older ones. Only /me tidies up, and only
+        // cookies the server recognises that are strictly older than the newest, which no late answer can turn into anything current.
+        if ("GET".equals(request.getMethod()) && ME_PATH.equals(request.getRequestURI())) {
+            cookies.older().stream().limit(SessionCookies.MAX_PRUNED)
+                    .forEach(name -> response.addHeader(HttpHeaders.SET_COOKIE, SessionCookies.expired(name).toString()));
+        }
+        if (session != null && needsExpectedAccount(request)
+                && !session.resolved().userIdentityId().toString().equals(request.getHeader(EXPECTED_ACCOUNT_HEADER))) {
+            refuse(response, HttpStatus.CONFLICT, ACCOUNT_CHANGED_PROBLEM_TYPE, "The signed-in account in this browser is not the one this page was opened for.");
             return;
         }
-        if (session != null && countsAsActivity(request, unsafe)) sessions.touch(session.resolved().sessionId());   // after the CSRF check: a refused request is not activity
+        if (unsafe && session != null && !CsrfTokens.matches(settings.csrfKey(), session.resolved().sessionId(), request.getHeader(CSRF_HEADER))) {
+            refuse(response, HttpStatus.FORBIDDEN, CSRF_PROBLEM_TYPE, "The CSRF token is missing or invalid.");
+            return;
+        }
+        if (session != null && countsAsActivity(request, unsafe, session)) sessions.touch(session.resolved().sessionId());   // after the checks: a refused request is not activity
         SecurityContext previous = SecurityContextHolder.getContext();
         try {
             if (session != null) {
@@ -96,9 +110,21 @@ public class HostedSessionFilter extends OncePerRequestFilter {
         }
     }
 
-    private static boolean countsAsActivity(HttpServletRequest request, boolean unsafe) {
+    private static boolean needsExpectedAccount(HttpServletRequest request) {
+        String path = request.getRequestURI();
+        if (ME_PATH.equals(path) || "/api/auth/mode".equals(path) || path.startsWith("/api/auth/hosted/")) return false;
+        if ("/actuator/health".equals(path) || path.startsWith("/actuator/health/")) return false;
+        return !("GET".equals(request.getMethod()) && STEP_UP_PATH.equals(path));
+    }
+
+    private static boolean countsAsActivity(HttpServletRequest request, boolean unsafe, HostedSession session) {
         String path = request.getRequestURI();
         if (TIMING_PATH.equals(path) || PROVIDER_LOGOUT_PATH.equals(path)) return false;
+        // The step-up cannot carry the expected-account header: a page naming another account (or none) starts nothing and is not activity.
+        if (STEP_UP_PATH.equals(path)) {
+            String[] account = request.getParameterValues("account");
+            if (account == null || account.length != 1 || !account[0].equals(session.resolved().userIdentityId().toString())) return false;
+        }
         return unsafe || request.getHeader(BACKGROUND_HEADER) == null;
     }
 
@@ -118,10 +144,10 @@ public class HostedSessionFilter extends OncePerRequestFilter {
         }
     }
 
-    private void refuse(HttpServletResponse response, String type, String detail) throws IOException {
-        response.setStatus(HttpStatus.FORBIDDEN.value());
+    private void refuse(HttpServletResponse response, HttpStatus status, String type, String detail) throws IOException {
+        response.setStatus(status.value());
         response.setContentType(MediaType.APPLICATION_PROBLEM_JSON_VALUE);
-        var problem = GlobalExceptionHandler.problem(HttpStatus.FORBIDDEN, "Forbidden", detail, null);
+        var problem = GlobalExceptionHandler.problem(status, status.getReasonPhrase(), detail, null);
         problem.setType(URI.create(type));
         mapper.writeValue(response.getOutputStream(), problem);
     }

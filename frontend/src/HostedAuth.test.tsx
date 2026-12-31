@@ -5,12 +5,12 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
 import { AuthProvider } from './auth';
-import { csrfToken, isCsrfRefusal, request, setAccessToken, setHostedMode } from './http';
+import { csrfToken, isCsrfRefusal, pinAccount, request, setAccessToken, setHostedMode } from './http';
 import { browser } from './navigation';
 import { admin, count, mockApi, officer, only, type Call, type Handler } from './test-harness';
 
 const hostedMode: Handler = () => ({ status: 200, body: { mode: 'hosted' } });
-const meAs = (user: object): Handler => () => ({ status: 200, body: user });
+const meAs = (user: object): Handler => () => ({ status: 200, body: { ...user, csrfToken: 'csrf-one' } });
 const unauthenticated: Handler = () => ({ status: 401, body: { title: 'Unauthorized', detail: 'Sign in required.' } });
 const csrfRefusal: Handler = () => ({ status: 403, body: { type: 'urn:hrpayroll:problem:csrf-refused', title: 'Forbidden', detail: 'Any wording at all.' } });
 const LOGOUT_URL = 'https://idp.example.invalid/logout?client_id=synthetic&logout_uri=https%3A%2F%2Fapp.example.invalid%2Fsignin';
@@ -33,14 +33,12 @@ const storageEmpty = () => expect([localStorage.length, sessionStorage.length]).
 
 beforeEach(() => {
   go = vi.spyOn(browser, 'go').mockImplementation(() => {});
-  document.cookie = 'XSRF-TOKEN=csrf-one; path=/';
 });
 afterEach(() => {
   vi.unstubAllGlobals();
   go.mockRestore();
   setHostedMode(false);
   setAccessToken(null);
-  document.cookie = 'XSRF-TOKEN=; path=/; max-age=0';
   localStorage.clear();
   sessionStorage.clear();
 });
@@ -187,7 +185,7 @@ describe('hosted sign-in and restore', () => {
 });
 
 describe('CSRF header', () => {
-  it('echoes the current XSRF-TOKEN cookie on unsafe requests only, never a bearer token', async () => {
+  it('sends the pinned token on unsafe requests only, never one from a cookie, and never a bearer token', async () => {
     setHostedMode(true);
     setAccessToken('local-token-must-be-ignored');
     const calls = mockApi({
@@ -195,14 +193,17 @@ describe('CSRF header', () => {
       'GET /api/x': () => ({ status: 200, body: {} }),
       'DELETE /api/x': () => ({ status: 204 }),
     });
+    pinAccount({ userId: 'u1', csrfToken: 'csrf-one' });
+    document.cookie = 'XSRF-TOKEN=from-a-cookie; path=/';
     await request('/x');
     await request('/x', { method: 'POST' });
-    document.cookie = 'XSRF-TOKEN=csrf%2Ftwo; path=/';                // rotated at the next sign-in: read fresh every time
+    pinAccount({ userId: 'u1', csrfToken: 'csrf-two' });              // the next restore
     await request('/x', { method: 'DELETE' });
-    expect(csrfToken()).toBe('csrf/two');
+    expect(csrfToken()).toBe('csrf-two');
+    document.cookie = 'XSRF-TOKEN=; path=/; max-age=0';
     expect(only(calls, 'GET /api/x')[0].headers.has('X-XSRF-TOKEN')).toBe(false);
     expect(only(calls, 'POST /api/x')[0].headers.get('X-XSRF-TOKEN')).toBe('csrf-one');
-    expect(only(calls, 'DELETE /api/x')[0].headers.get('X-XSRF-TOKEN')).toBe('csrf/two');
+    expect(only(calls, 'DELETE /api/x')[0].headers.get('X-XSRF-TOKEN')).toBe('csrf-two');
     expect(noAuthMaterial(calls)).toBe(true);
   });
 

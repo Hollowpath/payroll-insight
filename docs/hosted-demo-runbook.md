@@ -234,9 +234,10 @@ Needs a run with the stack up (`40-stages.sh <run> all` done) and the Admin able
 
 ```js
 // step 5, in the Admin's signed-in tab (replace both placeholders; nothing is stored)
-const csrf = decodeURIComponent(document.cookie.split('; ').find(c => c.startsWith('XSRF-TOKEN=')).split('=')[1]);
+const me = await fetch('/api/auth/me').then(r => r.json());
+const bound = { 'Content-Type': 'application/json', 'X-XSRF-TOKEN': me.csrfToken, 'X-Expected-Account': me.userId };
 await fetch('/api/identity-links', { method: 'POST', credentials: 'same-origin',
-  headers: { 'Content-Type': 'application/json', 'X-XSRF-TOKEN': csrf },
+  headers: bound,
   body: JSON.stringify({ userId: '<account id from step 4>', subject: '<employee subject>' }) }).then(r => r.status);
 ```
 Refusals: `403` means the caller is not the Admin or the target is not an Employee account (an Admin or Officer link is operator-only); `409` means the account or the subject is already linked. Replacing or revoking a link is not part of the demo (the owner decision of 2026-12-04 in `hosted-runbook.md`): rebuild the environment instead.
@@ -343,8 +344,9 @@ Every step below was run through the application's own API by the packaged smoke
 
 ```js
 // in the Admin's signed-in tab; send once per call (replace the placeholders)
-const csrf = decodeURIComponent(document.cookie.split('; ').find(c => c.startsWith('XSRF-TOKEN=')).split('=')[1]);
-const post = (url, body) => fetch(url, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-XSRF-TOKEN': csrf }, body: JSON.stringify(body) }).then(r => r.status);
+const me = await fetch('/api/auth/me').then(r => r.json());
+const bound = { 'Content-Type': 'application/json', 'X-XSRF-TOKEN': me.csrfToken, 'X-Expected-Account': me.userId };
+const post = (url, body) => fetch(url, { method: 'POST', credentials: 'same-origin', headers: bound, body: JSON.stringify(body) }).then(r => r.status);
 await post('/api/employees/<employeeId>/jurisdiction', { jurisdiction: 'SELANGOR', effectiveFrom: '<join date>', reason: 'Company work jurisdiction' });
 await post('/api/employees/<employeeId>/tax-declaration', { effectiveFrom: '<join date>', taxResidency: 'RESIDENT', category1: 'YES', priorEmployerIncome: 'NO', tp1OptionalClaims: 'NO', zakat: 'NO',
   disability: 'NO', dependants: 'NO', benefitsInKind: 'NO', livingAccommodation: 'NO', additionalRemuneration: 'NO', specialTaxRegime: 'NO', reason: 'Starting supported profile' });

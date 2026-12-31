@@ -35,6 +35,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Date;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterAll;
@@ -180,12 +181,11 @@ class StepUpLoginFlowIT extends IntegrationTestBase {
     long now() { return clock.instant().getEpochSecond(); }
 
     static boolean issuedSession(MvcResult r) {
-        return r.getResponse().getHeaders(HttpHeaders.SET_COOKIE).stream().anyMatch(c -> c.startsWith(HostedAuthEndpoints.SESSION_COOKIE + "=") && !c.startsWith(HostedAuthEndpoints.SESSION_COOKIE + "=;"));
+        return HostedTestSupport.issuedSessionValue(r) != null;
     }
 
     static String sessionCookie(MvcResult r) {
-        String c = r.getResponse().getHeaders(HttpHeaders.SET_COOKIE).stream().filter(x -> x.startsWith(HostedAuthEndpoints.SESSION_COOKIE + "=")).findFirst().orElseThrow();
-        return c.substring(c.indexOf('=') + 1, c.indexOf(';'));
+        return java.util.Objects.requireNonNull(HostedTestSupport.issuedSessionValue(r));
     }
 
     UUID sessionIdOf(MvcResult r) {
@@ -309,7 +309,7 @@ class StepUpLoginFlowIT extends IntegrationTestBase {
         MvcResult r = callback(stepUpFor(accountA), "sub-A", now());
         String cookie = sessionCookie(r);
         SessionStore.Resolved who = sessions.resolve(cookie, ISSUER).orElseThrow();
-        assertThat(hostedSessions.signOut(cookie, who)).isTrue();
+        assertThat(hostedSessions.signOut(List.of(cookie), null)).isTrue();
         assertThat(stepUp.ready(who.sessionId())).isFalse();
         assertThat(stub.revokedTokens).hasSize(1);
     }
@@ -341,8 +341,7 @@ class StepUpLoginFlowIT extends IntegrationTestBase {
     void loggingOutWhileTheAuthenticationIsOpenEndsTheStepUpAndKeepsNothing() throws Exception {
         Initiator i = signedIn(accountA);
         Started up = stepUpFrom(i);
-        SessionStore.Resolved who = sessions.resolve(i.cookie(), ISSUER).orElseThrow();
-        assertThat(hostedSessions.signOut(i.cookie(), who)).isTrue();
+        assertThat(hostedSessions.signOut(List.of(i.cookie()), null)).isTrue();
 
         MvcResult r = callback(up, "sub-A", now());
 
@@ -413,9 +412,8 @@ class StepUpLoginFlowIT extends IntegrationTestBase {
     void aLogoutBetweenValidationAndIssuanceIsCaughtInsideTheIssuingTransaction() throws Exception {
         Initiator i = signedIn(accountA);
         Started up = stepUpFrom(i);
-        SessionStore.Resolved who = sessions.resolve(i.cookie(), ISSUER).orElseThrow();
         // The early check has passed; the logout lands after it and before the session is issued.
-        hostedSessions.hooksForTest(() -> assertThat(hostedSessions.signOut(i.cookie(), who)).isTrue(), () -> {});
+        hostedSessions.hooksForTest(() -> assertThat(hostedSessions.signOut(List.of(i.cookie()), null)).isTrue(), () -> {});
 
         MvcResult r = callback(up, "sub-A", now());
 
@@ -429,13 +427,12 @@ class StepUpLoginFlowIT extends IntegrationTestBase {
     void aLogoutRacingTheIssuanceWaitsForItInsteadOfSlippingBetweenCheckAndInsert() throws Exception {
         Initiator i = signedIn(accountA);
         Started up = stepUpFrom(i);
-        SessionStore.Resolved who = sessions.resolve(i.cookie(), ISSUER).orElseThrow();
         java.util.concurrent.atomic.AtomicReference<java.util.concurrent.Future<Boolean>> logout = new java.util.concurrent.atomic.AtomicReference<>();
         java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newSingleThreadExecutor();
         try {
             // Inside the issuing transaction, with the initiating session locked: a concurrent logout must block until the transaction ends.
             hostedSessions.hooksForTest(() -> {}, () -> {
-                logout.set(pool.submit(() -> hostedSessions.signOut(i.cookie(), who)));
+                logout.set(pool.submit(() -> hostedSessions.signOut(List.of(i.cookie()), null)));
                 assertThatThrownBy(() -> logout.get().get(700, java.util.concurrent.TimeUnit.MILLISECONDS)).isInstanceOf(java.util.concurrent.TimeoutException.class);
             });
 

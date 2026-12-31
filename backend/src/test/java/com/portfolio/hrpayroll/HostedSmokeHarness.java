@@ -11,6 +11,8 @@ import com.nimbusds.jwt.SignedJWT;
 import com.portfolio.hrpayroll.audit.AuditService;
 import com.portfolio.hrpayroll.common.OperationalClock;
 import com.portfolio.hrpayroll.employee.MeService;
+import com.portfolio.hrpayroll.hostedauth.AccountEmailChangeService;
+import com.portfolio.hrpayroll.hostedauth.AccountEmailEndpoints;
 import com.portfolio.hrpayroll.hostedauth.Attestation;
 import com.portfolio.hrpayroll.hostedauth.EmployeeIdentityLinks;
 import com.portfolio.hrpayroll.hostedauth.HostedAuthEndpoints;
@@ -29,6 +31,7 @@ import com.portfolio.hrpayroll.hostedauth.LoginTransactionStore;
 import com.portfolio.hrpayroll.hostedauth.RemoteKeySettings;
 import com.portfolio.hrpayroll.hostedauth.RemoteKeySource;
 import com.portfolio.hrpayroll.hostedauth.SessionStore;
+import com.portfolio.hrpayroll.hostedauth.StepUpTokens;
 import com.portfolio.hrpayroll.security.AuthMode;
 import com.portfolio.hrpayroll.security.HostedSecurityChain;
 import com.sun.net.httpserver.HttpExchange;
@@ -47,6 +50,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -95,6 +100,9 @@ class HostedSmokeHarness extends IntegrationTestBase {
     static final Map<String, Grant> GRANTS = new ConcurrentHashMap<>();
     static volatile String currentRole = "admin";
     static volatile HostedProvisioning provisioning;
+    /** When set, the next token exchanges wait (at most 9 s, inside both the client timeout and the 15 s issuing deadline). */
+    static volatile CountDownLatch exchangeHold;
+    static volatile boolean exchangeWaiting;
 
     static {
         try {
@@ -102,11 +110,23 @@ class HostedSmokeHarness extends IntegrationTestBase {
             KEY = new RSAKeyGenerator(2048).keyID("smoke-k1").generate();
             STUB.servedKeys = List.of(KEY);
             STUB.idTokenForCode = HostedSmokeHarness::idTokenFor;
+            STUB.onExchange = HostedSmokeHarness::awaitExchangeRelease;
             STUB.context("/authorize", HostedSmokeHarness::authorize);
             STUB.context("/logout", HostedSmokeHarness::logout);
             STUB.context("/control", HostedSmokeHarness::control);
         } catch (Exception e) {
             throw new ExceptionInInitializerError(e);
+        }
+    }
+
+    static void awaitExchangeRelease() {
+        CountDownLatch hold = exchangeHold;
+        if (hold == null) return;
+        exchangeWaiting = true;
+        try {
+            hold.await(9, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
         }
     }
 
@@ -185,6 +205,19 @@ class HostedSmokeHarness extends IntegrationTestBase {
                 case "/control/link-officer" -> answer = provisioning.linkOfficer(ISSUER, SUBJECTS.get("officer"), att()).name();
                 case "/control/health" -> answer = "ok";
                 case "/control/expire-sessions" -> answer = "expired=" + expireSessions();
+                case "/control/expire-newest-session" -> answer = "expired=" + expireNewestSession();
+                case "/control/hold-exchange" -> {
+                    exchangeWaiting = false;
+                    exchangeHold = new CountDownLatch(1);
+                    answer = "ok";
+                }
+                case "/control/exchange-waiting" -> answer = "waiting=" + exchangeWaiting;
+                case "/control/release-exchange" -> {
+                    CountDownLatch hold = exchangeHold;
+                    exchangeHold = null;
+                    if (hold != null) hold.countDown();
+                    answer = "ok";
+                }
                 default -> {
                     answer = PROVIDER_SESSIONS.control(path, q);
                     if (answer == null) { reply(ex, 404, null, "unknown"); return; }
@@ -203,10 +236,20 @@ class HostedSmokeHarness extends IntegrationTestBase {
      * ever against the disposable test database.
      */
     static int expireSessions() {
+        return expire("revoked_at IS NULL");
+    }
+
+    /** The same, for only the unrevoked session whose sign-in started last; older ones stay live. */
+    static int expireNewestSession() {
+        return expire("id = (SELECT s.id FROM auth_session s JOIN auth_login_transaction t ON t.id = s.login_transaction_id "
+                + "WHERE s.revoked_at IS NULL ORDER BY t.created_at DESC, s.created_at DESC, s.id DESC LIMIT 1)");
+    }
+
+    private static int expire(String where) {
         OWNER_JDBC.execute("ALTER TABLE auth_session DISABLE TRIGGER auth_session_update_guard");
         try {
             return OWNER_JDBC.update("UPDATE auth_session SET created_at = created_at - interval '31 minutes', "
-                    + "last_seen_at = last_seen_at - interval '31 minutes', expires_at = expires_at - interval '31 minutes' WHERE revoked_at IS NULL");
+                    + "last_seen_at = last_seen_at - interval '31 minutes', expires_at = expires_at - interval '31 minutes' WHERE " + where);
         } finally {
             OWNER_JDBC.execute("ALTER TABLE auth_session ENABLE TRIGGER auth_session_update_guard");
         }
@@ -226,19 +269,24 @@ class HostedSmokeHarness extends IntegrationTestBase {
             r.nextBytes(pkce);
             r.nextBytes(csrf);
             return new HostedAuthSettings(ISSUER, CLIENT_ID, CLIENT_SECRET, URI.create(APP + "/api/auth/hosted/callback"), URI.create(IDP + "/authorize"),
-                    URI.create(STUB.tokenEndpoint()), pkce, Duration.ofSeconds(5), Duration.ofSeconds(60), csrf, APP, URI.create(IDP + "/logout"), URI.create(APP + "/login"));
+                    URI.create(STUB.tokenEndpoint()), pkce, Duration.ofSeconds(10), Duration.ofSeconds(60), csrf, APP, URI.create(IDP + "/logout"), URI.create(APP + "/login"));
         }
         @Bean IdentityLinkStore hostedLinks(JdbcTemplate jdbc) { return new IdentityLinkStore(jdbc, new OperationalClock(CLOCK)); }
         @Bean LoginTransactionStore hostedTransactions(JdbcTemplate jdbc) { return new LoginTransactionStore(jdbc, new OperationalClock(CLOCK)); }
         @Bean SessionStore hostedSessionStore(JdbcTemplate jdbc) { return new SessionStore(jdbc, new OperationalClock(CLOCK)); }
         @Bean HostedSessions hostedSessions(SessionStore store, AuditService audit, PlatformTransactionManager tm, HostedAuthSettings s) {
-            return new HostedSessions(store, audit, new TransactionTemplate(tm), s.issuer());
+            return new HostedSessions(store, audit, new TransactionTemplate(tm), s.issuer()).withStepUp(stepUpTokensHolder);
         }
+        private final StepUpTokens stepUpTokensHolder = new StepUpTokens(CLOCK, token -> true);
         @Bean HostedLoginService hostedLogin(HostedAuthSettings s, LoginTransactionStore tx, HostedSessions sessions, IdentityLinkStore links) {
             RemoteKeySource keys = new RemoteKeySource(new RemoteKeySettings(ISSUER, URI.create(STUB.discoveryEndpoint()), URI.create(STUB.jwksEndpoint()),
                     Duration.ofSeconds(600), Duration.ofSeconds(300), Duration.ofSeconds(30), Duration.ofSeconds(3)), CLOCK);
             return new HostedLoginService(s, tx, sessions, links, new HttpProviderTokenClient(s), new IdTokenValidator(s, keys, CLOCK),
-                    new HttpRefreshTokenRevoker(s, URI.create(STUB.revocationEndpoint()), Duration.ofSeconds(1)));
+                    new HttpRefreshTokenRevoker(s, URI.create(STUB.revocationEndpoint()), Duration.ofSeconds(1))).withStepUp(stepUpTokensHolder);
+        }
+        /** Login-email endpoints, so a step-up can be started from the browser. No provider account client: no change is ever made. */
+        @Bean TestEmailEndpoints hostedEmailEndpoints(JdbcTemplate jdbc, PlatformTransactionManager tm, AuditService audit, HostedLoginService login) {
+            return new TestEmailEndpoints(new AccountEmailChangeService(jdbc, new TransactionTemplate(tm), audit, new OperationalClock(CLOCK), ISSUER, null, stepUpTokensHolder), login);
         }
         @Bean HostedProvisioning hostedProvisioning(JdbcTemplate jdbc, PlatformTransactionManager tm, AuditService audit, IdentityLinkStore links) {
             return new HostedProvisioning(jdbc, new TransactionTemplate(tm), audit, links, new OperationalClock(CLOCK), ISSUER, Set.of("EVD_SMOKE"));
@@ -262,6 +310,9 @@ class HostedSmokeHarness extends IntegrationTestBase {
     }
     @RestController static class TestSessionEndpoints extends HostedSessionEndpoints {
         TestSessionEndpoints(HostedSessions sessions, MeService me, HostedAuthSettings settings) { super(sessions, me, settings); }
+    }
+    @RestController static class TestEmailEndpoints extends AccountEmailEndpoints {
+        TestEmailEndpoints(AccountEmailChangeService service, HostedLoginService login) { super(service, login); }
     }
     @RestController static class TestLinkEndpoints extends IdentityLinkEndpoints {
         TestLinkEndpoints(EmployeeIdentityLinks links) { super(links); }

@@ -28,7 +28,6 @@ import com.portfolio.hrpayroll.hostedauth.ProvisioningRefused;
 import com.portfolio.hrpayroll.hostedauth.ProvisioningRefused.Reason;
 import com.portfolio.hrpayroll.hostedauth.SessionStore;
 import com.portfolio.hrpayroll.security.HostedSecurityChain;
-import jakarta.servlet.http.Cookie;
 import java.net.URI;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -136,7 +135,7 @@ class HostedProvisioningIT extends IntegrationTestBase {
     UUID employeeAId;
     UUID employeeBId;
 
-    record Signed(String cookie, String csrf, UUID sessionId) {}
+    record Signed(String cookie, String csrf, UUID sessionId, UUID account) {}
 
     @BeforeEach
     void setUp() throws Exception {
@@ -179,10 +178,11 @@ class HostedProvisioningIT extends IntegrationTestBase {
         LoginTransactionStore.Started s = transactions.start("/home");
         UUID tx = transactions.consume(s.rawState(), s.rawBinder()).orElseThrow().id();
         HostedSessions.Issued issued = hostedSessions.signIn(tx, link).orElseThrow();
-        return new Signed(issued.cookieValue(), CsrfTokens.forSession(settings.csrfKey(), issued.sessionId()), issued.sessionId());
+        return new Signed(issued.cookieValue(), CsrfTokens.forSession(settings.csrfKey(), issued.sessionId()), issued.sessionId(),
+                OWNER_JDBC.queryForObject("SELECT user_identity_id FROM identity_link WHERE id = ?", UUID.class, link));
     }
 
-    MockHttpServletRequestBuilder withCookie(MockHttpServletRequestBuilder b, Signed s) { return b.cookie(new Cookie("__Host-hrp_session", s.cookie())); }
+    MockHttpServletRequestBuilder withCookie(MockHttpServletRequestBuilder b, Signed s) { return b.cookie(HostedTestSupport.sessionCookie(s.cookie())).header(HostedSessionFilter.EXPECTED_ACCOUNT_HEADER, s.account().toString()); }
 
     MockHttpServletRequestBuilder unsafe(String path, Signed s, Object body) throws Exception {
         return withCookie(post(path), s).header(HttpHeaders.ORIGIN, ORIGIN).header(HostedSessionFilter.CSRF_HEADER, s.csrf())

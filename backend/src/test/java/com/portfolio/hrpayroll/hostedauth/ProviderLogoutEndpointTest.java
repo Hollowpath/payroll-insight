@@ -12,6 +12,8 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import com.portfolio.hrpayroll.employee.MeService;
 import com.portfolio.hrpayroll.identity.Role;
 import jakarta.servlet.http.Cookie;
+import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -39,7 +41,7 @@ class ProviderLogoutEndpointTest {
     @Test
     void withoutALiveSessionItGivesOnlyTheConfiguredUrlWhateverTheCallerSends() throws Exception {
         when(store.resolve(any(), any())).thenReturn(Optional.empty());
-        MvcResult r = mvc.perform(get(PATH).cookie(new Cookie(HostedAuthEndpoints.SESSION_COOKIE, "stale"))
+        MvcResult r = mvc.perform(get(PATH).cookie(new Cookie(SessionCookies.PREFIX + "0000000000000000", "stale"))
                 .param("logout_uri", "https://evil.example.invalid/").param("client_id", "attacker")).andReturn();
         assertThat(r.getResponse().getStatus()).isEqualTo(200);
         assertThat(r.getResponse().getHeader(HttpHeaders.CACHE_CONTROL)).isEqualTo("no-store");
@@ -50,11 +52,26 @@ class ProviderLogoutEndpointTest {
     }
 
     @Test
+    void onlyTheApplicationsOwnPageGetsAMarkerSoACrossSiteLinkSignsNobodyOut() throws Exception {
+        when(sessions.signOutMarker(any(), any())).thenReturn(Optional.of(SessionCookies.marker(IdTokenValidatorTest.SETTINGS.csrfKey(), Instant.parse("2026-12-01T10:00:00Z"))));
+        for (String site : new String[] {null, "cross-site", "same-site", "none"}) {
+            var request = get(PATH);
+            if (site != null) request.header("Sec-Fetch-Site", site);
+            MvcResult r = mvc.perform(request).andReturn();
+            assertThat(r.getResponse().getStatus()).isEqualTo(200);
+            assertThat(r.getResponse().getHeaders(HttpHeaders.SET_COOKIE)).as(String.valueOf(site)).isEmpty();
+        }
+        assertThat(mvc.perform(get(PATH).header("Sec-Fetch-Site", "same-origin")).andReturn().getResponse().getHeaders(HttpHeaders.SET_COOKIE))
+                .singleElement().asString().contains("=m1.");
+    }
+
+    @Test
     void withALiveSessionItAnswers409WithoutAUrlAndWithoutRecordingActivity() throws Exception {
         SessionStore.Resolved resolved = new SessionStore.Resolved(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), Role.EMPLOYEE, UUID.randomUUID());
         when(store.resolve(any(), any())).thenReturn(Optional.of(resolved));
+        when(store.rank(any())).thenReturn(List.of(new SessionStore.Ranked(OpaqueValue.hash("live"), Instant.parse("2026-12-01T10:00:00Z"))));
 
-        MvcResult r = mvc.perform(get(PATH).cookie(new Cookie(HostedAuthEndpoints.SESSION_COOKIE, "live"))).andReturn();
+        MvcResult r = mvc.perform(get(PATH).cookie(new Cookie(SessionCookies.PREFIX + "0000000000000000", "live"))).andReturn();
 
         assertThat(r.getResponse().getStatus()).isEqualTo(409);
         assertThat(r.getResponse().getHeader(HttpHeaders.CACHE_CONTROL)).isEqualTo("no-store");

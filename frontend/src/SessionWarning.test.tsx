@@ -12,7 +12,6 @@ const defaults = { ...sessionTiming };
 const hostedMode: Handler = () => ({ status: 200, body: { mode: 'hosted' } });
 
 beforeEach(() => {
-  document.cookie = 'XSRF-TOKEN=csrf-one; path=/';
   Object.assign(sessionTiming, { pollMs: 25, warnMs: 5 * 60_000, reportMs: 40 });
 });
 afterEach(() => {
@@ -20,7 +19,6 @@ afterEach(() => {
   vi.unstubAllGlobals();
   setHostedMode(false);
   setAccessToken(null);
-  document.cookie = 'XSRF-TOKEN=; path=/; max-age=0';
   Object.assign(sessionTiming, defaults);
 });
 
@@ -60,7 +58,7 @@ const reports = (calls: ReturnType<typeof mockApi>) => calls.filter((c) => c.key
 const polls = (calls: ReturnType<typeof mockApi>) => calls.filter((c) => c.key === 'GET /api/auth/session').length;
 const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-const base = { 'GET /api/auth/mode': hostedMode, 'GET /api/auth/me': () => ({ status: 200, body: admin }) };
+const base = { 'GET /api/auth/mode': hostedMode, 'GET /api/auth/me': () => ({ status: 200, body: { ...admin, csrfToken: 'csrf-one' } }) };
 
 describe('the warnings before a session ends', () => {
   it('says nothing while both limits are far away, and reads them only with the background marker', async () => {

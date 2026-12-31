@@ -206,28 +206,32 @@ A session ends **30 minutes after the last activity** or **8 hours after sign-in
   guard refuses the same thing independently. Logout, link revocation and suspension still end a session immediately.
 - The 8-hour end is fixed when the session is issued (`expires_at`, immutable) and activity never moves it. "Stay signed in" (`POST /api/auth/activity`) therefore
   helps only against the inactivity end; the page says so when the 8-hour end is the nearer.
-- Both cookies carry `Max-Age=28800`; the server, not the cookie, decides when the session is over (see "Cookies after a session or sign-in ends" below).
+- Session and marker cookies carry `Max-Age=28800`; the server, not the cookie, decides when the session is over (see "Cookies after a session or sign-in ends" below).
 - Migration V27 keeps every existing session's original `expires_at` (15 minutes) and backfills `last_seen_at = created_at`, including revoked rows.
 
 ### Cookies after a session or sign-in ends
 
-The backend does not send a cookie-deleting `Set-Cookie` on a successful sign-out, when it rejects a session that no longer authenticates, or on a
-login callback response. A browser applies `Set-Cookie` by cookie name, so a late reply to an old request could otherwise delete a newer session or
-the binder of a newer sign-in.
+A browser applies `Set-Cookie` by cookie name, so a late reply to an old request could otherwise replace or delete something newer. Each sign-in
+therefore gets its own session cookie, `__Host-hrp_session_<random>`, and the server decides which one counts.
 
-- **Dead cookies stay in the browser** until they expire or are overwritten: the session and `XSRF-TOKEN` cookies for up to 8 hours from sign-in, the
-  login binder (`__Host-hrp_tx`) for up to 10 minutes.
-- **They carry no authority.** Sign-out, expiry and revocation are enforced on the server, so a retained session cookie is refused; a consumed login
-  transaction is single-use, so a retained binder cannot replay it. Sign-out still writes its audit row atomically with the revocation. Cookie
-  lifetimes, CSRF and origin checks and provider sign-out are unchanged.
-- **Trade-off.** Signing out no longer removes these values from the browser's cookie store, so someone inspecting that browser profile can still see
-  them. Do not treat the presence of a cookie as evidence of a signed-in session.
-- **Limit: a late successful callback.** A successful callback still sets the session and `XSRF-TOKEN` cookies. Because these are set by name, a
-  delayed successful reply replaces the cookies of a newer session in the same browser. Removing the deletions does not prevent that. Reproduced with
-  the local stub: after a second tab signed in as another account, the earlier reply left the browser holding the first account's session, so later requests
-  from either tab ran as that account. The second session stayed live on the server. On a shared computer, close other tabs before signing in.
-- **Limit: a late sign-in start.** A delayed reply that starts a sign-in (or an email-change re-authentication) still sets the binder, so it could overwrite a
-  newer one. That newer sign-in then fails and has to be retried; no session is issued.
+- **The latest-started sign-in wins.** The server ranks every presented cookie by when its sign-in started and resolves only the newest. If the newest
+  is revoked, expired or otherwise dead the request is anonymous; it never falls back to an older session.
+- **Markers.** Signing out, and a sign-in that fails after reaching the callback, set a server-signed marker under the same name prefix. A marker
+  grants nothing; it only outranks older sign-ins. It is stamped from the sign-in it follows, never from the current time, so a late reply cannot
+  outrank a newer sign-in. **A failed or cancelled newer sign-in also signs out the session that was already there.**
+- **Sign-out during a sign-in.** Sign-out also stops the sign-in named by the browser's binder: an unused one is consumed, and one already being
+  completed gets a pre-revoked session row, so no session can be issued for it. That is audited as `PENDING_SIGN_IN_BLOCKED`, under the account
+  that signed out, not as a `SIGN_OUT`. It needs a presented session whose identity link is still active; otherwise only the marker applies.
+- **Stale pages.** The page sends the account it is showing in `X-Expected-Account`. A different account gets 409 `account-changed` before any side
+  effect, and the page asks to be reloaded. The CSRF token is returned by `/api/auth/me` and kept in memory; there is no `XSRF-TOKEN` cookie.
+- **Cleanup.** Only `/api/auth/me` deletes cookies, and only verified ones strictly older than the newest, at most 20 per reply. The callback,
+  sign-out and stale-session rejection delete nothing. Without a page load in between, about 90 to 100 sign-ins exceed the 8 KB request header limit,
+  and every page then fails until the cookies are cleared or expire.
+- **Deployment.** Frontend and backend change together, old and new backend instances cannot be mixed, and everyone signs in once afterwards. There
+  is no schema change, so rollback is a redeploy followed by another sign-in.
+- **Rotating the CSRF key** also invalidates markers. Rotate it together with revoking sessions.
+- **Limit: a late sign-in start.** A delayed reply that starts a sign-in (or an email-change re-authentication) still sets the binder, so it could
+  overwrite a newer one. That newer sign-in then fails and has to be retried; no session is issued.
 
 ### Sign-in and sign-out at the provider
 

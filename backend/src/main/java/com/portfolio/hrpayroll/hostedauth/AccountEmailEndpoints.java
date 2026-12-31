@@ -3,18 +3,19 @@ package com.portfolio.hrpayroll.hostedauth;
 import com.portfolio.hrpayroll.common.GlobalExceptionHandler;
 import com.portfolio.hrpayroll.hostedauth.EmployeeInvitationProvider.Failure;
 import com.portfolio.hrpayroll.security.AppPrincipal;
+import jakarta.servlet.http.HttpServletRequest;
 import java.util.UUID;
 import java.util.function.Function;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
-import org.springframework.web.bind.annotation.CookieValue;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 
 /**
  * Login-email changes (hosted mode; see {@link AccountEmailChangeService}). The holder's own routes are under /api/account and need only a
@@ -27,54 +28,55 @@ public class AccountEmailEndpoints {
     public record ConfirmRequest(String code) {}
 
     private final AccountEmailChangeService service;
-    private final SessionStore sessions;
-    private final String issuer;
     private final HostedLoginService login;
 
-    public AccountEmailEndpoints(AccountEmailChangeService service, SessionStore sessions, String issuer, HostedLoginService login) {
+    public AccountEmailEndpoints(AccountEmailChangeService service, HostedLoginService login) {
         this.login = login;
         this.service = service;
-        this.sessions = sessions;
-        this.issuer = issuer;
     }
 
     // ---- the holder's own change --------------------------------------------------------------------------------------
 
     @GetMapping("/account/email-change")
-    public ResponseEntity<?> own(@AuthenticationPrincipal AppPrincipal caller, @CookieValue(name = HostedAuthEndpoints.SESSION_COOKIE, required = false) String cookie) {
-        return run(() -> service.viewOwn(caller, sessionId(cookie)));
+    public ResponseEntity<?> own(@AuthenticationPrincipal AppPrincipal caller, HttpServletRequest http) {
+        return run(() -> service.viewOwn(caller, sessionId(http)));
     }
 
     @PostMapping("/account/email-change")
-    public ResponseEntity<?> startOwn(@AuthenticationPrincipal AppPrincipal caller, @RequestBody ChangeRequest request,
-                                      @CookieValue(name = HostedAuthEndpoints.SESSION_COOKIE, required = false) String cookie) {
+    public ResponseEntity<?> startOwn(@AuthenticationPrincipal AppPrincipal caller, @RequestBody ChangeRequest request, HttpServletRequest http) {
         return run(() -> service.startOwn(caller, request.newEmail()));
     }
 
     @PostMapping("/account/email-change/confirm")
-    public ResponseEntity<?> confirm(@AuthenticationPrincipal AppPrincipal caller, @RequestBody ConfirmRequest request,
-                                     @CookieValue(name = HostedAuthEndpoints.SESSION_COOKIE, required = false) String cookie) {
-        return run(() -> service.confirm(caller, sessionId(cookie), request.code()));
+    public ResponseEntity<?> confirm(@AuthenticationPrincipal AppPrincipal caller, @RequestBody ConfirmRequest request, HttpServletRequest http) {
+        return run(() -> service.confirm(caller, sessionId(http), request.code()));
     }
 
     @PostMapping("/account/email-change/cancel")
-    public ResponseEntity<?> cancelOwn(@AuthenticationPrincipal AppPrincipal caller, @CookieValue(name = HostedAuthEndpoints.SESSION_COOKIE, required = false) String cookie) {
-        return run(() -> service.cancelOwn(caller, sessionId(cookie)));
+    public ResponseEntity<?> cancelOwn(@AuthenticationPrincipal AppPrincipal caller, HttpServletRequest http) {
+        return run(() -> service.cancelOwn(caller, sessionId(http)));
     }
 
     @PostMapping("/account/email-change/reconcile")
-    public ResponseEntity<?> reconcileOwn(@AuthenticationPrincipal AppPrincipal caller, @CookieValue(name = HostedAuthEndpoints.SESSION_COOKIE, required = false) String cookie) {
-        return run(() -> service.reconcile(caller, sessionId(cookie), null));
+    public ResponseEntity<?> reconcileOwn(@AuthenticationPrincipal AppPrincipal caller, HttpServletRequest http) {
+        return run(() -> service.reconcile(caller, sessionId(http), null));
     }
 
     /**
      * Starts an explicit step-up for the signed-in holder: a forced fresh authentication bound to this account and session. The browser is
-     * redirected to the provider; the callback keeps the provider tokens only if the same account signs in again.
+     * redirected to the provider; the callback keeps the provider tokens only if the same account signs in again. This is a navigation, which
+     * cannot send the expected-account header, so the page names its account in {@code account}: if that is missing or is not the signed-in
+     * account, nothing is started and the browser goes back to the email page.
      */
     @GetMapping("/account/email-change/step-up")
-    public ResponseEntity<Void> stepUp(@AuthenticationPrincipal AppPrincipal caller, @CookieValue(name = HostedAuthEndpoints.SESSION_COOKIE, required = false) String cookie) {
-        UUID sessionId = sessionId(cookie);
+    public ResponseEntity<Void> stepUp(@AuthenticationPrincipal AppPrincipal caller, @RequestParam(name = "account", required = false) String account,
+                                       HttpServletRequest http) {
+        UUID sessionId = sessionId(http);
         if (sessionId == null) return ResponseEntity.status(HttpStatus.UNAUTHORIZED).header(HttpHeaders.CACHE_CONTROL, "no-store").build();
+        if (!caller.userId().toString().equals(account)) {
+            return ResponseEntity.status(HttpStatus.FOUND).header(HttpHeaders.LOCATION, HostedLoginService.STEP_UP_RETURN)
+                    .header(HttpHeaders.CACHE_CONTROL, "no-store").build();
+        }
         HostedLoginService.Started started = login.startStepUp(caller.userId(), sessionId);
         return ResponseEntity.status(HttpStatus.FOUND).header(HttpHeaders.LOCATION, started.authorizationUrl().toString())
                 .header(HttpHeaders.SET_COOKIE, HostedAuthEndpoints.cookie(HostedAuthEndpoints.BINDER_COOKIE, started.binderCookieValue(), "Lax", java.time.Duration.ofMinutes(10)).toString())
@@ -105,8 +107,10 @@ public class AccountEmailEndpoints {
 
     // ---- shared -------------------------------------------------------------------------------------------------------
 
-    private UUID sessionId(String cookie) {
-        return cookie == null ? null : sessions.resolve(cookie, issuer).map(SessionStore.Resolved::sessionId).orElse(null);
+    /** The session the filter authenticated this request with. */
+    private static UUID sessionId(HttpServletRequest request) {
+        HostedSessionFilter.HostedSession s = (HostedSessionFilter.HostedSession) request.getAttribute(HostedSessionFilter.SESSION_ATTRIBUTE);
+        return s == null ? null : s.resolved().sessionId();
     }
 
     private ResponseEntity<?> run(java.util.function.Supplier<AccountEmailChangeService.View> action) {

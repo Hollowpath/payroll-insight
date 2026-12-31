@@ -1,6 +1,11 @@
 package com.portfolio.hrpayroll;
 
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.portfolio.hrpayroll.hostedauth.HostedAuthEndpoints;
 import com.portfolio.hrpayroll.hostedauth.HostedEndpointPolicy;
+import com.portfolio.hrpayroll.hostedauth.OpaqueValue;
+import jakarta.servlet.http.Cookie;
 import java.net.URI;
 import java.security.SecureRandom;
 import java.util.Base64;
@@ -14,6 +19,8 @@ import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
+import org.springframework.http.HttpHeaders;
+import org.springframework.test.web.servlet.MvcResult;
 
 /**
  * Shared test plumbing for starting the application in hosted mode against the disposable PostgreSQL (as the restricted runtime role,
@@ -29,6 +36,38 @@ final class HostedTestSupport {
     static final String CSRF_KEY = randomKey();
 
     private HostedTestSupport() {}
+
+    /** A test browser's name for a session value: the server ranks by value, so any name of the family works; this one is stable. */
+    static String cookieName(String value) {
+        return HostedAuthEndpoints.SESSION_COOKIE_PREFIX + OpaqueValue.hash(value).substring(0, 16);
+    }
+
+    static Cookie sessionCookie(String value) {
+        return new Cookie(cookieName(value), value);
+    }
+
+    private static String setCookieValue(MvcResult r, boolean marker) {
+        return r.getResponse().getHeaders(HttpHeaders.SET_COOKIE).stream().filter(c -> c.startsWith(HostedAuthEndpoints.SESSION_COOKIE_PREFIX))
+                .map(c -> c.substring(c.indexOf('=') + 1, c.indexOf(';'))).filter(v -> !v.isEmpty() && v.startsWith("m1.") == marker).findFirst().orElse(null);
+    }
+
+    /** The session value this answer issued, or null. */
+    static String issuedSessionValue(MvcResult r) {
+        return setCookieValue(r, false);
+    }
+
+    /** The marker value this answer set, or null. */
+    static String markerValue(MvcResult r) {
+        return setCookieValue(r, true);
+    }
+
+    /** Asserts that the answer's only cookie is one marker (which authenticates nothing and deletes nothing). */
+    static void assertOnlyAMarker(MvcResult r) {
+        List<String> cookies = r.getResponse().getHeaders(HttpHeaders.SET_COOKIE);
+        assertThat(cookies).hasSize(1);
+        assertThat(cookies.get(0)).startsWith(HostedAuthEndpoints.SESSION_COOKIE_PREFIX).contains("=m1.").contains("Max-Age=28800")
+                .contains("Secure").contains("HttpOnly").contains("SameSite=Strict");
+    }
 
     static String randomKey() {
         byte[] b = new byte[32];

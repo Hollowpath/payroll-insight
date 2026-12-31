@@ -29,58 +29,133 @@ export function setUnauthorizedHandler(handler: (() => void) | null): void {
   onUnauthorized = handler;
 }
 
-// Hosted mode: the session is an HttpOnly same-origin cookie the script never sees. No bearer token is ever attached, and the
-// CSRF token (a readable cookie) is echoed in a header on unsafe requests. Nothing is written to browser storage in either mode.
+// Hosted mode: the session is an HttpOnly same-origin cookie the script never sees. No bearer token is ever attached. The page is bound
+// to the account it is showing: that account's id and CSRF token come from /auth/me, live only in memory, and travel on every
+// authenticated request, so the server refuses the request if the browser's cookie now belongs to someone else. Nothing is written to
+// browser storage in either mode.
 let hosted = false;
 
+interface Binding {
+  userId: string;
+  csrf: string | null;
+}
+let binding: Binding | null = null;
+// Changes whenever the identity this page acts as changes. A reply to a request started before that is discarded.
+let epoch = 0;
+// Set once another account is found in this browser. Nothing more is sent: only a full reload of the page gets out of it.
+let blocked = false;
+let onAccountChanged: (() => void) | null = null;
+
 export function setHostedMode(on: boolean): void {
+  if (on === hosted) return;
   hosted = on;
+  binding = null;
+  blocked = false;
+  epoch++;
 }
 
-const CSRF_COOKIE = 'XSRF-TOKEN';
+/** Binds the page to the account it is about to show. Only for a restore or sign-in, never for a background re-check. */
+export function pinAccount(me: { userId: string; csrfToken?: string }): void {
+  binding = { userId: me.userId, csrf: me.csrfToken ?? null };
+  epoch++;
+}
+
+/** Signed out. Replies still on the way are not discarded: the answer to Sign out may follow the news that the session is over. */
+export function unpinAccount(): void {
+  binding = null;
+}
+
+export function setAccountChangedHandler(handler: (() => void) | null): void {
+  onAccountChanged = handler;
+}
+
+const EXPECTED_ACCOUNT_HEADER = 'X-Expected-Account';
 const CSRF_HEADER = 'X-XSRF-TOKEN';
 
-/** The current CSRF token, read fresh from the cookie on every call (the server rotates it at sign-in). */
+/** The pinned CSRF token, if any. */
 export function csrfToken(): string | null {
-  for (const part of document.cookie.split(';')) {
-    const eq = part.indexOf('=');
-    if (eq > 0 && part.slice(0, eq).trim() === CSRF_COOKIE) {
-      const value = part.slice(eq + 1).trim();
-      try {
-        return value ? decodeURIComponent(value) : null;
-      } catch {
-        return null;
-      }
-    }
-  }
-  return null;
+  return binding?.csrf ?? null;
 }
 
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
+/** The paths the server does not bind to an account: they say who is signed in, or work without a session. */
+const UNBOUND_PATHS = /^\/(auth\/(me|mode)$|auth\/hosted\/|health)/;
 
 /** The backend's stable problem type for a refused CSRF token (see HostedSessionFilter.CSRF_PROBLEM_TYPE). */
 export const CSRF_PROBLEM_TYPE = 'urn:hrpayroll:problem:csrf-refused';
+/** The session in this browser belongs to another account than the one the request named. */
+export const ACCOUNT_CHANGED_PROBLEM_TYPE = 'urn:hrpayroll:problem:account-changed';
 
 /** A 403 the server gave because the CSRF token check failed: the session may still be valid, so it is not "signed out". */
 export function isCsrfRefusal(error: unknown): boolean {
   return error instanceof ApiError && error.status === 403 && error.type === CSRF_PROBLEM_TYPE;
 }
 
+const abandoned = () => new ApiError(0, 'Request abandoned', 'This request was abandoned.');
+const accountChanged = () =>
+  new ApiError(409, 'Account changed', 'A different account is signed in in this browser.', {}, ACCOUNT_CHANGED_PROBLEM_TYPE);
+
+function discardIfStale(started: number): void {
+  if (started !== epoch) throw abandoned();
+}
+
+function block(): void {
+  if (blocked) return;
+  blocked = true;
+  binding = null;
+  epoch++;
+  onAccountChanged?.();
+}
+
+/**
+ * Asks who is signed in now and blocks the page if it is not the pinned account. It adopts nothing from the answer, and it does not
+ * count as activity.
+ */
+export async function recheckAccount(): Promise<void> {
+  const pin = binding;
+  if (!hosted || !pin) return;
+  const me = await request<{ userId: string }>('/auth/me', background());
+  if (binding === pin && me.userId !== pin.userId) block();
+}
+
+/**
+ * After a refused CSRF token: reads it again and returns only if the same account is still signed in, so that the request may be sent
+ * once more. It throws for another account.
+ */
+async function refreshCsrfToken(pin: Binding, started: number, refusal: ApiError): Promise<void> {
+  let me: { userId: string; csrfToken?: string };
+  try {
+    me = await request('/auth/me', background());
+  } catch (e) {
+    discardIfStale(started);
+    throw e instanceof ApiError && e.status === 401 ? e : refusal;
+  }
+  discardIfStale(started);
+  if (me.userId !== pin.userId) {
+    block();
+    throw accountChanged();
+  }
+  if (binding !== pin) throw refusal;
+  pin.csrf = me.csrfToken ?? null;
+}
+
 /**
  * Sends one request and returns the successful response. Every failure becomes an {@link ApiError}: a network failure
  * (status 0), and any non-2xx reply, whose problem-JSON body is read when there is one. A 401 while signed in also
  * signals the session handler. Both the JSON and the Blob paths go through here, so errors behave identically.
- * A request the caller has aborted (init.signal) never signals the session handler, even if its answer arrived first.
+ * A request the caller has aborted (init.signal), or one started under a previous identity, never signals a handler, even if
+ * its answer arrived first.
  */
-async function send(path: string, init: RequestInit, accept: string): Promise<Response> {
+async function send(path: string, init: RequestInit, accept: string, mayRetry = true): Promise<Response> {
+  if (blocked) throw accountChanged();
+  const started = epoch;
+  const pin = hosted ? binding : null;
   const headers = new Headers(init.headers);
   headers.set('Accept', accept);
   if (init.body) headers.set('Content-Type', 'application/json');
   if (hosted) {
-    if (!SAFE_METHODS.has((init.method ?? 'GET').toUpperCase())) {
-      const token = csrfToken();
-      if (token) headers.set(CSRF_HEADER, token);
-    }
+    if (pin && !UNBOUND_PATHS.test(path)) headers.set(EXPECTED_ACCOUNT_HEADER, pin.userId);
+    if (pin?.csrf && !SAFE_METHODS.has((init.method ?? 'GET').toUpperCase())) headers.set(CSRF_HEADER, pin.csrf);
   } else if (accessToken) {
     headers.set('Authorization', `Bearer ${accessToken}`);
   }
@@ -93,7 +168,8 @@ async function send(path: string, init: RequestInit, accept: string): Promise<Re
   }
 
   // An answer to an abandoned request says nothing about the session there is now.
-  if (init.signal?.aborted) throw new ApiError(0, 'Request abandoned', 'This request was abandoned.');
+  if (init.signal?.aborted) throw abandoned();
+  discardIfStale(started);
 
   // Only a 401 ends a session; the handler decides whether anyone was signed in (the first /auth/me of a page load is a normal 401).
   if (response.status === 401 && (hosted || accessToken)) {
@@ -106,19 +182,31 @@ async function send(path: string, init: RequestInit, accept: string): Promise<Re
     } catch {
       /* non-JSON error body */
     }
+    discardIfStale(started);
     // After a hosted rehearsal's end the server refuses every business operation with a 503; say so in plain words.
     if (response.status === 503 && body.title === 'Rehearsal ended') {
       throw new ApiError(503, 'Session period ended', 'This environment is no longer accepting changes or payroll actions, so this action was not completed.');
     }
-    throw new ApiError(response.status, body.title ?? 'Request failed', body.detail ?? 'The request failed.', body.errors, typeof body.type === 'string' ? body.type : null);
+    const error = new ApiError(response.status, body.title ?? 'Request failed', body.detail ?? 'The request failed.', body.errors, typeof body.type === 'string' ? body.type : null);
+    if (pin && response.status === 409 && error.type === ACCOUNT_CHANGED_PROBLEM_TYPE) {
+      block();
+    } else if (pin && mayRetry && binding === pin && isCsrfRefusal(error)) {
+      await refreshCsrfToken(pin, started, error);
+      if (init.signal?.aborted) throw abandoned();
+      return send(path, init, accept, false);
+    }
+    throw error;
   }
   return response;
 }
 
 export async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const started = epoch;
   const response = await send(path, init, 'application/json');
   if (response.status === 204) return undefined as T;
-  return (await response.json()) as T;
+  const body = (await response.json()) as T;
+  discardIfStale(started);
+  return body;
 }
 
 /**
@@ -157,8 +245,10 @@ export function filenameFrom(disposition: string | null): string | null {
 
 /** A binary or text download (CSV now, PDF later). Errors arrive as the same {@link ApiError} as for JSON. */
 export async function requestBlob(path: string, init: RequestInit = {}, accept = '*/*'): Promise<Downloaded> {
+  const started = epoch;
   const response = await send(path, init, accept);
   const blob = await response.blob();
+  discardIfStale(started);
   return {
     blob,
     contentType: response.headers.get('Content-Type') ?? blob.type,

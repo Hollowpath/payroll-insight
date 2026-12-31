@@ -12,7 +12,7 @@ import http from 'node:http';
 import https from 'node:https';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { runChecks } from './checks.mjs';
+import { pageFetch, runChecks } from './checks.mjs';
 import { chromeTrustArg, trustOnly } from './tls-trust.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -384,15 +384,14 @@ try {
     await page.getByRole('button', { name: /continue to sign in/i }).click();
     await page.getByRole('navigation', { name: 'Main' }).waitFor({ timeout: 30000 });
     // After every new sign-in: an authenticated read and a CSRF-protected write.
-    const xsrf = (await context.cookies(APP)).find((c) => c.name === 'XSRF-TOKEN')?.value ?? '';
-    const got = await page.evaluate(async (token) => [(await fetch('/api/auth/me', { credentials: 'same-origin' })).status,
-      (await fetch('/api/auth/activity', { method: 'POST', credentials: 'same-origin', headers: { 'X-XSRF-TOKEN': decodeURIComponent(token) } })).status], xsrf);
+    const got = [(await pageFetch(page, '/api/auth/me')).status, (await pageFetch(page, '/api/auth/activity', { method: 'POST' })).status];
     expect(got[0] === 200 && got[1] === 200, `new ${role} session: read=${got[0]} write=${got[1]}`);
     return { context, page };
   };
-  const apiJson = (page, url, init) => page.evaluate(async ([u, i]) => { const r = await fetch(u, { credentials: 'same-origin', ...i }); let b = null; try { b = await r.json(); } catch { /* none */ } return { status: r.status, body: b }; }, [url, init]);
+  const apiJson = pageFetch;                                                 // bound to the signed-in account and its CSRF token
   const download = (page, runId) => page.evaluate(async (rid) => {
-    const r = await fetch(`/api/me/payslips/${rid}/document`, { credentials: 'same-origin' });
+    const me = await (await fetch('/api/auth/me', { credentials: 'same-origin' })).json();
+    const r = await fetch(`/api/me/payslips/${rid}/document`, { credentials: 'same-origin', headers: { 'X-Expected-Account': me.userId } });
     const b = await r.arrayBuffer();
     const h = new Uint8Array(await crypto.subtle.digest('SHA-256', b));
     return { status: r.status, type: r.headers.get('content-type'), cache: r.headers.get('cache-control'), size: b.byteLength,
@@ -400,8 +399,7 @@ try {
   }, runId);
   await check('real worker renders and issues a synthetic Paid payslip; the employee downloads it over the proxy (checksum = stored = on disk)', async () => {
     const admin = await signInAs('admin');
-    const xsrf = (await admin.context.cookies(APP)).find((c) => c.name === 'XSRF-TOKEN')?.value;
-    const post = (url, body) => apiJson(admin.page, url, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-XSRF-TOKEN': xsrf }, body: JSON.stringify(body) });
+    const post = (url, body) => apiJson(admin.page, url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     const made = await post('/api/employees', { fullName: 'Synthetic Payslip Employee', identityNumber: '000000222222', dateOfBirth: '1995-05-15', citizenship: 'MALAYSIAN',
       loginEmail: 'employee@example.invalid', role: 'EMPLOYEE', joinDate: '2025-03-03', monthlyBasicSalary: '4000.00' });
     expect(made.status === 201, `employee create status=${made.status}`);

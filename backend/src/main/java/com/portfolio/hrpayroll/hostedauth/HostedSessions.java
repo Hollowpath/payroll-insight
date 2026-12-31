@@ -2,9 +2,13 @@ package com.portfolio.hrpayroll.hostedauth;
 
 import com.portfolio.hrpayroll.audit.Actor;
 import com.portfolio.hrpayroll.audit.AuditService;
+import jakarta.servlet.http.HttpServletRequest;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import org.springframework.http.ResponseCookie;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
@@ -22,7 +26,6 @@ public class HostedSessions {
     private final EmployeeInvitationStore invitations;
 
     private StepUpTokens stepUp;
-
     /** Hosted wiring: a step-up's provider tokens end when its session does. */
     public HostedSessions withStepUp(StepUpTokens tokens) {
         this.stepUp = tokens;
@@ -95,15 +98,61 @@ public class HostedSessions {
         return sessions.isLive(sessionId, accountId, issuer);
     }
 
-    /** Revokes the session (LOGOUT) and writes SIGN_OUT atomically. False if there was nothing live to revoke. */
-    public boolean signOut(String cookieValue, SessionStore.Resolved who) {
-        Boolean revoked = tx.execute(status -> {
-            if (!sessions.revoke(cookieValue, "LOGOUT")) return false;
-            audit.record(Actor.user(who.userIdentityId(), who.role().name()), "SIGN_OUT", "USER_IDENTITY", who.userIdentityId(),
-                    Map.<String, Object>of("sessionId", who.sessionId().toString()));
-            return true;
+    /**
+     * Sign-out for one browser, in ONE transaction with a SIGN_OUT audit event per revoked session: every live session it presented, and
+     * whatever the login its binder cookie belongs to has produced or could still produce. A transaction nothing has used yet is consumed;
+     * one consumed with no session yet (the code exchange is in flight) gets an already revoked session, so the issuance finds it taken.
+     * That last step needs a presented session with an ACTIVE link to attribute the row to; without one only the marker cookie stands
+     * between the browser and the late session. If any audit row cannot be written, nothing changes.
+     *
+     * @return whether anything was revoked
+     */
+    public boolean signOut(List<String> cookieValues, String binder) {
+        List<SessionStore.Revoked> revoked = tx.execute(status -> {
+            List<SessionStore.Revoked> done = new ArrayList<>();
+            UUID blockedId = null;                                                          // a placeholder, not a session that existed
+            // Presented sessions first (in a fixed order): this waits for a step-up that holds its initiating session, whose new session the binder then finds.
+            cookieValues.stream().sorted().forEach(c -> sessions.revokeLive(c).ifPresent(done::add));
+            if (binder != null) {
+                // Consumed just now: no callback can use it any more. Already consumed: a callback may be about to issue its session.
+                List<SessionStore.Ranked> candidates = sessions.consumeForSignOut(binder) ? List.of() : sessions.rank(cookieValues);
+                for (SessionStore.Ranked presented : candidates) {                          // newest first
+                    Optional<SessionStore.Revoked> blocked = sessions.blockPendingForBinder(binder, presented.identityLinkId());
+                    if (blocked.isPresent()) {
+                        done.add(blocked.get());
+                        blockedId = blocked.get().sessionId();
+                        break;
+                    }
+                }
+                done.addAll(sessions.revokeLiveForBinder(binder));                           // also one whose issuance committed while we waited
+            }
+            for (SessionStore.Revoked r : done) {
+                // Blocking a sign-in that has no session is not a sign-out: the account it would have been for is not known.
+                String action = r.sessionId().equals(blockedId) ? "PENDING_SIGN_IN_BLOCKED" : "SIGN_OUT";
+                audit.record(Actor.user(r.userIdentityId(), r.role().name()), action, "USER_IDENTITY", r.userIdentityId(),
+                        Map.<String, Object>of("sessionId", r.sessionId().toString()));
+            }
+            return done;
         });
-        if (stepUp != null) stepUp.drop(who.sessionId());
-        return Boolean.TRUE.equals(revoked);
+        if (stepUp != null) revoked.forEach(r -> stepUp.drop(r.sessionId()));
+        return !revoked.isEmpty();
+    }
+
+    /** The presented cookie values that are sessions, live or dead, newest first (see {@link SessionStore#rank}). */
+    List<SessionStore.Ranked> known(List<String> cookieValues) {
+        return sessions.rank(cookieValues);
+    }
+
+    /** The account of the newest cookie this request presented, or null if that is not a known session. */
+    UUID newestAccount(HttpServletRequest request, byte[] key) {
+        String newest = SessionCookies.select(request, sessions, key).newest();
+        if (newest == null) return null;
+        String hash = OpaqueValue.hash(newest);
+        return sessions.rank(List.of(newest)).stream().filter(r -> r.tokenHash().equals(hash)).map(SessionStore.Ranked::userIdentityId).findFirst().orElse(null);
+    }
+
+    /** The marker cookie a sign-out answers this request with, if it presented anything to stamp it from (see {@link SessionCookies}). */
+    Optional<ResponseCookie> signOutMarker(HttpServletRequest request, byte[] key) {
+        return SessionCookies.signOutMarker(request, sessions, key);
     }
 }

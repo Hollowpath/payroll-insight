@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api, ApiError, setAccessToken, setUnauthorizedHandler } from './api';
-import { setHostedMode } from './http';
+import { pinAccount, recheckAccount, setAccountChangedHandler, setHostedMode, unpinAccount } from './http';
 import { browser } from './navigation';
 import type { Me, SessionTiming } from './types';
 
@@ -37,6 +37,8 @@ export interface SessionWarning {
 interface AuthState {
   status: AuthStatus;
   user: Me | null;
+  /** Hosted mode: another account is signed in in this browser. The app stays unmounted until the page is reloaded. */
+  accountChanged: boolean;
   notice: string | null;
   /** Local mode only. */
   login: (email: string, password: string) => Promise<void>;
@@ -67,6 +69,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<AuthStatus>('loading');
   const [user, setUser] = useState<Me | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [accountChanged, setAccountChanged] = useState(false);
   const [logoutError, setLogoutError] = useState<string | null>(null);
   const [loggingOut, setLoggingOut] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -113,6 +116,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             if (live) {
               abandonLogout();
               restoringLiveSession.current = false;
+              pinAccount(me);
               setUser(me);
             }
           } catch (e) {
@@ -139,11 +143,40 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUnauthorizedHandler(() => {
       if (!userRef.current) return;               // nobody was signed in: nothing ended
       setAccessToken(null);
+      unpinAccount();
       setUser(null);
       setNotice(SESSION_ENDED);
     });
     return () => setUnauthorizedHandler(null);
   }, []);
+
+  useEffect(() => {
+    setAccountChangedHandler(() => {
+      abandonLogout();
+      setUser(null);
+      setNotice(null);
+      setLogoutError(null);
+      setAccountChanged(true);
+    });
+    return () => setAccountChangedHandler(null);
+  }, [abandonLogout]);
+
+  // Hosted mode: on coming back to the page, ask who is signed in now, so a page left behind by another sign-in stops showing its data.
+  useEffect(() => {
+    if (status !== 'hosted' || !user) return undefined;
+    const check = () => {
+      if (document.visibilityState === 'hidden') return;
+      recheckAccount().catch(() => undefined);      // a 401 is the shared handler's business; anything else is checked again next time
+    };
+    window.addEventListener('focus', check);
+    window.addEventListener('pageshow', check);
+    document.addEventListener('visibilitychange', check);
+    return () => {
+      window.removeEventListener('focus', check);
+      window.removeEventListener('pageshow', check);
+      document.removeEventListener('visibilitychange', check);
+    };
+  }, [status, user]);
 
   // Hosted mode: watch the two limits. The end times are read every pollMs with the background marker, so reading them never extends the session.
   // The person's own keyboard or pointer use is reported when it happens (at most once per reportMs), never queued and replayed later, because a long
@@ -294,6 +327,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         if (pendingLogout.current !== attempted) return;
         pendingLogout.current = null;
         // The server has revoked the session. Only now is local state cleared and the provider's logout page followed.
+        unpinAccount();
         setUser(null);
         setNotice(null);
         setLoggingOut(false);
@@ -320,8 +354,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const retry = useCallback(() => setAttempt((n) => n + 1), []);
 
   const value = useMemo(
-    () => ({ status, user, notice, login, startHostedSignIn, logout, sessionWarning, staySignedIn, serverNow, logoutError, loggingOut, signOutOfProvider, providerSigningOut, providerSignOutError, sessionFoundLive, retry }),
-    [status, user, notice, login, startHostedSignIn, logout, sessionWarning, staySignedIn, serverNow, logoutError, loggingOut, signOutOfProvider, providerSigningOut, providerSignOutError, sessionFoundLive, retry],
+    () => ({ status, user, accountChanged, notice, login, startHostedSignIn, logout, sessionWarning, staySignedIn, serverNow, logoutError, loggingOut, signOutOfProvider, providerSigningOut, providerSignOutError, sessionFoundLive, retry }),
+    [status, user, accountChanged, notice, login, startHostedSignIn, logout, sessionWarning, staySignedIn, serverNow, logoutError, loggingOut, signOutOfProvider, providerSigningOut, providerSignOutError, sessionFoundLive, retry],
   );
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

@@ -4,6 +4,7 @@ import com.portfolio.hrpayroll.common.OperationalClock;
 import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -71,6 +72,6 @@ public class LoginTransactionStore {
     }
 
     private OffsetDateTime now() {
-        return OffsetDateTime.ofInstant(clock.clock().instant(), ZoneOffset.UTC);
+        return OffsetDateTime.ofInstant(clock.clock().instant().truncatedTo(ChronoUnit.MICROS), ZoneOffset.UTC);
     }
 }

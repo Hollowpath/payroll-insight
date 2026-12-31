@@ -42,6 +42,9 @@ public final class HostedSecurityChain {
                 .addFilterAfter(sessionFilter, SecurityContextHolderFilter.class)
                 .authorizeHttpRequests(auth -> {
                     auth.requestMatchers("/api/auth/hosted/**", "/api/auth/mode", "/actuator/health", "/actuator/health/**").permitAll();
+                    // Sign-out answers its own 401: with a dead newest cookie it may still have older sessions to revoke (the endpoint
+                    // requires one of their CSRF tokens; the session filter has already checked the origin).
+                    auth.requestMatchers(org.springframework.http.HttpMethod.POST, "/api/auth/logout").permitAll();
                     SecurityConfig.roleRules(auth);
                 })
                 .exceptionHandling(e -> e.authenticationEntryPoint(entryPoint).accessDeniedHandler(accessDenied));

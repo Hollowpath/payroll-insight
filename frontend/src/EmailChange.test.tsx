@@ -17,7 +17,7 @@ const awaiting = change({ state: 'AWAITING_CODE', maskedNewEmail: 'n***@e***', e
 
 const base = (current: Handler, extra: Record<string, Handler> = {}) => mockApi({
   'GET /api/auth/mode': () => ({ status: 200, body: { mode: 'hosted' } }),
-  'GET /api/auth/me': () => ({ status: 200, body: employee }),
+  'GET /api/auth/me': () => ({ status: 200, body: { ...employee, csrfToken: 'csrf-one' } }),
   'GET /api/account/email-change': current,
   ...extra,
 });
@@ -30,13 +30,11 @@ function open() {
 let go: ReturnType<typeof vi.spyOn>;
 beforeEach(() => {
   go = vi.spyOn(browser, 'go').mockImplementation(() => {});
-  document.cookie = 'XSRF-TOKEN=csrf-one; path=/';
 });
 afterEach(() => {
   go.mockRestore();
   setHostedMode(false);
   setAccessToken(null);
-  document.cookie = 'XSRF-TOKEN=; path=/; max-age=0';
 });
 
 const page = async () => within(await screen.findByRole('region', { name: 'Login email' }));
@@ -66,7 +64,7 @@ describe('Login email page (hosted)', () => {
     expect(await p.findByText(/confirm it is you by signing in again/i)).toBeInTheDocument();
     expect(p.queryByLabelText('Verification code')).not.toBeInTheDocument();
     await user.click(p.getByRole('button', { name: 'Verify it is you' }));
-    expect(go).toHaveBeenCalledWith('/api/account/email-change/step-up');
+    expect(go).toHaveBeenCalledWith(`/api/account/email-change/step-up?account=${employee.userId}`);
   });
 
   it('confirms the code once the step-up is held, validating it first', async () => {

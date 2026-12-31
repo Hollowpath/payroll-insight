@@ -253,7 +253,13 @@ class EmployeeInvitationIT extends IntegrationTestBase {
     @Autowired EmployeeAccessService access;
     @Autowired ObjectMapper mapper;
 
-    record Browser(String session, String csrf) {}
+    record Browser(String session, String csrf, String account) {}
+
+    /** What the page learns at load: its account and its CSRF token, both from /me. */
+    Browser browser(String session) throws Exception {
+        JsonNode me = new ObjectMapper().readTree(mvc.perform(get("/api/auth/me").cookie(HostedTestSupport.sessionCookie(session))).andReturn().getResponse().getContentAsString());
+        return new Browser(session, me.get("csrfToken").asText(), me.get("userId").asText());
+    }
 
     @BeforeEach
     void setUp() {
@@ -292,8 +298,8 @@ class EmployeeInvitationIT extends IntegrationTestBase {
         STUB.challengeByCode.put(code, q.get("code_challenge"));
         MvcResult done = mvc.perform(get("/api/auth/hosted/callback").param("code", code).param("state", q.get("state"))
                 .cookie(new Cookie(HostedAuthEndpoints.BINDER_COOKIE, binder))).andReturn();
-        String session = cookieValue(done, HostedAuthEndpoints.SESSION_COOKIE);
-        return session == null ? null : new Browser(session, cookieValue(done, HostedAuthEndpoints.CSRF_COOKIE));
+        String session = HostedTestSupport.issuedSessionValue(done);
+        return session == null ? null : browser(session);
     }
 
     Browser signInAs(String subject) throws Exception {
@@ -303,7 +309,7 @@ class EmployeeInvitationIT extends IntegrationTestBase {
     }
 
     MockHttpServletRequestBuilder as(MockHttpServletRequestBuilder b, Browser who) {
-        return who == null ? b : b.cookie(new Cookie(HostedAuthEndpoints.SESSION_COOKIE, who.session()));
+        return who == null ? b : b.cookie(HostedTestSupport.sessionCookie(who.session())).header(HostedSessionFilter.EXPECTED_ACCOUNT_HEADER, who.account());
     }
 
     MockHttpServletRequestBuilder unsafe(String path, Browser who, Object body) throws Exception {

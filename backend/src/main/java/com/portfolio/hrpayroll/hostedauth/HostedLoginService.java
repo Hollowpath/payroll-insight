@@ -25,10 +25,21 @@ public class HostedLoginService {
 
     public sealed interface Outcome permits SignedIn, NotAuthorized, Failed {}
     /** Success: set the session cookie and redirect to the (validated, relative) return path. */
-    public record SignedIn(String sessionCookieValue, String csrfToken, String returnPath) implements Outcome {}
-    /** A valid identity with no active link: no session. The subject is deliberately NOT returned: the Admin finds it in the provider console. */
-    public record NotAuthorized() implements Outcome {}
-    public record Failed() implements Outcome {}
+    public record SignedIn(String sessionCookieValue, String returnPath) implements Outcome {}
+    /**
+     * A valid identity with no active link: no session. The subject is deliberately NOT returned: the Admin finds it in the provider console.
+     * {@code abandonedStartedAt} as in {@link Failed}.
+     */
+    public record NotAuthorized(java.time.Instant abandonedStartedAt) implements Outcome {
+        public NotAuthorized() { this(null); }
+    }
+    /**
+     * {@code abandonedStartedAt} is set only when an ORDINARY sign-in's transaction was consumed and then produced no session: when it
+     * started. Null for a replay, a bad state or anything unidentified, and for a step-up (its initiating session stays).
+     */
+    public record Failed(java.time.Instant abandonedStartedAt) implements Outcome {
+        public Failed() { this(null); }
+    }
 
     private final HostedAuthSettings settings;
     private final LoginTransactionStore transactions;
@@ -100,18 +111,35 @@ public class HostedLoginService {
         // 2. Atomic, one-time consume, committed before any provider call. A provider error burns the transaction, then fails.
         Optional<LoginTransactionStore.Consumed> tx = transactions.consume(state.get(0), binder.get(0));
         if (tx.isEmpty()) return fail("transaction");
-        if (providerErrorSeen) return fail("provider-error");
+        LoginTransactionStore.Consumed consumed = tx.get();
+        Outcome outcome;
+        try {
+            outcome = providerErrorSeen ? fail("provider-error") : exchange(consumed, code.get(0));
+        } catch (RuntimeException e) {
+            log.warn("hosted login callback failed");               // no exception object: its message could echo input
+            outcome = new Failed();
+        }
+        if (consumed.stepUp() || outcome instanceof SignedIn) return outcome;
+        return outcome instanceof NotAuthorized ? new NotAuthorized(consumed.startedAt()) : new Failed(consumed.startedAt());
+    }
+
+    /** The marker cookie for an abandoned sign-in (see {@link SessionCookies}). */
+    org.springframework.http.ResponseCookie marker(java.time.Instant startedAt) {
+        return SessionCookies.marker(settings.csrfKey(), startedAt);
+    }
+
+    private Outcome exchange(LoginTransactionStore.Consumed tx, String code) {
         // 3. Bounded exchange with the client secret and the derived PKCE verifier. The ID token is validated; a refresh token, if
         //    any, is held in memory only and revoked (best effort) once the outcome is decided; the access token is dropped.
         ProviderTokenClient.ProviderTokens tokens;
         try {
-            tokens = provider.exchange(code.get(0), verifier(tx.get().id()));
+            tokens = provider.exchange(code, verifier(tx.id()));
         } catch (ProviderTokenClient.ProviderException e) {
             return fail("exchange");
         }
         boolean[] retained = new boolean[1];
         try {
-            return complete(tx.get(), tokens, retained);
+            return complete(tx, tokens, retained);
         } finally {
             // After the session decision, so it can never delay or block issuance. Revoking a refresh token also ends the access tokens issued from it,
             // so a step-up's pair is NOT revoked here: StepUpTokens revokes it when the confirmation is done, expires or the session ends.
@@ -156,7 +184,7 @@ public class HostedLoginService {
             retained[0] = true;
         }
         log.info("hosted login: session issued");
-        return new SignedIn(issued.get().cookieValue(), CsrfTokens.forSession(settings.csrfKey(), issued.get().sessionId()), path);
+        return new SignedIn(issued.get().cookieValue(), path);
     }
 
     /** The provider-issued refresh token is never used by the app, so it is revoked; a failure is logged without detail and ignored. */

@@ -1,6 +1,7 @@
 import { Link, Navigate } from 'react-router-dom';
 import { useAuth } from '../auth';
 import { AuthFrame } from '../components';
+import { browser } from '../navigation';
 
 /** Shown while the backend is asked how users sign in. */
 export function AuthLoading() {
@@ -19,6 +20,22 @@ export function AuthUnavailable() {
       <h1>Sign-in unavailable</h1>
       <p role="alert" className="state state-error">We could not reach the sign-in service. Please try again.</p>
       <button type="button" className="button primary" onClick={retry}>Try again</button>
+    </AuthFrame>
+  );
+}
+
+/**
+ * Hosted mode: the browser now holds another account's session. Nothing of the earlier account is shown, and the only way on is a full
+ * reload, which starts again from whoever is signed in. It signs nobody out.
+ */
+export function AccountChanged() {
+  return (
+    <AuthFrame>
+      <h1>A different account is signed in</h1>
+      <p role="alert" className="state state-error">
+        A different account is signed in in this browser, so this page has stopped. Reload it to continue.
+      </p>
+      <button type="button" className="button primary" onClick={() => browser.reload()}>Reload the page</button>
     </AuthFrame>
   );
 }

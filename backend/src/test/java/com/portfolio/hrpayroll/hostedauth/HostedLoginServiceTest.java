@@ -42,6 +42,24 @@ class HostedLoginServiceTest {
     }
 
     @Test
+    void onlyAConsumedOrdinarySignInThatFailedReportsWhenItStarted() throws Exception {
+        Instant startedAt = Instant.parse("2026-12-01T10:00:00Z");
+        assertThat(service.callback(List.of("code"), List.of("state"), false, List.of("binder")))
+                .as("nothing consumed: a replay or a bad state").isEqualTo(new HostedLoginService.Failed());
+        assertThat(service.callback(List.of(), List.of(), false, List.of("binder"))).isEqualTo(new HostedLoginService.Failed());
+
+        LoginTransactionStore.Consumed ordinary = new LoginTransactionStore.Consumed(UUID.randomUUID(), "n-1", "/home", null, null, startedAt);
+        when(transactions.consume("state", "binder")).thenReturn(Optional.of(ordinary));
+        assertThat(service.callback(List.of(), List.of("state"), true, List.of("binder"))).isEqualTo(new HostedLoginService.Failed(startedAt));
+        when(provider.exchange(any(), any())).thenThrow(new IllegalStateException("unexpected"));
+        assertThat(service.callback(List.of("code"), List.of("state"), false, List.of("binder"))).isEqualTo(new HostedLoginService.Failed(startedAt));
+
+        LoginTransactionStore.Consumed stepUp = new LoginTransactionStore.Consumed(UUID.randomUUID(), "n-1", "/home", UUID.randomUUID(), UUID.randomUUID(), startedAt);
+        when(transactions.consume("state", "binder")).thenReturn(Optional.of(stepUp));
+        assertThat(service.callback(List.of(), List.of("state"), true, List.of("binder"))).isEqualTo(new HostedLoginService.Failed());
+    }
+
+    @Test
     void aTransactionWithoutAStartTimeFailsClosedAtTheCallback() throws Exception {
         // A token that is valid in every respect, including a fresh auth_time: only the missing start time can refuse it.
         IdTokenValidatorTest.keys();

@@ -59,7 +59,7 @@ class HostedStartupIT {
 
     @BeforeEach @AfterEach void clean() { HostedTestSupport.cleanDatabase(); }
 
-    record Browser(String session, String csrf) {}
+    record Browser(String name, String session, String csrf, String account) {}
 
     // ---- the operator command -----------------------------------------------------------------------------------------------
 
@@ -175,14 +175,19 @@ class HostedStartupIT {
         HttpResponse<String> done = send(port, "GET", "/api/auth/hosted/callback?code=" + code + "&state=" + java.net.URLEncoder.encode(q.get("state"), StandardCharsets.UTF_8),
                 Map.of("Cookie", "__Host-hrp_tx=" + binder), null);
         assertThat(done.statusCode()).isEqualTo(302);
-        String session = cookie(done, "__Host-hrp_session");
+        String setSession = done.headers().allValues("set-cookie").stream().filter(c -> c.startsWith("__Host-hrp_session_")).findFirst().orElse(null);
+        assertThat(setSession).as("a session was issued, redirect " + done.headers().firstValue("location").orElse("?")).isNotNull();
+        String name = setSession.substring(0, setSession.indexOf('='));
+        String session = cookie(done, name);
         assertThat(session).as("a session was issued, redirect " + done.headers().firstValue("location").orElse("?")).isNotNull();
-        return new Browser(session, cookie(done, "XSRF-TOKEN"));
+        JsonNode me = JSON.readTree(send(port, "GET", "/api/auth/me", Map.of("Cookie", name + "=" + session), null).body());
+        return new Browser(name, session, me.get("csrfToken").asText(), me.get("userId").asText());
     }
 
     private Map<String, String> as(Browser b, boolean unsafe) {
         Map<String, String> h = new LinkedHashMap<>();
-        h.put("Cookie", "__Host-hrp_session=" + b.session());
+        h.put("Cookie", b.name() + "=" + b.session());
+        h.put("X-Expected-Account", b.account());
         if (unsafe) {
             h.put("Origin", HostedTestSupport.ORIGIN);
             h.put("X-XSRF-TOKEN", b.csrf());

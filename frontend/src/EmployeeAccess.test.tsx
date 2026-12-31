@@ -27,7 +27,7 @@ const pending = access({ status: 'PENDING', canRevoke: true, canCancel: true, se
 const hostedMode: Handler = () => ({ status: 200, body: { mode: 'hosted' } });
 const base = (access: Handler, extra: Record<string, Handler> = {}) => mockApi({
   'GET /api/auth/mode': hostedMode,
-  'GET /api/auth/me': () => ({ status: 200, body: admin }),
+  'GET /api/auth/me': () => ({ status: 200, body: { ...admin, csrfToken: 'csrf-one' } }),
   'GET /api/employees/e2': () => ({ status: 200, body: employeeView }),
   'GET /api/employees/e2/access': access,
   'GET /api/employees/e2/audit': () => ({ status: 200, body: [] }),
@@ -49,14 +49,12 @@ function open() {
 let go: ReturnType<typeof vi.spyOn>;
 beforeEach(() => {
   go = vi.spyOn(browser, 'go').mockImplementation(() => {});
-  document.cookie = 'XSRF-TOKEN=csrf-one; path=/';
 });
 afterEach(() => {
   vi.unstubAllGlobals();
   go.mockRestore();
   setHostedMode(false);
   setAccessToken(null);
-  document.cookie = 'XSRF-TOKEN=; path=/; max-age=0';
 });
 
 const section = async () => within(await screen.findByRole('region', { name: 'Sign-in access' }));
