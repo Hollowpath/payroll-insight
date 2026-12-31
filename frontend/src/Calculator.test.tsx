@@ -233,11 +233,15 @@ describe('payroll calculator', () => {
     const observer = new MutationObserver(() => {
       if (screen.queryByText('Bad date.')) openWhenShown.push(group.open);
     });
-    observer.observe(document.body, { childList: true, subtree: true });
-    await retype(user, '-1');
-    await screen.findByText('Bad date.');
-    observer.disconnect();
-    slow.mockRestore();
+    // Restored even when a step fails, so that the slow spy and the observer never outlive this test.
+    try {
+      observer.observe(document.body, { childList: true, subtree: true });
+      await retype(user, '-1');
+      await screen.findByText('Bad date.');
+    } finally {
+      observer.disconnect();
+      slow.mockRestore();
+    }
     expect(openWhenShown[0]).toBe(true);
   });
 
