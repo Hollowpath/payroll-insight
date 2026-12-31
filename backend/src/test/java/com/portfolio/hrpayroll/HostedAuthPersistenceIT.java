@@ -17,6 +17,7 @@ import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.Callable;
@@ -119,9 +120,12 @@ class HostedAuthPersistenceIT extends IntegrationTestBase {
                     + "+ (SELECT count(*) FROM identity_link l WHERE l::text LIKE '%' || ? || '%')", Long.class, raw, raw, raw)).isZero();
         }
         // The columns only accept a 64-character lowercase hex hash, so a raw value cannot be stored by mistake.
-        assertRejected(() -> jdbc.update("INSERT INTO auth_login_transaction (id, state_hash, binder_hash, nonce, return_path, created_at, expires_at) "
-                + "VALUES (?, ?, ?, ?, '/x', ?, ?)", UUID.randomUUID(), s.rawState(), OpaqueValue.hash("b"), "n".repeat(20),
-                ts(T0), ts(T0.plusSeconds(60))), "ck_login_tx_state_hash");
+        // A raw opaque value is refused by the check; a raw state, which also carries the sign-in marker, is already too long for the column.
+        for (var refused : Map.of(OpaqueValue.generate(), "ck_login_tx_state_hash", s.rawState(), "value too long").entrySet()) {
+            assertRejected(() -> jdbc.update("INSERT INTO auth_login_transaction (id, state_hash, binder_hash, nonce, return_path, created_at, expires_at) "
+                    + "VALUES (?, ?, ?, ?, '/x', ?, ?)", UUID.randomUUID(), refused.getKey(), OpaqueValue.hash("b"), "n".repeat(20),
+                    ts(T0), ts(T0.plusSeconds(60))), refused.getValue());
+        }
         assertThat(cookie).hasSize(43).doesNotMatch("^[0-9a-f]{64}$");
     }
 
