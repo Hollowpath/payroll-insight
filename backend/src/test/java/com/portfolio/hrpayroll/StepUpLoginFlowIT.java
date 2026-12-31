@@ -157,11 +157,11 @@ class StepUpLoginFlowIT extends IntegrationTestBase {
     }
 
     Started stepUpFrom(Initiator i) {
-        return parse(service.startStepUp(i.accountId(), i.sessionId(), i.cookie().secret()));
+        return parse(service.startStepUp(i.accountId(), i.sessionId(), i.cookie().secret(), HostedTestSupport.ATTEMPT));
     }
 
     Started ordinary(String returnPath) {
-        return parse(service.start(returnPath, null));
+        return parse(service.start(returnPath, null, HostedTestSupport.ATTEMPT));
     }
 
     /** The callback with an ID token for {@code subject}; {@code authTime} null omits the claim. */
@@ -384,7 +384,7 @@ class StepUpLoginFlowIT extends IntegrationTestBase {
     @Test
     void aStepUpStartedFromAnotherAccountsSessionIsRefused() throws Exception {
         Initiator b = signedIn(accountB);
-        Started up = parse(service.startStepUp(accountA, b.sessionId(), b.cookie().secret()));          // account A, but B's session
+        Started up = parse(service.startStepUp(accountA, b.sessionId(), b.cookie().secret(), HostedTestSupport.ATTEMPT));          // account A, but B's session
         MvcResult r = callback(up, "sub-A", now());
         assertThat(issuedSession(r)).isFalse();
         assertThat(stub.revokeHits.get()).isEqualTo(1);

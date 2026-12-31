@@ -280,7 +280,7 @@ class EmployeeInvitationIT extends IntegrationTestBase {
 
     /** The whole redirect dance for one provider subject. Returns null when the callback issues no session. */
     Browser attemptSignIn(String subject) throws Exception {
-        MvcResult start = mvc.perform(get("/api/auth/hosted/login").header("Sec-Fetch-Site", "same-origin")).andReturn();
+        MvcResult start = mvc.perform(get("/api/auth/hosted/login").header("Sec-Fetch-Site", "same-origin").param("attempt", HostedTestSupport.ATTEMPT).cookie(HostedTestSupport.attemptCookie())).andReturn();
         Map<String, String> q = new HashMap<>();
         for (String pair : URI.create(start.getResponse().getHeader(HttpHeaders.LOCATION)).getRawQuery().split("&")) {
             String[] kv = pair.split("=", 2);

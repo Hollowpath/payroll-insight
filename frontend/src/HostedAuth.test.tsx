@@ -86,6 +86,11 @@ describe('mode discovery', () => {
   });
 });
 
+/** The sign-in start, naming the marker the click wrote. */
+function signInUrl() {
+  return expect.stringMatching(/^\/api\/auth\/hosted\/login\?attempt=[A-Za-z0-9_-]{43}$/) as unknown as string;
+}
+
 describe('hosted sign-in and restore', () => {
   it('starts sign-in only when the user asks, by navigating to the backend login', async () => {
     const calls = mockApi({ 'GET /api/auth/mode': hostedMode, 'GET /api/auth/me': unauthenticated });
@@ -94,7 +99,7 @@ describe('hosted sign-in and restore', () => {
     expect(screen.queryByLabelText('Password')).not.toBeInTheDocument();
     expect(go).not.toHaveBeenCalled();                                // no automatic redirect
     await user.click(button);
-    expect(go).toHaveBeenCalledExactlyOnceWith('/api/auth/hosted/login');
+    expect(go).toHaveBeenCalledExactlyOnceWith(signInUrl());
     expect(count(calls, 'POST /api/auth/login')).toBe(0);
   });
 
@@ -483,7 +488,7 @@ describe('hosted provider sign-out', () => {
   });
 
   // The person's latest action wins: an answer that arrives after they chose something else changes nothing.
-  const SIGN_IN = '/api/auth/hosted/login';
+  const SIGN_IN = signInUrl();
 
   function gate() {
     let release: () => void = () => {};
@@ -778,7 +783,7 @@ describe('sign-in outcome screens', () => {
     expect(go).not.toHaveBeenCalled();
     expect(count(calls, 'GET /api/auth/mode')).toBe(1);               // no polling, no loop
     await user.click(button);
-    expect(go).toHaveBeenCalledExactlyOnceWith('/api/auth/hosted/login');
+    expect(go).toHaveBeenCalledExactlyOnceWith(signInUrl());
   });
 
   it('offers a way back to the local form in local mode instead of a hosted sign-in', async () => {

@@ -211,37 +211,57 @@ A session ends **30 minutes after the last activity** or **8 hours after sign-in
 
 ### Cookies after a session or sign-in ends
 
-A session needs two values, so that no single late reply and no single copied cookie is enough.
+A session needs the start secret and the proof, so that no single late reply and no single copied cookie is enough. The browser must also still hold
+the attempt marker of that sign-in.
 
 | Cookie | Written by | Purpose |
 |---|---|---|
 | `__Host-hrp_session` (Strict) | starting a sign-in, only | the secret chosen at the start; alone it authenticates nothing |
 | `__Host-hrp_tx` (Lax, 10 minutes) | starting a sign-in or an email re-authentication | the binder, derived from the secret |
 | `__Host-hrp_p_<sign-in>` (Strict) | a successful callback, only | the proof; a session needs the secret and the proof |
+| `__Host-hrp_attempt` (Strict, script-readable, 24 hours) | the app, on the **Sign in** click, only | not a credential; a session works only while it holds the value its sign-in started with |
 
 - **Starting a new sign-in signs this browser out**, even if the new one is then cancelled, abandoned or fails. Use **Sign in** only when you mean to
   replace the session, and close other tabs on a shared computer.
 - **Sign-out** revokes the sessions and cancels the pending sign-ins named by the secret, on the server, even if its reply is lost. A cancelled
   sign-in can never issue a session (`auth_login_transaction.cancelled_at`, migration V28).
 - **Stale pages** send the account they show in `X-Expected-Account`; a different account gets 409 `account-changed` before any side effect.
-- **Only the app can start a sign-in.** The server requires `Sec-Fetch-Site: same-origin` and otherwise changes nothing. A typed or bookmarked
-  sign-in URL, and a link from another site, land on the sign-in screen; click the button there.
+- **Only the app can start a sign-in.** The server requires `Sec-Fetch-Site: same-origin`, and an `attempt` parameter equal to the marker cookie, and
+  otherwise changes and revokes nothing. A typed or bookmarked sign-in URL, a link from another site, and a tab still running the old frontend land
+  on the sign-in screen; click the button there (reload an old tab first).
 - **Browsers:** Chrome and Edge 76 or later, Firefox 90 or later, Safari 16.4 or later. Older browsers do not send `Sec-Fetch-Site` and cannot sign in.
 - **Cookie limit.** Sign-in start and sign-out expire the proof cookies the browser presents, at most 10 per reply, so ordinary use holds one. The
   earlier design, one session cookie per sign-in, failed at about 90 real sign-ins without a successful page load; a lockout at 95 cookies was
   reached only with injected cookies. Cookies left from that design are ignored and expire within 8 hours, but count toward the header limit until then.
   With injected leftover proofs, measured in Chrome behind the test nginx: up to 79, everything works; at 80 to 82 the app loads but sign-in and
   sign-out fail with HTTP 400; at 83 or more the app cannot sign the browser in. Clear the site's cookies, or wait up to 8 hours.
-- **Deployment.** Stop the old application, apply V28, then start the new backend and frontend together; do not mix old and new instances. V28
-  revokes every unrevoked session (reason `OPERATOR`, with no audit events), so everyone signs in once. Pending sign-ins are kept. The backend
-  refuses to start on an older schema (`HOSTED_SCHEMA_OUTDATED`).
+- **Deployment.** Stop the old application first, and keep it stopped until the new one is up. On the demo host run the `quiesce` stage of
+  `ops/hosted-demo/host-stages.sh`, which runs `docker compose -p hrpayroll-hosted -f /opt/hrp/docker-compose.hosted.yml
+  -f /opt/hrp/docker-compose.hosted-demo.yml --env-file /etc/hrp/stack.env stop backend`; elsewhere stop the `backend` service of your stack. Nothing
+  enforces this: a backend left running can create sessions after V28 revokes them. Then apply V28 and start the new backend and frontend together.
+- **V28** revokes every unrevoked session (reason `OPERATOR`), with **no audit events**, so everyone signs in once. Pending sign-in rows are kept,
+  but one started on the old version cannot sign the user in. The backend refuses to start on an older schema (`HOSTED_SCHEMA_OUTDATED`).
 - **Rollback.** Redeploy the old code; the column stays and is ignored. Sessions from before the upgrade stay revoked, sessions made by the new
   code do not resolve, and a sign-in cancelled before the rollback stays unusable. Sessions created while rolled back survive a later roll-forward,
   because V28 does not run again: revoke all sessions before rolling back a second time.
 
+### The attempt marker: refused by the browser, not revoked
+
+Clicking **Sign in** writes a new marker before the browser leaves the page. If that request never reaches the server (for example, offline), an older
+sign-in that completes afterwards is **refused in this browser**. The server has not revoked anything:
+
+- The older session stays live on the server until the inactivity limit (30 minutes), and a `SIGN_IN` audit event exists with no `SIGN_OUT`.
+- **Putting the old marker value back makes it work again.** The value is not secret: it is in the sign-in URL and the OAuth `state`, so it can be in
+  history and server or provider logs, and script on this origin can write it.
+- Sign-out, or a later sign-in start, that reaches the server revokes it.
+- A late email re-authentication callback can still create a session; its provider tokens are held in server memory for up to about 4.5 minutes.
+- **Blocked writes.** If the browser does not keep the new marker, the app shows a message and does not navigate. The old marker stays, so an existing
+  session remains usable and an older sign-in in flight can still complete.
+- A failed **Sign in** click leaves this browser signed out, although the server has ended nothing.
+
 **What this does not cover**
 
-- **A newer sign-in that never reaches the server** (for example, offline when you click) changes nothing, so an older sign-in still in flight can
+- **A Sign out that never reaches the server** changes nothing: the app says it could not be confirmed, and an older sign-in still in flight can
   still complete.
 - **A very late sign-in start**, or two started at once, can replace the secret and sign the newer session out. It never switches accounts. The
   unreachable session ends by the inactivity timeout.

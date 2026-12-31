@@ -33,19 +33,22 @@ public class LoginTransactionStore {
         this.clock = clock;
     }
 
-    /** {@code rawBinder} is derived from the browser's sign-in secret (see {@link SessionCookies}). */
-    public Started start(String returnPath, String rawBinder) {
-        return insert(returnPath, null, null, rawBinder);
+    /**
+     * {@code rawBinder} is derived from the browser's sign-in secret and {@code attempt} is the browser's marker for this click (see
+     * {@link SessionCookies}); the marker ends the raw state, so the stored state hash covers it.
+     */
+    public Started start(String returnPath, String rawBinder, String attempt) {
+        return insert(returnPath, null, null, rawBinder, attempt);
     }
 
     /** An explicit step-up: bound to the account and application session that asked for it. */
-    public Started startStepUp(String returnPath, UUID accountId, UUID sessionId, String rawBinder) {
-        return insert(returnPath, accountId, sessionId, rawBinder);
+    public Started startStepUp(String returnPath, UUID accountId, UUID sessionId, String rawBinder, String attempt) {
+        return insert(returnPath, accountId, sessionId, rawBinder, attempt);
     }
 
-    private Started insert(String returnPath, UUID accountId, UUID sessionId, String binder) {
+    private Started insert(String returnPath, UUID accountId, UUID sessionId, String binder, String attempt) {
         UUID id = UUID.randomUUID();
-        String state = OpaqueValue.generate();
+        String state = OpaqueValue.generate() + "." + attempt;
         String nonce = OpaqueValue.generate();
         OffsetDateTime now = now();
         jdbc.update("INSERT INTO auth_login_transaction (id, state_hash, binder_hash, nonce, return_path, created_at, expires_at, step_up_account_id, step_up_session_id) "

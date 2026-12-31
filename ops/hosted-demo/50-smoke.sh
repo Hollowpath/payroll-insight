@@ -47,9 +47,12 @@ fi
 curl -sS "${T[@]}" -o /dev/null "http://$DEMO_HOST/" >/dev/null 2>&1 && no "port 80 answered" || ok "port 80 does not answer"
 # 4. the sign-in redirect goes to Cognito with PKCE and the exact callback. Only a same-origin start (the app's own button) is accepted, so curl says it is one;
 #    without that header (a cross-site link, a typed URL) nothing may happen: no cookie, no redirect to the provider.
-hdr="$(curl -sS "${T[@]}" -o /dev/null -D - "https://$DEMO_HOST/api/auth/hosted/login" 2>/dev/null | tr -d '\r')"
+#    The app also writes a random, non-secret marker cookie on the click and names it in the URL; a start without the pair is refused, so curl makes one.
+#    It is sent with both requests, so the first differs from an accepted start only in the header.
+attempt="$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\r\n')"
+hdr="$(curl -sS "${T[@]}" -H "Cookie: __Host-hrp_attempt=$attempt" -o /dev/null -D - "https://$DEMO_HOST/api/auth/hosted/login?attempt=$attempt" 2>/dev/null | tr -d '\r')"
 if printf '%s\n' "$hdr" | grep -q '^HTTP/[0-9.]* 302' && ! printf '%s\n' "$hdr" | grep -qiE '^set-cookie:|^location:.*amazoncognito'; then ok "a sign-in start that is not same-origin sets no cookie and does not reach Cognito"; else no "a sign-in start without Sec-Fetch-Site: same-origin was not refused cleanly"; fi
-hdr="$(curl -sS "${T[@]}" -H 'Sec-Fetch-Site: same-origin' -o /dev/null -D - "https://$DEMO_HOST/api/auth/hosted/login" 2>/dev/null | tr -d '\r')"
+hdr="$(curl -sS "${T[@]}" -H 'Sec-Fetch-Site: same-origin' -H "Cookie: __Host-hrp_attempt=$attempt" -o /dev/null -D - "https://$DEMO_HOST/api/auth/hosted/login?attempt=$attempt" 2>/dev/null | tr -d '\r')"
 loc="$(printf '%s\n' "$hdr" | awk 'tolower($1)=="location:"{print $2}' | head -1)"
 case "$loc" in
   https://*.auth.ap-southeast-1.amazoncognito.com/*) ok "sign-in redirects to the Cognito managed-login host";;

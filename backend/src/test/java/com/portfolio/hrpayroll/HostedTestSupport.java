@@ -37,17 +37,24 @@ final class HostedTestSupport {
     static final String PKCE_KEY = randomKey();
     static final String CSRF_KEY = randomKey();
 
+    /** The sign-in marker these tests' browser wrote (the application writes a fresh one per click). */
+    static final String ATTEMPT = OpaqueValue.generate();
+
     private HostedTestSupport() {}
 
-    /** What a signed-in browser holds: the sign-in secret and the proof of one transaction. */
+    static Cookie attemptCookie() {
+        return new Cookie(SessionCookies.ATTEMPT, ATTEMPT);
+    }
+
+    /** What a signed-in browser holds: the sign-in secret and the proof of one transaction (the marker is {@link #ATTEMPT}). */
     record Credential(String secret, String proofName, String proof) {
         Cookie[] cookies() {
-            return new Cookie[] {new Cookie(SessionCookies.SECRET, secret), new Cookie(proofName, proof)};
+            return new Cookie[] {new Cookie(SessionCookies.SECRET, secret), new Cookie(proofName, proof), attemptCookie()};
         }
 
         /** As a Cookie request header. */
         String header() {
-            return SessionCookies.SECRET + "=" + secret + "; " + proofName + "=" + proof;
+            return SessionCookies.SECRET + "=" + secret + "; " + proofName + "=" + proof + "; " + SessionCookies.ATTEMPT + "=" + ATTEMPT;
         }
 
         String binder(byte[] csrfKey) {
@@ -78,9 +85,9 @@ final class HostedTestSupport {
     static Credential signIn(LoginTransactionStore transactions, HostedSessions sessions, byte[] csrfKey, UUID link) {
         String secret = OpaqueValue.generate();
         String binder = SessionCookies.binderFor(csrfKey, secret);
-        LoginTransactionStore.Started s = transactions.start("/home", binder);
+        LoginTransactionStore.Started s = transactions.start("/home", binder, ATTEMPT);
         UUID tx = transactions.consume(s.rawState(), binder).orElseThrow().id();
-        return new Credential(secret, SessionCookies.proofName(tx), sessions.signIn(tx, link, binder).orElseThrow().proof());
+        return new Credential(secret, SessionCookies.proofName(tx), sessions.signIn(tx, link, binder, ATTEMPT).orElseThrow().proof());
     }
 
     /** The login transaction a proof cookie belongs to. */

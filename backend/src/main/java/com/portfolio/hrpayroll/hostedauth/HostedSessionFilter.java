@@ -22,7 +22,7 @@ import org.springframework.web.filter.OncePerRequestFilter;
 import tools.jackson.databind.ObjectMapper;
 
 /**
- * Hosted-mode authentication, once per request. The identity comes ONLY from the opaque secret and proof cookies together (see
+ * Hosted-mode authentication, once per request. The identity comes ONLY from the opaque secret and proof cookies together with the sign-in marker (see
  * {@link SessionCookies}), re-checked in PostgreSQL
  * every time (session unrevoked and unexpired, link ACTIVE and of this issuer and account, account active); role and employee id
  * come from the database. The Authorization header is never read, so a bearer token cannot grant access in this mode. CSRF
@@ -102,15 +102,16 @@ public class HostedSessionFilter extends OncePerRequestFilter {
     }
 
     /**
-     * Exactly one secret and a proof that matches it, or no session. Of several matching proofs only the newest session counts: if that one is
+     * Exactly one secret, one attempt marker and a proof that matches both, or no session. Of several matching proofs only the newest session counts: if that one is
      * dead there is no falling back to an older one.
      */
     private HostedSession authenticate(HttpServletRequest request) {
         Optional<String> secret = SessionCookies.presentedSecret(request);
         Map<String, String> proofs = SessionCookies.presentedProofs(request);
-        if (secret.isEmpty() || proofs.isEmpty()) return null;
+        Optional<String> attempt = SessionCookies.presentedAttempt(request);
+        if (secret.isEmpty() || attempt.isEmpty() || proofs.isEmpty()) return null;
         String binder = SessionCookies.binderFor(settings.csrfKey(), secret.get());
-        return sessions.newest(proofs.values().stream().map(p -> SessionStore.tokenHash(binder, p)).toList())
+        return sessions.newest(proofs.values().stream().map(p -> SessionStore.tokenHash(binder, attempt.get(), p)).toList())
                 .flatMap(hash -> sessions.resolveHash(hash, settings.issuer())).map(HostedSession::new).orElse(null);
     }
 

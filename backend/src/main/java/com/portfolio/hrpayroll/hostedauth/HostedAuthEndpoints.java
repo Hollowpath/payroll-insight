@@ -34,13 +34,17 @@ public class HostedAuthEndpoints {
 
     /**
      * Starts a sign-in, and ends the browser's current one. Only for the application's own page: a navigation from anywhere else (or without
-     * the header that says so) gets the sign-in screen and changes nothing, so a link cannot sign anyone out.
+     * the header that says so) gets the sign-in screen and changes nothing, so a link cannot sign anyone out. The page also names, in
+     * {@code attempt}, the marker it wrote for this click: if the cookie no longer holds that value (a later click, in any tab) or holds
+     * none, nothing is changed either. So a session can never be bound to a marker other than its own click's.
      */
     @GetMapping("/login")
     public ResponseEntity<Void> login(@RequestParam(name = "return_path", required = false) String returnPath, HttpServletRequest request) {
         if (!sameOrigin(request)) return redirect(SIGN_IN_PATH);
+        String attempt = SessionCookies.presentedAttempt(request).orElse(null);
+        if (attempt == null || !List.of(attempt).equals(values(request, "attempt"))) return redirect(SIGN_IN_PATH);
         try {
-            HostedLoginService.Started s = service.start(returnPath, SessionCookies.presentedSecret(request).orElse(null));
+            HostedLoginService.Started s = service.start(returnPath, SessionCookies.presentedSecret(request).orElse(null), attempt);
             var answer = ResponseEntity.status(HttpStatus.FOUND).header(HttpHeaders.LOCATION, s.authorizationUrl().toString())
                     .header(HttpHeaders.SET_COOKIE, SessionCookies.secret(s.secretCookieValue()).toString(),
                             SessionCookies.binder(s.binderCookieValue()).toString())

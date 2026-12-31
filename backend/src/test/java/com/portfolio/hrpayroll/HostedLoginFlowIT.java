@@ -155,7 +155,8 @@ class HostedLoginFlowIT extends IntegrationTestBase {
     record Login(String state, String nonce, String challenge, String binder, String location) {}
 
     Login begin(String returnPath) throws Exception {
-        var request = get("/api/auth/hosted/login").header("Sec-Fetch-Site", "same-origin");
+        var request = get("/api/auth/hosted/login").header("Sec-Fetch-Site", "same-origin")
+                .param("attempt", HostedTestSupport.ATTEMPT).cookie(HostedTestSupport.attemptCookie());
         MvcResult r = mockMvc.perform(returnPath == null ? request : request.param("return_path", returnPath)).andReturn();
         assertThat(r.getResponse().getStatus()).isEqualTo(302);
         String location = r.getResponse().getHeader(HttpHeaders.LOCATION);
@@ -270,7 +271,7 @@ class HostedLoginFlowIT extends IntegrationTestBase {
         assertThat(stub.badClientAuth.get()).isZero();
         assertThat(stub.badVerifier.get()).isZero();
         // The cookie authenticates through the session lookup, with the role from the database.
-        SessionStore.Resolved resolved = sessions.resolve(l.binder(), proofOf(r), ISSUER).orElseThrow();
+        SessionStore.Resolved resolved = sessions.resolve(l.binder(), HostedTestSupport.ATTEMPT, proofOf(r), ISSUER).orElseThrow();
         assertThat(resolved.userIdentityId()).isEqualTo(accountA);
         assertThat(resolved.role().name()).isEqualTo("EMPLOYEE");
         assertThat(sessionRows()).isEqualTo(1);
@@ -287,7 +288,7 @@ class HostedLoginFlowIT extends IntegrationTestBase {
         String code = newCode(l);
         MvcResult r = callback(l, code, l.state(), l.binder());
         String session = proofOf(r);
-        assertThat(sessions.resolve(l.binder(), session, ISSUER)).isPresent();
+        assertThat(sessions.resolve(l.binder(), HostedTestSupport.ATTEMPT, session, ISSUER)).isPresent();
         // A failing callback too, so the failure paths are covered by the same scan.
         Login l2 = begin(null);
         stub.idToken = () -> "not-a-jwt";
@@ -333,7 +334,7 @@ class HostedLoginFlowIT extends IntegrationTestBase {
         Login l = loginIssuing("sub-A", null);
         String code = newCode(l);
         String session = proofOf(callback(l, code, l.state(), l.binder()));
-        assertThat(sessions.revoke(l.binder(), session, "LOGOUT")).isTrue();
+        assertThat(sessions.revoke(l.binder(), HostedTestSupport.ATTEMPT, session, "LOGOUT")).isTrue();
 
         // The browser still holds the binder. Neither the same code nor a fresh one for the same transaction works.
         for (String again : List.of(code, newCode(l))) {
@@ -343,7 +344,7 @@ class HostedLoginFlowIT extends IntegrationTestBase {
         }
         assertThat(stub.exchanges.get()).isEqualTo(1);
         assertThat(sessionRows()).isEqualTo(1);
-        assertThat(sessions.resolve(l.binder(), session, ISSUER)).isEmpty();
+        assertThat(sessions.resolve(l.binder(), HostedTestSupport.ATTEMPT, session, ISSUER)).isEmpty();
     }
 
     @Test
@@ -368,7 +369,7 @@ class HostedLoginFlowIT extends IntegrationTestBase {
 
         MvcResult done = callback(newer);
         assertThat(issuedSession(done)).isTrue();
-        assertThat(sessions.resolve(newer.binder(), proofOf(done), ISSUER)).isPresent();
+        assertThat(sessions.resolve(newer.binder(), HostedTestSupport.ATTEMPT, proofOf(done), ISSUER)).isPresent();
         assertThat(sessionRows()).isEqualTo(2);
     }
 

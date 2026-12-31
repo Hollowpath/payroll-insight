@@ -116,6 +116,11 @@ class HostedAccountBindingIT extends IntegrationTestBase {
     static final class Jar {
         final Map<String, String> cookies = new LinkedHashMap<>();
 
+        /** One marker for the whole suite: these scenarios' newer starts all reach the server. */
+        Jar() {
+            cookies.put(SessionCookies.ATTEMPT, HostedTestSupport.ATTEMPT);
+        }
+
         Jar apply(MvcResult r) {
             for (String header : r.getResponse().getHeaders(HttpHeaders.SET_COOKIE)) {
                 String name = header.substring(0, header.indexOf('='));
@@ -161,7 +166,7 @@ class HostedAccountBindingIT extends IntegrationTestBase {
     static void tick() { HostedEndToEndIT.CLOCK.advance(Duration.ofSeconds(1)); }
 
     static MockHttpServletRequestBuilder loginRequest() {
-        return get("/api/auth/hosted/login").header("Sec-Fetch-Site", "same-origin");
+        return get("/api/auth/hosted/login").header("Sec-Fetch-Site", "same-origin").param("attempt", HostedTestSupport.ATTEMPT);
     }
 
     static Pending pending(MvcResult start) {
@@ -338,18 +343,47 @@ class HostedAccountBindingIT extends IntegrationTestBase {
     }
 
     /**
-     * A documented limit, not a protection: the person presses Sign in again but that request never arrives, so neither the browser's cookies
-     * nor the server change, and the older sign-in's late answer still signs the browser in. No server-side rule can act on a request it never saw.
+     * The person presses Sign in again but that request never arrives. The click still wrote a newer marker, so the browser refuses the older
+     * sign-in's late session. The server never heard of the click: the session is live, and works again with the older marker put back.
      */
     @Test
-    void documentedLimitANewerStartThatNeverArrivesLeavesTheOlderSignInStanding() throws Exception {
+    void aNewerClickThatNeverArrivesMakesTheBrowserRefuseTheOlderSignInWithoutRevokingIt() throws Exception {
+        String newer = OpaqueValue.generate();
         Jar jar = new Jar();
         Pending older = start(jar);
         MvcResult heldBack = process(older, OFFICER, false);
-        loginRequest();                                                          // the newer attempt: built, never performed
+        jar.cookies.put(SessionCookies.ATTEMPT, newer);                          // the newer click; its request is never performed
         jar.apply(heldBack);
-        assertThat(load(jar).account()).isEqualTo(officer);
+        assertThat(me(jar)).isEqualTo(401);
         assertThat(liveSessions()).isEqualTo(1);
+
+        jar.cookies.put(SessionCookies.ATTEMPT, HostedTestSupport.ATTEMPT);
+        assertThat(load(jar).account()).isEqualTo(officer);                      // positive control
+
+        Jar captured = jar.copy();
+        jar.cookies.put(SessionCookies.ATTEMPT, newer);                          // a retry that does arrive revokes it
+        tick();
+        jar.apply(run(jar.on(get("/api/auth/hosted/login").header("Sec-Fetch-Site", "same-origin").param("attempt", newer))));
+        assertThat(liveSessions()).isZero();
+        assertThat(me(captured)).isEqualTo(401);
+    }
+
+    @Test
+    void aStepUpCompletingAfterANewerClickThatNeverArrivesIsRefusedByTheBrowser() throws Exception {
+        Jar jar = new Jar();
+        signIn(jar, OFFICER);
+        tick();
+        MvcResult started = run(jar.on(stepUp(officer)));
+        jar.apply(started);
+        jar.cookies.put(SessionCookies.ATTEMPT, OpaqueValue.generate());         // the newer click; its request is never performed
+        MvcResult done = process(pending(started), OFFICER, false);
+        assertThat(signedIn(done)).isTrue();
+        jar.apply(done);
+        assertThat(me(jar)).isEqualTo(401);
+        assertThat(liveSessions()).isEqualTo(2);                                 // neither the initiating nor the new session is revoked
+
+        jar.cookies.put(SessionCookies.ATTEMPT, HostedTestSupport.ATTEMPT);
+        assertThat(load(jar).account()).isEqualTo(officer);
     }
 
     @Test
@@ -465,7 +499,7 @@ class HostedAccountBindingIT extends IntegrationTestBase {
         Jar jar = new Jar();
         for (int i = 0; i < 100; i++) jar.apply(process(start(jar), i % 2 == 0 ? OFFICER : EMPLOYEE, false));
         assertThat(load(jar).account()).isEqualTo(employee);
-        assertThat(jar.cookies).hasSize(3);
+        assertThat(jar.cookies).hasSize(4);                                     // secret, binder, proof and the marker
         assertThat(liveSessions()).isEqualTo(1);
     }
 
@@ -680,7 +714,7 @@ class HostedAccountBindingIT extends IntegrationTestBase {
             Future<?>[] issue = new Future<?>[1];
             new TransactionTemplate(txManager).executeWithoutResult(status -> {
                 store.cancelForBinder(p.binder());
-                issue[0] = pool.submit(() -> hostedSessions.signIn(tx, link, p.binder()));
+                issue[0] = pool.submit(() -> hostedSessions.signIn(tx, link, p.binder(), HostedTestSupport.ATTEMPT));
                 assertThatThrownBy(() -> issue[0].get(700, TimeUnit.MILLISECONDS)).isInstanceOf(TimeoutException.class);
             });
             assertThat(issue[0].get(10, TimeUnit.SECONDS)).isEqualTo(java.util.Optional.empty());

@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api, ApiError, setAccessToken, setUnauthorizedHandler } from './api';
+import { newAttempt } from './attempt';
 import { pinAccount, recheckAccount, setAccountChangedHandler, setHostedMode, unpinAccount } from './http';
 import { browser } from './navigation';
 import type { Me, SessionTiming } from './types';
@@ -13,6 +14,7 @@ export type AuthStatus = 'loading' | 'error' | 'local' | 'hosted';
 export const HOSTED_LOGIN_PATH = '/api/auth/hosted/login';
 const SESSION_ENDED = 'Your session has ended. Please sign in again.';
 const SESSION_LIVE_PROBLEM_TYPE = 'urn:hrpayroll:problem:session-live';
+const SIGN_IN_COOKIE_BLOCKED = 'This browser did not keep a cookie that signing in needs. Allow cookies for this site, then try again.';
 const PROVIDER_SIGN_OUT_FAILED = 'Sign-out of the sign-in service could not be started. Please try again.';
 const SESSION_STILL_LIVE = 'You are still signed in to Payroll Insight here. To sign out, use Sign out in the account menu.';
 const SESSION_ENDED_DURING_RESTORE = 'Your session ended before it could be restored here. Please sign in again.';
@@ -270,8 +272,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const startHostedSignIn = useCallback(() => {
+    const attempt = newAttempt();      // on this click only, and before leaving: see attempt.ts
+    if (!attempt) {
+      setNotice(SIGN_IN_COOKIE_BLOCKED);
+      return;                          // no new choice was made: a pending sign-out still finishes
+    }
     newChoice();
-    browser.go(HOSTED_LOGIN_PATH);
+    browser.go(`${HOSTED_LOGIN_PATH}?attempt=${attempt}`);
   }, [newChoice]);
 
   const signOutOfProvider = useCallback(() => {

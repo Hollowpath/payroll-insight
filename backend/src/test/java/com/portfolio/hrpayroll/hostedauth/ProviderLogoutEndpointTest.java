@@ -39,7 +39,8 @@ class ProviderLogoutEndpointTest {
     static final byte[] KEY = IdTokenValidatorTest.SETTINGS.csrfKey();
 
     static Cookie[] cookies() {
-        return new Cookie[] {new Cookie(SessionCookies.SECRET, "secret"), new Cookie(SessionCookies.PROOF_PREFIX + "1", "proof")};
+        return new Cookie[] {new Cookie(SessionCookies.SECRET, "secret"), new Cookie(SessionCookies.PROOF_PREFIX + "1", "proof"),
+                new Cookie(SessionCookies.ATTEMPT, "a".repeat(43))};
     }
 
     @Test

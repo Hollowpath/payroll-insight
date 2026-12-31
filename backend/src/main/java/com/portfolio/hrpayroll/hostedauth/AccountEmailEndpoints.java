@@ -74,11 +74,12 @@ public class AccountEmailEndpoints {
         UUID sessionId = sessionId(http);
         if (sessionId == null) return ResponseEntity.status(HttpStatus.UNAUTHORIZED).header(HttpHeaders.CACHE_CONTROL, "no-store").build();
         String secret = SessionCookies.presentedSecret(http).orElse(null);
-        if (secret == null || !HostedAuthEndpoints.sameOrigin(http) || !caller.userId().toString().equals(account)) {
+        String attempt = SessionCookies.presentedAttempt(http).orElse(null);   // the one this request authenticated with; never written here
+        if (secret == null || attempt == null || !HostedAuthEndpoints.sameOrigin(http) || !caller.userId().toString().equals(account)) {
             return ResponseEntity.status(HttpStatus.FOUND).header(HttpHeaders.LOCATION, HostedLoginService.STEP_UP_RETURN)
                     .header(HttpHeaders.CACHE_CONTROL, "no-store").build();
         }
-        HostedLoginService.Started started = login.startStepUp(caller.userId(), sessionId, secret);
+        HostedLoginService.Started started = login.startStepUp(caller.userId(), sessionId, secret, attempt);
         return ResponseEntity.status(HttpStatus.FOUND).header(HttpHeaders.LOCATION, started.authorizationUrl().toString())
                 .header(HttpHeaders.SET_COOKIE, SessionCookies.binder(started.binderCookieValue()).toString())
                 .header(HttpHeaders.CACHE_CONTROL, "no-store").build();

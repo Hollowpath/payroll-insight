@@ -141,7 +141,7 @@ case "$*" in
   *--version*) printf 'curl 8.0.0 (x86_64-pc-mingw64) %s\n' "${STUB_CURL_SSL:-libcurl/8.0.0 OpenSSL/3.0.0}"; exit 0 ;;
   *"http://"*) exit 7 ;;
   *remote_ip*) printf '%s' "$STUB_IP" ;;
-  *"-D -"*) case "$*" in *"Sec-Fetch-Site: same-origin"*) ;; *) printf 'HTTP/1.1 302 Found\r\nLocation: https://%s/login\r\n%b\r\n' "$STUB_HOST" "${STUB_BARE_COOKIE:-}"; exit 0 ;; esac
+  *"-D -"*) case "$*" in *"Sec-Fetch-Site: same-origin"*"__Host-hrp_attempt="*"?attempt="*) ;; *) printf 'HTTP/1.1 302 Found\r\nLocation: https://%s/login\r\n%b\r\n' "$STUB_HOST" "${STUB_BARE_COOKIE:-}"; exit 0 ;; esac
              printf 'HTTP/1.1 302 Found\r\nLocation: https://x.auth.ap-southeast-1.amazoncognito.com/oauth2/authorize?code_challenge_method=S256&redirect_uri=https%%3A%%2F%%2F%s%%2Fapi%%2Fauth%%2Fhosted%%2Fcallback\r\n\r\n' "$STUB_HOST" ;;
   *http_code*) case "$*" in *api/auth/me*) printf 401 ;; *) printf 200 ;; esac ;;
 esac

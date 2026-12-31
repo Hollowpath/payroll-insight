@@ -45,8 +45,8 @@ public class HostedSessions {
     }
 
     /** Issues the session and writes SIGN_IN atomically. Empty if the store refuses (cancelled, deadline, link, account, duplicate). */
-    public Optional<Issued> signIn(UUID loginTransactionId, UUID identityLinkId, String binder) {
-        return issue(loginTransactionId, identityLinkId, binder, null, null);
+    public Optional<Issued> signIn(UUID loginTransactionId, UUID identityLinkId, String binder, String attempt) {
+        return issue(loginTransactionId, identityLinkId, binder, attempt, null, null);
     }
 
     private volatile Runnable beforeIssue = () -> {};
@@ -63,20 +63,22 @@ public class HostedSessions {
      * same account, checked and share-locked INSIDE the issuing transaction. A logout, suspension or revocation of that session either commits
      * first (nothing is issued) or waits for this transaction to finish; it can never fall between the check and the issuance.
      */
-    public Optional<Issued> signInStepUp(UUID loginTransactionId, UUID identityLinkId, String binder, UUID initiatingSessionId, UUID initiatingAccountId) {
-        return issue(loginTransactionId, identityLinkId, binder, java.util.Objects.requireNonNull(initiatingSessionId),
+    public Optional<Issued> signInStepUp(UUID loginTransactionId, UUID identityLinkId, String binder, String attempt, UUID initiatingSessionId,
+                                         UUID initiatingAccountId) {
+        return issue(loginTransactionId, identityLinkId, binder, attempt, java.util.Objects.requireNonNull(initiatingSessionId),
                 java.util.Objects.requireNonNull(initiatingAccountId));
     }
 
-    private Optional<Issued> issue(UUID loginTransactionId, UUID identityLinkId, String binder, UUID initiatingSessionId, UUID initiatingAccountId) {
+    private Optional<Issued> issue(UUID loginTransactionId, UUID identityLinkId, String binder, String attempt, UUID initiatingSessionId,
+                                   UUID initiatingAccountId) {
         beforeIssue.run();
         return tx.execute(status -> {
             if (!sessions.lockForIssue(loginTransactionId)) return Optional.<Issued>empty();     // first lock: cancellation takes the same one
             if (initiatingSessionId != null && !sessions.isLive(initiatingSessionId, initiatingAccountId, issuer, true)) return Optional.<Issued>empty();
             afterLocked.run();
-            Optional<String> proof = sessions.issue(loginTransactionId, identityLinkId, binder, initiatingSessionId);
+            Optional<String> proof = sessions.issue(loginTransactionId, identityLinkId, binder, attempt, initiatingSessionId);
             if (proof.isEmpty()) return Optional.<Issued>empty();
-            SessionStore.Resolved who = sessions.resolve(binder, proof.get(), issuer).orElseThrow(() -> new IllegalStateException("session not readable"));
+            SessionStore.Resolved who = sessions.resolve(binder, attempt, proof.get(), issuer).orElseThrow(() -> new IllegalStateException("session not readable"));
             audit.record(Actor.user(who.userIdentityId(), who.role().name()), "SIGN_IN", "USER_IDENTITY", who.userIdentityId(),
                     Map.<String, Object>of("sessionId", who.sessionId().toString()));
             if (invitations != null && invitations.markAccepted(who.identityLinkId())) {

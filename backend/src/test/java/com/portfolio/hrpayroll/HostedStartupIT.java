@@ -153,7 +153,8 @@ class HostedStartupIT {
     }
 
     private Browser signIn(int port, String subject) throws Exception {
-        HttpResponse<String> start = send(port, "GET", "/api/auth/hosted/login", Map.of("Sec-Fetch-Site", "same-origin"), null);
+        HttpResponse<String> start = send(port, "GET", "/api/auth/hosted/login?attempt=" + HostedTestSupport.ATTEMPT,
+                Map.of("Sec-Fetch-Site", "same-origin", "Cookie", "__Host-hrp_attempt=" + HostedTestSupport.ATTEMPT), null);
         assertThat(start.statusCode()).isEqualTo(302);
         Map<String, String> q = new HashMap<>();
         for (String pair : URI.create(start.headers().firstValue("location").orElseThrow()).getRawQuery().split("&")) {
@@ -177,7 +178,8 @@ class HostedStartupIT {
         assertThat(done.statusCode()).isEqualTo(302);
         String proof = done.headers().allValues("set-cookie").stream().filter(c -> c.startsWith("__Host-hrp_p_")).findFirst().orElse(null);
         assertThat(proof).as("a session was issued, redirect " + done.headers().firstValue("location").orElse("?")).isNotNull();
-        String cookies = "__Host-hrp_session=" + cookie(start, "__Host-hrp_session") + "; " + proof.substring(0, proof.indexOf(';'));
+        String cookies = "__Host-hrp_session=" + cookie(start, "__Host-hrp_session") + "; " + proof.substring(0, proof.indexOf(';'))
+                + "; __Host-hrp_attempt=" + HostedTestSupport.ATTEMPT;
         JsonNode me = JSON.readTree(send(port, "GET", "/api/auth/me", Map.of("Cookie", cookies), null).body());
         return new Browser(cookies, me.get("csrfToken").asText(), me.get("userId").asText());
     }

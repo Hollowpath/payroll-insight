@@ -41,9 +41,9 @@ public class SessionStore {
         this.clock = clock;
     }
 
-    /** What a session is stored under: both halves, the first length-prefixed so no other pair encodes the same way. */
-    public static String tokenHash(String rawBinder, String rawProof) {
-        return OpaqueValue.hash("hrp-session:v2:" + rawBinder.length() + ":" + rawBinder + rawProof);
+    /** What a session is stored under: binder, attempt marker and proof, length-prefixed so no other triple encodes the same way. */
+    public static String tokenHash(String rawBinder, String attempt, String rawProof) {
+        return OpaqueValue.hash("hrp-session:v3:" + rawBinder.length() + ":" + rawBinder + attempt.length() + ":" + attempt + rawProof);
     }
 
     /**
@@ -60,15 +60,15 @@ public class SessionStore {
      * same statement). Returns the raw proof value, or empty if the transaction already has a session, was cancelled, the issuance deadline has
      * passed, or the link or account is not usable. A transaction that was never consumed is refused by the database (an exception).
      */
-    public Optional<String> issue(UUID loginTransactionId, UUID identityLinkId, String rawBinder) {
-        return issue(loginTransactionId, identityLinkId, rawBinder, null);
+    public Optional<String> issue(UUID loginTransactionId, UUID identityLinkId, String rawBinder, String attempt) {
+        return issue(loginTransactionId, identityLinkId, rawBinder, attempt, null);
     }
 
     /**
-     * As {@link #issue(UUID, UUID, String)}. With {@code capSessionId} (a step-up's initiating session) the new session ends no later than
+     * As {@link #issue(UUID, UUID, String, String)}. With {@code capSessionId} (a step-up's initiating session) the new session ends no later than
      * that one does, so a step-up never outlives the sign-in secret, which it does not rewrite.
      */
-    public Optional<String> issue(UUID loginTransactionId, UUID identityLinkId, String rawBinder, UUID capSessionId) {
+    public Optional<String> issue(UUID loginTransactionId, UUID identityLinkId, String rawBinder, String attempt, UUID capSessionId) {
         String proof = OpaqueValue.generate();
         OffsetDateTime now = utcNow();
         int rows = jdbc.update("""
@@ -81,7 +81,7 @@ public class SessionStore {
                                   WHERE t.id = ? AND (t.cancelled_at IS NOT NULL
                                         OR (t.consumed_at IS NOT NULL AND ? > t.consumed_at + make_interval(secs => ?))))
                 ON CONFLICT (login_transaction_id) DO NOTHING""",
-                UUID.randomUUID(), tokenHash(rawBinder, proof), loginTransactionId, now, now.plus(ABSOLUTE), capSessionId, now, identityLinkId, loginTransactionId, now,
+                UUID.randomUUID(), tokenHash(rawBinder, attempt, proof), loginTransactionId, now, now.plus(ABSOLUTE), capSessionId, now, identityLinkId, loginTransactionId, now,
                 (double) ISSUE_DEADLINE.toSeconds());
         return rows == 1 ? Optional.of(proof) : Optional.empty();
     }
@@ -102,8 +102,8 @@ public class SessionStore {
      * link is ACTIVE, belongs to the session's account and was issued by the configured issuer, and the account is active and not suspended.
      * Role and employee id come from the account row, never from the cookie.
      */
-    public Optional<Resolved> resolve(String rawBinder, String rawProof, String configuredIssuer) {
-        return resolveHash(tokenHash(rawBinder, rawProof), configuredIssuer);
+    public Optional<Resolved> resolve(String rawBinder, String attempt, String rawProof, String configuredIssuer) {
+        return resolveHash(tokenHash(rawBinder, attempt, rawProof), configuredIssuer);
     }
 
     /** As {@link #resolve}, for a hash already computed (see {@link #newest}). */
@@ -195,9 +195,9 @@ public class SessionStore {
     }
 
     /** Server-side revocation (logout). Idempotent: returns false if there was nothing live to revoke. */
-    public boolean revoke(String rawBinder, String rawProof, String reason) {
+    public boolean revoke(String rawBinder, String attempt, String rawProof, String reason) {
         return jdbc.update("UPDATE auth_session SET revoked_at = ?, revoked_reason = ? WHERE token_hash = ? AND revoked_at IS NULL",
-                utcNow(), reason, tokenHash(rawBinder, rawProof)) == 1;
+                utcNow(), reason, tokenHash(rawBinder, attempt, rawProof)) == 1;
     }
 
     /**

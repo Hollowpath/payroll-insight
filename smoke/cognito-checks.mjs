@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import crypto from 'node:crypto';
 import https from 'node:https';
 import { chromeTrustArg, trustOnly } from './tls-trust.mjs';
-import { isSessionCookie, pageFetch, PROOF_NAME, PROOF_PREFIX, SESSION_COOKIE, signOut } from './checks.mjs';
+import { ATTEMPT_COOKIE, isSessionCookie, pageFetch, PROOF_NAME, PROOF_PREFIX, SESSION_COOKIE, signOut } from './checks.mjs';
 
 const APP = 'https://app.localhost:8443';
 const CALLBACK_PATH = '/api/auth/hosted/callback';
@@ -93,7 +93,9 @@ export async function runSpike({ browserPath, control, creds, cfg, trustedCert }
     const s = all.filter((c) => c.name === SESSION_COOKIE);
     const p = all.filter((c) => c.name.startsWith(PROOF_PREFIX));
     expect(s.length === 1 && p.length === 1, `session cookies in the jar: secret=${s.length} proof=${p.length}`);
-    return { s: s[0], p: p[0], header: `${s[0].name}=${s[0].value}; ${p[0].name}=${p[0].value}` };
+    const a = (await context.cookies(APP)).find((c) => c.name === ATTEMPT_COOKIE);
+    expect(a, 'the sign-in marker is in the jar');
+    return { s: s[0], p: p[0], header: `${s[0].name}=${s[0].value}; ${p[0].name}=${p[0].value}; ${a.name}=${a.value}` };
   };
 
   /** Every cookie the browser holds for the app's host, whatever its name or path, as one Cookie header. */

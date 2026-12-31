@@ -9,7 +9,10 @@ import { chromeTrustArg, trustOnly } from './tls-trust.mjs';
 let APP = 'https://app.localhost:8443';
 let IDP = 'https://127.0.0.1:9443';
 // A session is two cookies: the start secret S (written only by the sign-in start) and a proof P with a per-sign-in name (set only by a
-// successful callback). Neither authenticates without the other.
+// successful callback). Neither authenticates without the other, nor without the sign-in marker: a script-written, non-secret cookie the app
+// renews on each click of Sign in (frontend/src/attempt.ts). The server reads it and never sets it, so a changed marker is a refusal of what the
+// BROWSER now sends, not a revocation: claims of server revocation replay the whole jar captured earlier, old marker included.
+export const ATTEMPT_COOKIE = '__Host-hrp_attempt';
 export const SESSION_COOKIE = '__Host-hrp_session';
 export const PROOF_PREFIX = '__Host-hrp_p_';
 export const PROOF_NAME = /^__Host-hrp_p_[A-Za-z0-9_-]+$/;
@@ -215,16 +218,24 @@ export async function runChecks({ browserPath, control, app, idp, launchArgs = [
     await page.goto(`${APP}${from}`);
     const button = page.getByRole('button', { name: /continue to sign in|sign in again/i });   // /signin/error offers the latter, signed in or not
     await button.waitFor({ timeout: 20000 });
+    return holdCallback(context, page, () => button.click({ noWaitAfter: true }));
+  };
+  /** Runs `click`, which leads to the provider, and holds the callback it redirects back to. release() lets the browser's request go on. */
+  const holdCallback = async (context, page, click) => {
     const cdp = await context.newCDPSession(page);
     let paused = null;
     cdp.on('Fetch.requestPaused', (e) => { paused ??= e; });
     await cdp.send('Fetch.enable', { patterns: [{ urlPattern: `${APP}/api/auth/hosted/callback*`, requestStage: 'Request' }] });
-    await button.click({ noWaitAfter: true });
+    await click();
     for (let i = 0; i < 200 && !paused; i += 1) await new Promise((r) => setTimeout(r, 100));
     expect(paused, 'the callback was held');
     const url = new URL(paused.request.url);
     for (const v of url.searchParams.values()) sensitive.add(v);
-    return { path: `${url.pathname}${url.search}`, drop: () => cdp.send('Fetch.failRequest', { requestId: paused.requestId, errorReason: 'Aborted' }) };
+    return {
+      path: `${url.pathname}${url.search}`,
+      drop: () => cdp.send('Fetch.failRequest', { requestId: paused.requestId, errorReason: 'Aborted' }),
+      release: () => cdp.send('Fetch.continueRequest', { requestId: paused.requestId }),
+    };
   };
   /**
    * The Sec-Fetch-Site values the browser actually sent to the sign-in start, oldest first, as the proxy logged them
@@ -309,15 +320,22 @@ export async function runChecks({ browserPath, control, app, idp, launchArgs = [
         lifetimes.push(Math.round(lifetime));
       }
       const alone = [];
-      for (const cookie of [cookiePair(session.s), cookiePair(session.p), cookieHeader(await appCookies(context))]) alone.push((await outside('GET', '/api/auth/me', { cookie })).status);
-      expect(alone.join('/') === '401/401/200', `secret alone/proof alone/both=${alone.join('/')}`);
+      const a = await cookieNamed(context, ATTEMPT_COOKIE);
+      expect(a, 'the sign-in marker is in the jar');
+      const marker = cookiePair(a);
+      for (const cookie of [`${cookiePair(session.s)}; ${marker}`, `${cookiePair(session.p)}; ${marker}`, `${cookiePair(session.s)}; ${cookiePair(session.p)}`, cookieHeader(await appCookies(context))]) {
+        alone.push((await outside('GET', '/api/auth/me', { cookie })).status);
+      }
+      expect(alone.join('/') === '401/401/401/200', `no proof/no secret/no marker/all=${alone.join('/')}`);
+      expect(a.secure && !a.httpOnly && a.sameSite === 'Strict' && a.path === '/' && a.domain === new URL(APP).hostname && a.expires - Date.now() / 1000 > 29400, 'marker attributes and lifetime');
       expect(await cookieNamed(context, 'XSRF-TOKEN') === undefined, 'no XSRF-TOKEN cookie is set');
       const me = await apiFetch(page, '/api/auth/me');
       expect(typeof me.body?.csrfToken === 'string' && me.body.csrfToken.length > 10, '/me carries the CSRF token');
       sensitive.add(me.body.csrfToken);
-      const stored = await page.evaluate(() => [localStorage.length, sessionStorage.length, document.cookie.includes('__Host-hrp_'), document.cookie.includes('XSRF')]);
+      const stored = await page.evaluate((name) => [localStorage.length, sessionStorage.length,
+        document.cookie.split('; ').some((c) => c.startsWith('__Host-hrp_') && !c.startsWith(`${name}=`)), document.cookie.includes('XSRF')], ATTEMPT_COOKIE);
       expect(stored[0] === 0 && stored[1] === 0 && stored[2] === false && stored[3] === false, `storage/readable=${stored}`);
-      return `secret and proof: Secure HttpOnly SameSite=Strict Path=/ host-only; lifetimes ${lifetimes.join('s and ')}s; neither authenticates alone; no XSRF-TOKEN cookie (token from /me); nothing script-readable; no browser storage`;
+      return `secret and proof: Secure HttpOnly SameSite=Strict Path=/ host-only; lifetimes ${lifetimes.join('s and ')}s; no two of secret, proof and marker authenticate; no XSRF-TOKEN cookie (token from /me); only the marker is script-readable; no browser storage`;
     });
 
     await check('first same-origin API call carries the Strict session cookie and nothing else for auth', async () => {
@@ -366,13 +384,20 @@ export async function runChecks({ browserPath, control, app, idp, launchArgs = [
         const location = new URL((await answer.allHeaders()).location ?? '', APP);
         expect(answer.status() === 302 && location.origin === APP && location.pathname === '/login' && set.length === 0, `${expected} start: status=${answer.status()} to ${location.pathname} cookies set=${set.length}`);
       };
+      // Each names the current marker. The browser withholds the Strict cookies cross-site, so the request from Node below, which sends
+      // them, is what shows that Sec-Fetch-Site alone refuses a cross-site start.
+      const startPath = `${LOGIN}?attempt=${(await cookieNamed(context, ATTEMPT_COOKIE)).value}`;
       await refusedStart('cross-site', async () => {
         await probe.goto(`${IDP}/probe`);
-        await probe.evaluate((u) => { window.location.assign(u); }, `${APP}${LOGIN}`);
+        await probe.evaluate((u) => { window.location.assign(u); }, `${APP}${startPath}`);
       });
-      await refusedStart('none', () => probe.goto(`${APP}${LOGIN}`));       // typed or bookmarked: the Strict cookies ARE sent
-      const bare = await outside('GET', LOGIN, { cookie: before });
+      await refusedStart('none', () => probe.goto(`${APP}${startPath}`));    // typed or bookmarked: the Strict cookies ARE sent
+      const bare = await outside('GET', startPath, { cookie: before });
       expect(bare.status === 302 && bare.setCookies.length === 0 && bare.location.endsWith('/login'), `start without the header: status=${bare.status} cookies set=${bare.setCookies.length}`);
+      const crossed = await outside('GET', startPath, { cookie: before, 'sec-fetch-site': 'cross-site' });
+      expect(crossed.status === 302 && crossed.setCookies.length === 0 && crossed.location.endsWith('/login'), `cross-site start with the whole jar: status=${crossed.status} cookies set=${crossed.setCookies.length}`);
+      const wrongMarker = await outside('GET', `${LOGIN}?attempt=${'A'.repeat(43)}`, { cookie: before, 'sec-fetch-site': 'same-origin' });
+      expect(wrongMarker.status === 302 && wrongMarker.setCookies.length === 0 && wrongMarker.location.endsWith('/login'), `start naming another marker: status=${wrongMarker.status} cookies set=${wrongMarker.setCookies.length}`);
       await probe.close();
       expect(authorizes === 0, `refused starts reached the provider ${authorizes} times`);
       expect(await jar() === before, 'the cookie jar is unchanged');
@@ -823,6 +848,63 @@ export async function runChecks({ browserPath, control, app, idp, launchArgs = [
       expect(new URL(s.seen.authorizes.at(-1).url()).searchParams.get('scope').includes('aws.cognito.signin.user.admin'), 'step-up scope');
       await s.context.close();
       return 'authorize with the step-up scope; callback 302 to /account/email; new proof; reads and writes';
+    });
+
+    /**
+     * A newer click in another tab whose start request never reaches the server (aborted in the browser), then the held callback of the older
+     * sign-in or step-up. The server cannot know of the click and accepts the callback; the browser's new marker is what refuses the result.
+     * Restoring the older marker is the positive control: the session is there and works, so nothing was revoked.
+     */
+    const lateCallbackAfterLostClick = async (context, olderPage, held, from, role) => {
+      const newer = await context.newPage();
+      await newer.goto(`${APP}${from}`);
+      const button = newer.getByRole('button', { name: /continue to sign in|sign in again/i });
+      await button.waitFor({ timeout: 20000 });
+      const olderMarker = await cookieNamed(context, ATTEMPT_COOKIE);         // memory only
+      await newer.route((u) => u.origin === APP && u.pathname === LOGIN, (route) => route.abort('connectionfailed'));
+      const lost = newer.waitForEvent('requestfailed', (r) => new URL(r.url()).pathname === LOGIN);
+      await button.click({ noWaitAfter: true });
+      await lost;
+      const newerMarker = await cookieNamed(context, ATTEMPT_COOKIE);
+      expect(olderMarker && newerMarker && newerMarker.value !== olderMarker.value, `${role}: the newer click replaced the marker`);
+
+      const answered = olderPage.waitForResponse((r) => new URL(r.url()).pathname === '/api/auth/hosted/callback', { timeout: 30000 });
+      await held.release();
+      const set = await setCookiesOf(await answered);
+      expect(set.filter((c) => PROOF_NAME.test(c.split('=')[0]) && !deletes(c)).length === 1, `${role}: the older callback was accepted by the server`);
+      await signInButton(olderPage).waitFor({ timeout: 20000 });
+      await expectRefused(olderPage);
+
+      await context.addCookies([olderMarker]);                                // positive control: 200 with the older marker back
+      await verifySignedIn(context, olderPage, role);
+      await context.addCookies([newerMarker]);
+      await expectRefused(olderPage);
+    };
+
+    await check('G1c: after a newer click that never reached the server, the browser refuses an older sign-in\'s late session (both roles)', async () => {
+      for (const [who, role] of [['admin', 'ADMIN'], ['officer', 'PAYROLL_OFFICER']]) {
+        await control(`/control/as?role=${who}`);
+        const older = await newContext();
+        const held = await holdSignIn(older.context, older.page);
+        await lateCallbackAfterLostClick(older.context, older.page, held, '/login', role);
+        await older.context.close();
+      }
+      return 'ADMIN and PAYROLL_OFFICER: proof set by the late callback; browser refused (401) with the newer marker; 200 with the older marker restored (no server revocation)';
+    });
+
+    await check('a step-up completing after a newer click that never reached the server is refused by the browser, not revoked', async () => {
+      const s = await signedInContext('officer');
+      await s.page.route(`${APP}/api/account/email-change`, (route) => (route.request().method() === 'GET'
+        ? route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ state: 'AWAITING_CODE', expiresAt: '2030-01-01T00:00:00Z', maskedNewEmail: 'n***@example.invalid', startedByAdmin: false, diverged: false, failureMessage: null, canStart: false, canConfirm: false, canCancel: true }) })
+        : route.fallback()));
+      await s.page.getByRole('button', { name: /account menu/i }).click();
+      await s.page.getByRole('link', { name: 'Login email', exact: true }).click();
+      const button = s.page.getByRole('button', { name: 'Verify it is you' });
+      await button.waitFor({ timeout: 15000 });
+      const held = await holdCallback(s.context, s.page, () => button.click({ noWaitAfter: true }));
+      await lateCallbackAfterLostClick(s.context, s.page, held, '/signin/error', 'PAYROLL_OFFICER');
+      await s.context.close();
+      return 'step-up callback accepted; browser refused (401) with the newer marker; the new session works with the older marker restored';
     });
 
     await check('cross-tab: signing in elsewhere makes the button answer 409, explain and restore the app without signing anything out', async () => {

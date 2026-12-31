@@ -183,7 +183,7 @@ class HostedEndToEndIT extends IntegrationTestBase {
 
     /** The whole redirect dance for one provider subject: login start, the provider's code, then the callback. */
     Browser signInAs(String subject) throws Exception {
-        MvcResult start = mvc.perform(get("/api/auth/hosted/login").header("Sec-Fetch-Site", "same-origin")).andReturn();
+        MvcResult start = mvc.perform(get("/api/auth/hosted/login").header("Sec-Fetch-Site", "same-origin").param("attempt", HostedTestSupport.ATTEMPT).cookie(HostedTestSupport.attemptCookie())).andReturn();
         assertThat(start.getResponse().getStatus()).isEqualTo(302);
         Map<String, String> q = new HashMap<>();
         for (String pair : URI.create(start.getResponse().getHeader(HttpHeaders.LOCATION)).getRawQuery().split("&")) {
@@ -269,7 +269,7 @@ class HostedEndToEndIT extends IntegrationTestBase {
         MvcResult after = run(as(get("/api/auth/me"), employee));
         assertThat(after.getResponse().getStatus()).isEqualTo(401);
         assertThat(after.getResponse().getHeaders(HttpHeaders.SET_COOKIE)).isEmpty();
-        assertThat(status(get("/api/auth/hosted/login").header("Sec-Fetch-Site", "same-origin"))).as("the revoked person can start again, but is refused at the callback").isEqualTo(302);
+        assertThat(status(get("/api/auth/hosted/login").header("Sec-Fetch-Site", "same-origin").param("attempt", HostedTestSupport.ATTEMPT).cookie(HostedTestSupport.attemptCookie()))).as("the revoked person can start again, but is refused at the callback").isEqualTo(302);
 
         // 5. Logout: CSRF-protected POST, then the same cookie, copied, is dead.
         MvcResult noCsrf = run(as(post("/api/auth/logout"), admin).header(HttpHeaders.ORIGIN, ORIGIN).contentType(MediaType.APPLICATION_JSON).content("{}"));
@@ -321,7 +321,7 @@ class HostedEndToEndIT extends IntegrationTestBase {
     void anUnlinkedProviderIdentityGetsNoSessionAndTheLocalLoginDoesNotAuthorizeHostedRequests() throws Exception {
         String adminSub = "synthetic-admin-" + UUID.randomUUID();
         provisioning.provisionAdmin(ISSUER, adminSub, "admin@example.invalid", "Hosted Admin", att());
-        MvcResult start = mvc.perform(get("/api/auth/hosted/login").header("Sec-Fetch-Site", "same-origin")).andReturn();
+        MvcResult start = mvc.perform(get("/api/auth/hosted/login").header("Sec-Fetch-Site", "same-origin").param("attempt", HostedTestSupport.ATTEMPT).cookie(HostedTestSupport.attemptCookie())).andReturn();
         assertThat(start.getResponse().getStatus()).isEqualTo(302);
         assertThat(status(get("/api/employees").header("Authorization", "Bearer not-a-real-token"))).as("a bearer token grants nothing in hosted mode").isEqualTo(401);
     }

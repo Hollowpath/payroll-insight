@@ -373,7 +373,7 @@ class HostedSessionIT extends IntegrationTestBase {
         java.util.concurrent.CountDownLatch go = new java.util.concurrent.CountDownLatch(1);
         List<java.util.concurrent.Future<?>> work = new java.util.ArrayList<>();
         for (int i = 0; i < 6; i++) work.add(pool.submit(() -> { go.await(); for (int k = 0; k < 20; k++) sessions.touch(raced.sessionId()); return null; }));
-        work.add(pool.submit(() -> { go.await(); return sessions.revoke(raced.cookie().binder(settings.csrfKey()), raced.cookie().proof(), "LOGOUT"); }));
+        work.add(pool.submit(() -> { go.await(); return sessions.revoke(raced.cookie().binder(settings.csrfKey()), HostedTestSupport.ATTEMPT, raced.cookie().proof(), "LOGOUT"); }));
         go.countDown();
         for (java.util.concurrent.Future<?> f : work) f.get();
         pool.shutdown();
