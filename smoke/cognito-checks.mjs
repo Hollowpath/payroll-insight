@@ -96,6 +96,12 @@ export async function runSpike({ browserPath, control, creds, cfg, trustedCert }
     return { s: s[0], p: p[0], header: `${s[0].name}=${s[0].value}; ${p[0].name}=${p[0].value}` };
   };
 
+  /** Every cookie the browser holds for the app's host, whatever its name or path, as one Cookie header. */
+  const appCookieHeader = async (context) => (await context.cookies()).filter((c) => c.domain.replace(/^\./, '') === 'app.localhost').map((c) => `${c.name}=${c.value}`).join('; ');
+  /** A read, a list and a CSRF-protected write from outside with a captured jar, its account and its token. */
+  const replay = async ({ cookie, headers }) => [await backend('/api/auth/me', { cookie, headers }), await backend('/api/employees', { cookie, headers }),
+    await backend('/api/auth/activity', { method: 'POST', cookie, headers })];
+
   const describeForm = (page) => page.evaluate(() => [...document.querySelectorAll('input,button')].filter((e) => e.offsetParent !== null)
     .map((e) => `${e.tagName.toLowerCase()}[name=${e.getAttribute('name') ?? ''}][type=${e.getAttribute('type') ?? ''}]`).join(' '));
   /** Where a page is, with no values: origin, path, parameter NAMES and a short visible-text snippet (error text is not secret). */
@@ -151,6 +157,7 @@ export async function runSpike({ browserPath, control, creds, cfg, trustedCert }
   const dbCounts = async (p = '/control/db') => Object.fromEntries((await control(p)).trim().split(' ').map((kv) => { const [k, v] = kv.split('='); return [k, Number(v)]; }));
 
   let copiedCookie = null;
+  let copiedJar = null;                                        // the whole jar before sign-out, shown to work then; memory only
   let authorizeParams = null;
   try {
     // ---- real discovery and JWKS, read directly (the backend reads the same documents during the callback) ----------------------
@@ -300,6 +307,12 @@ export async function runSpike({ browserPath, control, creds, cfg, trustedCert }
     await check('BT-1.6b', 'Sign out: CSRF-protected POST, the provider logout, back to the signed-out app; the retained cookie is refused', async () => {
       await A.page.goto(`${APP}/employees`);
       await nav(A.page).waitFor({ timeout: 20000 });
+      const cookie = await appCookieHeader(A.context);
+      const who = jsonOf(await backend('/api/auth/me', { cookie }));
+      const jar = { cookie, headers: { Origin: APP, 'X-XSRF-TOKEN': who.csrfToken ?? '', 'X-Expected-Account': who.userId ?? '' } };
+      const live = (await replay(jar)).map((r) => r.status);
+      expect(live.every((x) => x === 200), `positive control: captured jar me/list/write=${live.join('/')}`);
+      copiedJar = jar;
       const logoutReq = A.page.waitForRequest((r) => new URL(r.url()).pathname === '/api/auth/logout');
       await signOut(A.page);
       const req = await logoutReq;
@@ -308,14 +321,14 @@ export async function runSpike({ browserPath, control, creds, cfg, trustedCert }
       const answer = await req.response();
       expect(answer.status() === 200, 'logout 200');
       const set = (await answer.headersArray()).filter((x) => x.name.toLowerCase() === 'set-cookie').map((x) => x.value);
-      expect(set.length === 1 && set[0].startsWith(PROOF_PREFIX) && copiedCookie.includes(`${set[0].split('=')[0]}=`) && /max-age=0/i.test(set[0]), 'the logout response expires the presented proof only');
+      expect(set.length === 1 && set[0].startsWith(PROOF_PREFIX) && copiedJar.cookie.includes(`${set[0].split('=')[0]}=`) && /max-age=0/i.test(set[0]), 'the logout response expires the presented proof only');
       await signInButton(A.page).waitFor({ timeout: 45000 });
       expect(new URL(A.page.url()).origin === APP && new URL(A.page.url()).pathname === '/login', `ended at ${new URL(A.page.url()).origin === APP ? new URL(A.page.url()).pathname : 'a foreign origin'}`);
       const me = await apiFetch(A.page, '/api/auth/me');
       const write = await apiFetch(A.page, '/api/auth/activity', { method: 'POST' });
       expect(me.status === 401 && write.status === 401, `after sign-out: me=${me.status} write=${write.status}`);
-      const old = await backend('/api/auth/activity', { method: 'POST', cookie: copiedCookie, headers: { Origin: APP } });
-      expect(old.status === 401, `old session cookie write=${old.status}`);
+      const old = (await replay(copiedJar)).map((r) => r.status);
+      expect(old.every((x) => x === 401), `captured cookies from outside: me/list/write=${old.join('/')}`);
       return 'POST /api/auth/logout 200 expiring only the proof; Cognito /logout redirected back to /login; signed out, and the old session cookie is refused (read 401, write 401)';
     });
 
@@ -326,10 +339,9 @@ export async function runSpike({ browserPath, control, creds, cfg, trustedCert }
     });
 
     await check('BT-1.6d', 'the copied session cookie, sent from a clean client, is 401 session_invalid; the session row is revoked with reason LOGOUT', async () => {
-      expect(copiedCookie, 'a cookie value was copied before logout');
-      const me = await backend('/api/auth/me', { cookie: copiedCookie });
-      const list = await backend('/api/employees', { cookie: copiedCookie });
-      expect(me.status === 401 && list.status === 401, `me=${me.status} list=${list.status}`);
+      expect(copiedJar, 'the cookie jar was captured, and worked, before logout');
+      const [me, list, write] = await replay(copiedJar);
+      expect(me.status === 401 && list.status === 401 && write.status === 401, `me=${me.status} list=${list.status} write=${write.status}`);
       const j = jsonOf(me);
       const shape = `type=${j.type ?? '(none)'} title=${String(j.title ?? '(none)').slice(0, 60)} code=${j.code ?? '(none)'}`;
       const db = await dbCounts();
@@ -369,7 +381,7 @@ export async function runSpike({ browserPath, control, creds, cfg, trustedCert }
       expect(after.sessions === before.sessions + 1, `session rows ${before.sessions} -> ${after.sessions}`);
       const secret = await cookieNamed(B.context, SESSION_COOKIE);
       expect(secret, 'the start secret is in the jar');
-      const me = await backend('/api/auth/me', { cookie: `${secret.name}=${secret.value}; ${proofSet(winners[0])}` });
+      const me = await backend('/api/auth/me', { cookie: `${await appCookieHeader(B.context)}; ${proofSet(winners[0])}` });
       expect(me.status === 200 && jsonOf(me).role === 'ADMIN', `winner me=${me.status}`);
       await B.context.close();
       return `8 concurrent identical callbacks: 1 success redirect with a proof cookie, 7 generic failure redirects to ${[...locs][0]} (no proof cookie); token requests at Cognito=${c.tokenRequests}; session rows for that transaction=${last.sessions}; the start secret with the winner's proof -> /api/auth/me 200 ADMIN`;

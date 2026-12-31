@@ -110,6 +110,7 @@ class HostedSmokeHarness extends IntegrationTestBase {
             KEY = new RSAKeyGenerator(2048).keyID("smoke-k1").generate();
             STUB.servedKeys = List.of(KEY);
             STUB.idTokenForCode = HostedSmokeHarness::idTokenFor;
+            STUB.refreshToken = "smoke-refresh-token";                 // a step-up is refused without one; an ordinary sign-in revokes it
             STUB.onExchange = HostedSmokeHarness::awaitExchangeRelease;
             STUB.context("/authorize", HostedSmokeHarness::authorize);
             STUB.context("/logout", HostedSmokeHarness::logout);

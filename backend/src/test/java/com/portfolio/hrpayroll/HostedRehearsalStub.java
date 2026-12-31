@@ -66,6 +66,7 @@ class HostedRehearsalStub {
         stub.servedKeys = List.of(key);
         stub.discoveryJwksUri = issuer + "/jwks";                  // the address the backend is configured with, not the stub's loopback one
         stub.idTokenForCode = this::idTokenFor;
+        stub.refreshToken = "rehearsal-refresh-token";           // a step-up is refused without one; an ordinary sign-in revokes it
         stub.context("/authorize", this::authorize);
         stub.context("/logout", this::logout);
         stub.context("/control", this::control);
