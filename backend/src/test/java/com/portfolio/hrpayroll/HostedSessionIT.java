@@ -1,5 +1,8 @@
 package com.portfolio.hrpayroll;
 
+import com.portfolio.hrpayroll.hostedauth.SessionCookies;
+import jakarta.servlet.http.Cookie;
+import java.util.Arrays;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -595,5 +598,65 @@ class HostedSessionIT extends IntegrationTestBase {
         Signed again = signInWithLink(s.linkId());                                             // signed in again in another tab
         assertThat(status(withCookie(get(PROVIDER_LOGOUT), again))).isEqualTo(409);
         assertThat(status(withCookie(get("/api/auth/me"), again))).isEqualTo(200);
+    }
+
+    // ---- what a sign-out answer proves, and the retry guard -------------------------------------------------------------
+
+    String type(MvcResult r) throws Exception {
+        JsonNode type = mapper.readTree(body(r)).get("type");
+        return type == null ? null : type.asText();
+    }
+
+    boolean unrevoked(Signed s) {
+        return OWNER_JDBC.queryForObject("SELECT revoked_at IS NULL FROM auth_session WHERE id = ?", Boolean.class, s.sessionId());
+    }
+
+    /** The browser's marker no longer matches, so the session check says 401 while the session is still live; only the POST ends it. */
+    @Test
+    void aSessionCheckOf401IsNotSignOutAndThePostStillEndsTheSession() throws Exception {
+        Signed s = signIn(employeeId, "sub-A");
+        String later = "B".repeat(43);
+        Cookie[] changed = Arrays.stream(s.cookie().cookies())
+                .map(c -> c.getName().equals(SessionCookies.ATTEMPT) ? new Cookie(SessionCookies.ATTEMPT, later) : c).toArray(Cookie[]::new);
+        assertThat(status(get("/api/auth/me").cookie(changed))).isEqualTo(401);
+        assertThat(unrevoked(s)).as("still usable with its own marker").isTrue();
+        assertThat(status(withCookie(get("/api/auth/me"), s))).isEqualTo(200);
+
+        MvcResult r = hosted.perform(post("/api/auth/logout").cookie(changed).header(HttpHeaders.ORIGIN, ORIGIN)
+                .header(HostedSessionEndpoints.EXPECTED_ATTEMPT_HEADER, later)).andReturn();
+        assertThat(r.getResponse().getStatus()).isEqualTo(401);
+        assertThat(type(r)).isEqualTo(HostedSessionEndpoints.SIGNED_OUT_PROBLEM_TYPE);
+        assertThat(unrevoked(s)).isFalse();
+        assertThat(status(withCookie(get("/api/auth/me"), s))).as("the saved cookies are refused").isEqualTo(401);
+    }
+
+    @Test
+    void a401WithoutTheSecretEndsNothingAndSaysSo() throws Exception {
+        Signed s = signIn(employeeId, "sub-A");
+        Cookie[] withoutSecret = Arrays.stream(s.cookie().cookies()).filter(c -> !c.getName().equals(SessionCookies.SECRET)).toArray(Cookie[]::new);
+        MvcResult r = hosted.perform(post("/api/auth/logout").cookie(withoutSecret).header(HttpHeaders.ORIGIN, ORIGIN)).andReturn();
+        assertThat(r.getResponse().getStatus()).isEqualTo(401);
+        assertThat(type(r)).isEqualTo(HostedSessionEndpoints.NOTHING_TO_END_PROBLEM_TYPE);
+        assertThat(unrevoked(s)).isTrue();
+    }
+
+    @Test
+    void aSignOutForAnEarlierMarkerChangesNothing() throws Exception {
+        Signed s = signIn(employeeId, "sub-A");
+        String earlier = "C".repeat(43);
+        for (MockHttpServletRequestBuilder b : List.of(
+                unsafe("/api/auth/logout", s, "{}").header(HostedSessionEndpoints.EXPECTED_ATTEMPT_HEADER, earlier),
+                get(PROVIDER_LOGOUT).cookie(s.cookie().cookies()).header("Sec-Fetch-Site", "same-origin")
+                        .header(HostedSessionEndpoints.EXPECTED_ATTEMPT_HEADER, earlier))) {
+            MvcResult r = hosted.perform(b).andReturn();
+            assertThat(r.getResponse().getStatus()).isEqualTo(409);
+            assertThat(r.getResponse().getHeaders(HttpHeaders.SET_COOKIE)).isEmpty();
+            assertThat(body(r)).doesNotContain("logoutUrl");
+        }
+        assertThat(unrevoked(s)).isTrue();
+        assertThat(OWNER_JDBC.queryForObject("SELECT count(*) FROM auth_login_transaction WHERE cancelled_at IS NOT NULL", Long.class)).isZero();
+        assertThat(status(unsafe("/api/auth/logout", s, "{}").header(HostedSessionEndpoints.EXPECTED_ATTEMPT_HEADER, HostedTestSupport.ATTEMPT)))
+                .as("the marker it was made for").isEqualTo(200);
+        assertThat(unrevoked(s)).isFalse();
     }
 }

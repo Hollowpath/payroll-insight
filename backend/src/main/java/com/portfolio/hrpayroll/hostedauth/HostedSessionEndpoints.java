@@ -7,6 +7,7 @@ import com.portfolio.hrpayroll.identity.Role;
 import jakarta.servlet.http.HttpServletRequest;
 import java.net.URI;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -28,6 +29,17 @@ import org.springframework.web.bind.annotation.RequestMapping;
 public class HostedSessionEndpoints {
     /** The stable problem type the SPA keys on when provider-logout is asked for while still signed in. */
     public static final String SESSION_LIVE_PROBLEM_TYPE = "urn:hrpayroll:problem:session-live";
+    /** A 401 that did end the browser's sign-in. No other 401 lets the SPA call it signed out. */
+    public static final String SIGNED_OUT_PROBLEM_TYPE = "urn:hrpayroll:problem:signed-out";
+    /** A 401 of this application that ended nothing: the request named no sign-in. Any other 401 says nothing either way. */
+    public static final String NOTHING_TO_END_PROBLEM_TYPE = "urn:hrpayroll:problem:nothing-to-end";
+    /** The browser's sign-in marker is no longer the one the request was made for: a later Sign in was clicked. Nothing was changed. */
+    public static final String ATTEMPT_CHANGED_PROBLEM_TYPE = "urn:hrpayroll:problem:attempt-changed";
+    /**
+     * Sent by the SPA on a repeated or follow-up sign-out: the marker it means to sign out. Cookies are attached when a request is sent, so
+     * only the server can tell, for certain, that they still belong to that sign-in. Optional; it can only make a request do less.
+     */
+    public static final String EXPECTED_ATTEMPT_HEADER = "X-Expected-Attempt";
     /** {@link MeView} plus the CSRF token of this session, which the page keeps in memory only. */
     public record HostedMe(UUID userId, Role role, String displayName, UUID employeeId, String employeeNo, String csrfToken) {}
 
@@ -90,6 +102,7 @@ public class HostedSessionEndpoints {
             problem.setType(URI.create(SESSION_LIVE_PROBLEM_TYPE));
             return ResponseEntity.status(HttpStatus.CONFLICT).header(HttpHeaders.CACHE_CONTROL, "no-store").body(problem);
         }
+        if (attemptChanged(request)) return attemptChanged();
         // Only for the application's own page: a cross-site link to this address must not sign anyone out.
         if (HostedAuthEndpoints.sameOrigin(request)) {
             try {
@@ -110,8 +123,10 @@ public class HostedSessionEndpoints {
      */
     @PostMapping("/logout")
     public ResponseEntity<?> logout(HttpServletRequest request) {
+        if (attemptChanged(request)) return attemptChanged();
+        boolean ended;
         try {
-            endCurrentSignIn(request);                   // nothing left to revoke is still a successful logout
+            ended = endCurrentSignIn(request);           // nothing left to revoke is still a successful logout
         } catch (RuntimeException e) {
             return logoutFailed();
         }
@@ -119,12 +134,27 @@ public class HostedSessionEndpoints {
         var answer = ResponseEntity.status(signedIn ? HttpStatus.OK : HttpStatus.UNAUTHORIZED).header(HttpHeaders.CACHE_CONTROL, "no-store");
         SessionCookies.expirePresentedProofs(request).forEach(c -> answer.header(HttpHeaders.SET_COOKIE, c));
         if (signedIn) return answer.body(Map.of("logoutUrl", settings.logoutUrl()));
-        return answer.contentType(MediaType.APPLICATION_PROBLEM_JSON)
-                .body(GlobalExceptionHandler.problem(HttpStatus.UNAUTHORIZED, HttpStatus.UNAUTHORIZED.getReasonPhrase(), "Authentication is required.", null));
+        var problem = GlobalExceptionHandler.problem(HttpStatus.UNAUTHORIZED, HttpStatus.UNAUTHORIZED.getReasonPhrase(), "Authentication is required.", null);
+        problem.setType(URI.create(ended ? SIGNED_OUT_PROBLEM_TYPE : NOTHING_TO_END_PROBLEM_TYPE));
+        return answer.contentType(MediaType.APPLICATION_PROBLEM_JSON).body(problem);
     }
 
-    private void endCurrentSignIn(HttpServletRequest request) {
-        SessionCookies.presentedSecret(request).ifPresent(s -> sessions.signOut(SessionCookies.binderFor(settings.csrfKey(), s)));
+    /** @return false if the request named no sign-in (no single secret cookie), so nothing could be ended */
+    private boolean endCurrentSignIn(HttpServletRequest request) {
+        Optional<String> secret = SessionCookies.presentedSecret(request);
+        secret.ifPresent(s -> sessions.signOut(SessionCookies.binderFor(settings.csrfKey(), s)));
+        return secret.isPresent();
+    }
+
+    private static boolean attemptChanged(HttpServletRequest request) {
+        String expected = request.getHeader(EXPECTED_ATTEMPT_HEADER);
+        return expected != null && !expected.equals(SessionCookies.presentedAttempt(request).orElse(null));
+    }
+
+    private static ResponseEntity<?> attemptChanged() {
+        var problem = GlobalExceptionHandler.problem(HttpStatus.CONFLICT, "Conflict", "A later sign-in was started in this browser.", null);
+        problem.setType(URI.create(ATTEMPT_CHANGED_PROBLEM_TYPE));
+        return ResponseEntity.status(HttpStatus.CONFLICT).header(HttpHeaders.CACHE_CONTROL, "no-store").body(problem);
     }
 
     private static ResponseEntity<?> logoutFailed() {
