@@ -18,7 +18,7 @@ Decision identifiers such as `D-56` or `D-81` in code comments and API descripti
 | [Configuration](configuration.md) | Environment variables and what each one does |
 | [Browser flows](browser-flows.md) | Manual walk-throughs for each role, and the dated browser runs recorded so far |
 | [Container stack](containers.md) | The local, synthetic-data container stack |
-| [Screenshots](screenshots/README.md) | Which captures are current, which are replays or fallbacks, and which screens still need one |
+| [Screenshots](screenshots/README.md) | Local application screenshots and capture details |
 | [Contributing](../CONTRIBUTING.md) · [Security policy](../SECURITY.md) | How to contribute; how to report a vulnerability |
 
 ## Engineering evidence

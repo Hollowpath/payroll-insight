@@ -13,16 +13,16 @@ A Payroll Officer prepares and calculates a month, the Admin approves it and rec
 ## Calculator and payroll review
 These two features are part of [v0.2.0](docs/release-notes/v0.2.0.md); [v0.1.0](docs/release-notes/v0.1.0.md) does not contain them.
 
-<p align="center"><img src="docs/screenshots/current/payroll-review-en-replay-desktop.png" alt="Replay of an AI Payroll Review answer: company net pay rose by RM 52.51, mainly because overtime pay added RM 54.81, with the model disclosure and three follow-up questions under the answer." width="900"><br><sub><b>Payroll review (replay):</b> the answer leads with why net pay changed; follow-ups sit under it and evidence is collapsed. This screen replays suggestions from an earlier Amazon Bedrock call over a local answer with no model. It is <b>not a new model response</b>.</sub></p>
+<p align="center"><img src="docs/screenshots/current/payroll-review-en-local-desktop.png" alt="Payroll Review explains the RM 52.51 increase in net pay and offers three follow-up questions." width="900"><br><sub><b>Payroll Review:</b> February overtime added RM 54.81. Deductions rose by RM 2.30, leaving a net increase of RM 52.51. The local app uses built-in rules to choose checks and follow-up questions.</sub></p>
 
 <p align="center"><img src="docs/screenshots/current/calculator-desktop.png" alt="Payroll calculator for February 2026 showing an employee's personal baseline: estimated take-home pay RM 3,397.56, no change yet, with the totals side by side." width="900"><br><sub><b>Calculator:</b> the employee's own baseline before any edit. Figures update as inputs change; it is an estimate and nothing is saved.</sub></p>
 
-- **AI Payroll Review uses built-in rules by default.** The server computes every figure and writes every sentence. An optional model planner is **off by default**; when on, it chooses among fixed checks and suggests follow-ups. It was observed with Amazon Bedrock on 1 January 2027 ([record](docs/deployment-verification-2027-01-01.md)), and the value it adds looked small. [How it works](docs/ai-payroll-review.md).
+- **AI Payroll Review uses built-in rules by default.** The server computes every figure and writes every sentence. An optional model planner is **off by default**; when on, it chooses among fixed checks and suggests follow-ups. [How it works](docs/ai-payroll-review.md).
 - **Date reading is limited.** A date such as `14 January` is answered from that day's saved records. The review recognises some relative expressions, such as ‘yesterday’, and asks for a specific date. In v0.2.0, phrases such as ‘last week’ can return monthly figures. Changed since v0.2.0 and not yet released: questions about a week, weekend or several days, such as ‘last week’, ‘last weekend’, ‘the last few days’, ‘week 3’, ‘minggu lepas’ and ‘minggu sudah’, get no figures, only a request for a work date that shows the employee already being discussed; ‘And last week?’ works as a follow-up. Also not yet released: ‘on the weekend’, ‘hujung minggu’, ‘recently’, ‘lately’ and ‘the other day’ ask for a work date too, and ‘9 and 10 February’ or ‘9 dan 10 Februari’ asks which date to check. Also not yet released: several dates with a comparison, such as revision 2 with 1, offer the comparison and each date, and the named revisions are kept. Also not yet released: a question about the weekend overtime rate is answered that overtime is supported only on normal working days, Monday to Friday, so there is no weekend rate; no figures are shown (the previously merged behaviour showed month figures). Wording outside these rules can still return monthly figures.
 - **The calculator** reuses the payroll engine for the supported 2026 profile only. [Who sees what, and limits](docs/payroll-calculator.md).
 
 ## Screenshots
-<p align="center"><a href="docs/screenshots/current/full/explain-my-pay-fallback-desktop-full.png"><img src="docs/screenshots/current/explain-my-pay-fallback-desktop.png" alt="Explain my pay: take-home pay was RM 52.51 more than in January 2026, mainly because of 2 hours of approved overtime on 10 February. A note says an Amazon Bedrock explanation was attempted but not used." width="900"></a><br><sub><b>Employee (fallback):</b> Explain my pay answers what changed first, computed from the two saved payslips. Here the one Amazon Bedrock reply was rejected, so the page shows the saved breakdown and says so.</sub></p>
+<p align="center"><img src="docs/screenshots/current/explain-my-pay-local-desktop.png" alt="Explain my pay shows the January 2026 payslip with net pay of RM 3,345.05." width="900"><br><sub><b>Explain my pay:</b> the employee can see how RM 3,800.00 in gross pay and RM 454.95 in deductions produced RM 3,345.05 in take-home pay.</sub></p>
 
 <table>
 <tr>
@@ -35,7 +35,7 @@ These two features are part of [v0.2.0](docs/release-notes/v0.2.0.md); [v0.1.0](
 </tr>
 <tr>
 <td width="50%" valign="top"><img src="docs/screenshots/current/leave-year-desktop.png" alt="My leave shows 2027 and offers Show 2026 to return to the payroll year."><br><sub><b>Leave balance</b> flags the year mismatch and offers a shortcut to 2026.</sub></td>
-<td width="50%" valign="top"><img src="docs/screenshots/current/payroll-review-ms-replay-desktop.png" alt="Replay of the AI Payroll Review answer in Bahasa Melayu, with follow-up questions under it."><br><sub><b>Review in Bahasa Melayu (replay):</b> not a new model response.</sub></td>
+<td width="50%" valign="top"><img src="docs/screenshots/current/payroll-review-ms-local-desktop.png" alt="Payroll Review explains the February change in Bahasa Melayu and offers follow-up questions."><br><sub><b>Payroll Review in Bahasa Melayu:</b> the same comparison with Malay follow-up questions.</sub></td>
 </tr>
 <tr>
 <td width="50%" valign="top"><img src="docs/screenshots/current/admin-company-comparison-desktop-dark.png" alt="Admin company payroll comparison in dark mode: a +RM 52.51 company net-pay change between February and January."><br><sub><b>Admin, dark theme:</b> the February-versus-January company comparison.</sub></td>
@@ -43,7 +43,7 @@ These two features are part of [v0.2.0](docs/release-notes/v0.2.0.md); [v0.1.0](
 </tr>
 </table>
 
-Captured from the local application with synthetic names and figures, on a demo business date in February 2026; the local-demo badge and date banner are hidden in these captures. None of the images on this page was taken on AWS. [Screenshot index](docs/screenshots/README.md).
+These screenshots show a local run with synthetic data and the default rules. The local-demo badge and date banner were hidden during capture. [Screenshot index](docs/screenshots/README.md).
 
 ## Engineering decisions worth inspecting
 - **Immutable, checksummed payroll revisions.** Each calculation is a new revision; approval binds the exact revision the Admin reviewed; recalculation clears both declarations; Submitted, Approved and Paid months lock the leave, overtime, calendar and employee changes that feed them. Tests: `PayrollRunIT`, `PayrollLifecycleIT`, `PayrollConcurrencyIT`.

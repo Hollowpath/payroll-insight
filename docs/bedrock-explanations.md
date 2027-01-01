@@ -37,9 +37,7 @@ activation and spending are the owner's decisions.
 
 The page opens with **What changed**: sentences the server computes from this payslip and the previous Paid one, without any model, naming the saved amounts that make up the change in net pay (for example overtime and its work date). They say what differs, never why a salary or record changed. The points and the full earnings and deductions are collapsed under **Details behind your pay** and **All earnings and deductions**. A model, when enabled, only reorders the points inside those details.
 
-![Explain my pay after a rejected Amazon Bedrock reply: the computed answer, then the fallback note.](screenshots/current/explain-my-pay-fallback-desktop.png)
-
-*A fallback: the reply was rejected and the saved breakdown is shown.*
+![The January payslip explanation in the local app.](screenshots/current/explain-my-pay-local-desktop.png)
 
 ## What it does
 "Explain my pay" has a provider seam. With no provider (the default) the answer is the saved breakdown, labelled
