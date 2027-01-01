@@ -565,6 +565,21 @@ class HostedAccountBindingIT extends IntegrationTestBase {
         assertThat(signIn(jar, EMPLOYEE).account()).isEqualTo(employee);
     }
 
+    /** What a reloaded sign-out warning sends: neither account nor token. A live session under the marker refuses it and stays. */
+    @Test
+    void aSignOutNamingNoAccountLeavesALiveSessionAlone() throws Exception {
+        Jar jar = new Jar();
+        signIn(jar, OFFICER);
+
+        MvcResult out = run(jar.on(write(null, "/api/auth/logout")));
+
+        assertThat(status(out)).isEqualTo(409);
+        assertThat(json(out).get("type").asText()).isEqualTo(HostedSessionFilter.ACCOUNT_CHANGED_PROBLEM_TYPE);
+        assertThat(me(jar)).isEqualTo(200);
+        assertThat(liveSessions()).isEqualTo(1);
+        assertThat(signOuts()).isZero();
+    }
+
     /** Several sign-ins are outstanding and the sign-out's answer is lost: nothing any of them does afterwards signs the browser in. */
     @Test
     void aLostSignOutReplyWithSeveralPendingSignInsStaysSignedOut() throws Exception {

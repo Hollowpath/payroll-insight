@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { api, ApiError, setAccessToken, setUnauthorizedHandler } from './api';
 import { browserCanProtectSignIn, currentAttempt, locksAndStorageWork, newAttempt, replaceAttempt, withAttemptLock } from './attempt';
 import { clearUnconfirmed, concerns, readUnconfirmed, saveUnconfirmed, SIGN_OUT_KEY, type Unconfirmed } from './signout';
-import { isCsrfRefusal, csrfToken, pinAccount, recheckAccount, setAccountChangedHandler, setHostedMode, unpinAccount } from './http';
+import { ACCOUNT_CHANGED_PROBLEM_TYPE, isCsrfRefusal, csrfToken, pinAccount, recheckAccount, setAccountChangedHandler, setHostedMode, unpinAccount } from './http';
 import { browser } from './navigation';
 import type { Me, SessionTiming } from './types';
 
@@ -111,7 +111,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // The sign-in this tab is showing, and the sign-out it is still waiting to have confirmed.
   const pinnedAttempt = useRef<string | null>(null);
   const unconfirmed = useRef<Unconfirmed | null>(null);
-  const retrying = useRef(false);
   // Numbers the person's choices about leaving (sign in, sign out). An answer to an earlier choice never navigates, reports or restores.
   const latestChoice = useRef(0);
   const lookingUpProvider = useRef(false);
@@ -134,7 +133,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const abandonLogout = useCallback(() => {
     pendingLogout.current?.abort();
     pendingLogout.current = null;
-    retrying.current = false;
     setLoggingOut(false);
   }, []);
 
@@ -267,7 +265,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (status !== 'hosted') return undefined;
     const changed = (event: StorageEvent) => {
-      if (event.key !== SIGN_OUT_KEY || pendingLogout.current || retrying.current) return;
+      if (event.key !== SIGN_OUT_KEY || pendingLogout.current) return;
       const record = readUnconfirmed();
       if (record && concerns(record, currentAttempt())) {
         showUnconfirmed(record);
@@ -497,7 +495,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       clearTimeout(limit);
       if (pendingLogout.current !== attempted) return false;
       pendingLogout.current = null;
-      retrying.current = false;
       setLoggingOut(false);
       return true;
     };
@@ -515,9 +512,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           if (confirmed(record) && mine === latestChoice.current) lookUpProvider(currentAttempt());
           return;
         }
-        if (isCsrfRefusal(e)) {
-          // This page's token is not for the session now in the browser (a newer one, for example). Reading a fresh token and sending
-          // again would end that session on an old click, so this sign-out is over: marked for every tab, or removed if it cannot be.
+        if (isCsrfRefusal(e) || (e instanceof ApiError && e.status === 409 && e.type === ACCOUNT_CHANGED_PROBLEM_TYPE)) {
+          // A live session refused it: this page's token is not for it, or the page has no account and token to name (after a reload).
+          // It may be a newer one, and reading its token would end it on an old click, so this sign-out is over: marked for every tab,
+          // or removed if it cannot be.
           const kept = readUnconfirmed();
           if (kept?.from === record.from && !saveUnconfirmed({ ...kept, stale: true })) clearUnconfirmed(record.from);
           unconfirmed.current = null;
@@ -581,10 +579,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const retrySignOut = useCallback(() => {
     const record = unconfirmed.current;
-    if (!record || retrying.current || pendingLogout.current) return;
+    if (!record || pendingLogout.current) return;
     const marker = currentAttempt();
     const kept = readUnconfirmed();
-    // Another tab's sign-out was refused for its token; or this page would have to fetch a token that may be for a newer session: the
+    // Another tab's sign-out was refused for its token; or this page holds no token and may be looking at a newer session: the
     // marker was never replaced, or the warning that kept a re-verification from starting is gone.
     const unguarded = csrfToken() === null && (marker === record.from || (signOutProblem?.remembered === true && kept?.from !== record.from));
     if (unguarded || (kept?.stale && kept.from === record.from)) {
@@ -597,23 +595,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setSignOutProblem((p) => p && { ...p, state: 'superseded' });
       return;
     }
-    retrying.current = true;
     setSignOutProblem((p) => p && { ...p, state: 'retrying' });
-    void (async () => {
-      // After a reload there is no CSRF token; a still-usable session gives one. A 401 here proves nothing, so the POST is sent anyway.
-      if (csrfToken() === null) {
-        const limited = new AbortController();
-        const limit = setTimeout(() => limited.abort(), logoutTiming.timeoutMs);
-        try {
-          pinAccount(await api.sessionMe(limited.signal));
-        } catch {
-          // Sent regardless: only its answer can confirm the sign-out.
-        } finally {
-          clearTimeout(limit);
-        }
-      }
-      sendLogout(record, marker, readUnconfirmed() !== null);
-    })();
+    // Sent with the token this page already holds, if any, and never one read now: a live session answers for itself by refusing it.
+    sendLogout(record, marker, kept !== null);
   }, [sendLogout, signOutProblem?.remembered]);
 
   const retry = useCallback(() => setAttempt((n) => n + 1), []);

@@ -75,7 +75,7 @@ export const api = {
   /** The backend's own statement of how users sign in; the SPA never infers it. */
   authMode: () => request<{ mode: string }>('/auth/mode'),
   /** Hosted mode: the signed-in user for the session cookie (401 when there is none). */
-  sessionMe: (signal?: AbortSignal) => request<Me>('/auth/me', { signal }),
+  sessionMe: () => request<Me>('/auth/me'),
   /** Hosted mode: CSRF-protected; resolves with the provider logout URL only after the session was revoked. */
   /** When this session ends (idle and absolute). Never counts as activity. */
   sessionTiming: () => request<SessionTiming>('/auth/session', background()),

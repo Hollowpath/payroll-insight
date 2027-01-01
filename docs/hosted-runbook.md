@@ -330,7 +330,7 @@ sign-in that completes afterwards is **refused in this browser**. The server has
 ### Sign out that cannot be confirmed
 
 App sign-out is **confirmed** only by a 200, or by a 401 of type `urn:hrpayroll:problem:signed-out`. A network error, a time limit, a 5xx, a 403 or any
-other 401 is **unconfirmed**. (409 `account-changed` still shows the "different account" screen.)
+other 401 is **unconfirmed**. (A page that named its account and gets 409 `account-changed` still shows the "different account" screen.)
 
 - Payroll pages are removed and the app shows "Sign-out could not be confirmed. Your session may still be active." with **Try sign-out again**.
   Nothing retries by itself or is queued.
@@ -339,8 +339,9 @@ other 401 is **unconfirmed**. (409 `account-changed` still shows the "different 
 - The warning survives a reload through one `localStorage` entry that holds marker values only (no credential, no payroll data). While the recorded marker
   is current the app does not restore pages. Other open tabs hide their data. A confirmed sign-out, or a session restored under a different marker, clears it.
 - A retry sends nothing if a newer sign-in was started in this browser. Otherwise it sends `POST /api/auth/logout` with `X-Expected-Attempt`; the server
-  answers 409 `urn:hrpayroll:problem:attempt-changed`, changing nothing, if that differs from the marker cookie in the same request. A 401 from
-  `/api/auth/me` is never taken as signed out: the POST is still sent.
+  answers 409 `urn:hrpayroll:problem:attempt-changed`, changing nothing, if that differs from the marker cookie in the same request. A retry reads
+  no token first: it sends the one the page already holds, or none after a reload. With the marker replaced, the old session no longer authenticates
+  here, and the server ends it by its start secret.
 - The provider logout follows only a confirmed app sign-out. A failure there is reported as a provider failure.
 - While a sign-out is unconfirmed, no email re-verification is started: it would be a new sign-in under the same marker, which a late failure could not
   tell apart. One started before **Sign out** was clicked is older, and the sign-out is meant to end it.
@@ -348,9 +349,10 @@ other 401 is **unconfirmed**. (409 `account-changed` still shows the "different 
   could not be replaced may already cover a newer session. The page offers only **Reopen the app**: no token is read and no logout is sent. Choosing it
   gives the warning up and shows who is signed in now, from where **Sign out** works as usual. A reply lost while the page was being closed or reloaded
   ends up here too, because the marker had not been replaced yet.
-- **A refused CSRF token is never retried for a sign-out.** It means the session in this browser is not the one the page holds a token for, such as a newer
-  email re-verification. The tab hides payroll, sends nothing more and offers **Reopen the app**, which shows who is signed in now without signing anyone
-  out. This includes the first **Sign out** from a tab left open across a later sign-in of the same account: it no longer signs the browser out.
+- **A sign-out that a live session refuses is over.** A 403 `csrf-refused`, or a 409 `account-changed` for a request that named no account, means the
+  session in this browser is not one this page may end, such as a newer email re-verification. Nothing is sent again. The tab hides payroll and offers
+  **Reopen the app**, which shows who is signed in now without signing anyone out. This includes the first **Sign out** from a tab left open across a
+  later sign-in of the same account: it no longer signs the browser out.
 - **A browser without Web Locks, working site storage or cookie writes** gets no hosted sign-in and no email re-verification. A session it already holds
   restores no payroll page, only **Sign out**. A lock request the browser rejects at sign-in or re-verification is reported the same way.
 
@@ -359,15 +361,11 @@ Limits:
 - **This is not sign-out until confirmed.** The server session stays live until a sign-out reaches the server or it reaches its inactivity or 8-hour
   limit. On a shared computer, do not leave until sign-out is confirmed.
 - **No new sign-in from the app while unconfirmed.** A tab opened or reloaded shows the warning without a **Sign in** button, for anyone using this
-  browser, until a retry is confirmed, someone chooses **Reopen the app** where it is offered, or a newer sign-in is started by other means. While a
+  browser, until a retry is confirmed or someone chooses **Reopen the app** where it is offered. While a
   warning offers only a retry and the server cannot be reached, it stays.
 - The marker change is a browser-side refusal, not revocation; as described above, the marker is not secret and restoring its old value undoes it.
 - **A capability lost under an open page** (Web Locks, storage or cookie writes): the marker may not be replaced, so the older session or an older sign-in
   in flight can still become usable in this browser, and the warning may not survive a reload or reach other tabs.
-- **A retry after the marker was replaced** still reads a token for whatever session the browser has under the new marker. The old session is bound to
-  the old one, and the app's buttons start nothing under the new one while the warning is stored. A sign-in or re-verification started by other means, such
-  as a typed start address, keeps the current marker: a later **Try sign-out again** could end that session.
-
 ### Sign-in and sign-out at the provider
 
 The provider keeps its own sign-in session (documented by AWS as one hour for Cognito managed login), separate from the application's.

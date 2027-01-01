@@ -856,6 +856,8 @@ describe('a sign-out the server has not confirmed', () => {
     const sent = only(calls, LOGOUT);
     expect(sent).toHaveLength(1);
     expect(sent[0].headers.get('X-Expected-Attempt')).toBe(currentAttempt());
+    expect([sent[0].headers.get('X-XSRF-TOKEN'), sent[0].headers.get('X-Expected-Account')]).toEqual([null, null]);
+    expect(count(calls, 'GET /api/auth/me')).toBe(0);           // no token is read for a sign-out
     expect(stored()).toBeNull();
   });
 
@@ -999,6 +1001,34 @@ describe('a sign-out the server has not confirmed', () => {
   });
 
   const staleText = /This page is out of date/;
+
+  it('is refused by a newer session under the replaced marker, which survives, and sends nothing more', async () => {
+    mockApi({ ...base, [LOGOUT]: lost });
+    const user = open('/employees');
+    await signOut(user);
+    await warning();
+    await waitFor(() => expect(stored()?.to).not.toBe(stored()?.from));
+    cleanup();
+    setHostedMode(false);
+    // A live session under the new marker: the server refuses a logout naming no account (HostedAccountBindingIT) and ends nothing.
+    let live = true;
+    const server: Handler = (init) => {
+      if (new Headers(init?.headers).get('X-Expected-Account') === null) return { status: 409, body: { type: 'urn:hrpayroll:problem:account-changed' } };
+      live = false;
+      return endedByServer(init);
+    };
+    const calls = mockApi({ ...base, [LOGOUT]: server, [PROVIDER]: available });
+    const reloaded = open('/employees');
+    await warning();
+    await reloaded.click(screen.getByRole('button', { name: RETRY }));
+    expect(await screen.findByText(staleText)).toBeInTheDocument();
+    expect([count(calls, 'GET /api/auth/me'), count(calls, LOGOUT)]).toEqual([0, 1]);
+    expect(live).toBe(true);
+    expect(screen.queryByRole('button', { name: RETRY })).not.toBeInTheDocument();
+    expect(screen.queryByRole('navigation', { name: 'Main' })).not.toBeInTheDocument();
+    expect(go).not.toHaveBeenCalled();
+    expect(stored()).toMatchObject({ stale: true });
+  });
   /** A first sign-out that gets no reply, then a retry whose token the server refuses. /me would hand out another. */
   async function refusedRetry(blockWarning: boolean) {
     let logout: Handler = lost;
