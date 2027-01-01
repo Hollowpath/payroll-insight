@@ -298,6 +298,38 @@ Business time advances in real time after each restart (January's window closes 
 
 **Turn it on** at launch with `EXPLANATIONS=bedrock-mantle` (optional `BEDROCK_REGION`, default `eu-west-2`; optional `BEDROCK_MODEL_ID`, default `openai.gpt-oss-20b`). Without it nothing below happens: no IAM statement, no hop-limit change, no setting in `stack.env`. Delivery is PostgreSQL polling only; `EXPLANATIONS=sqs` is refused (section 22). The shared daily attempt cap keeps its default of 10 per UTC day, and a daily limit saves the breakdown with no provider call.
 
+**AI Payroll Review has its own switch, also off by default.** To turn both features on:
+
+```bash
+export EXPLANATIONS=bedrock-mantle
+export HRPAYROLL_REVIEW_PLANNER_ENABLED=true   # true, false or unset
+```
+
+`true` without `EXPLANATIONS=bedrock-mantle` is refused before anything is created. Both are read at launch only. The planner uses the same model, region, client and IAM statement, so the launch adds no permission for it; `run.env` records the switch and the provision stage adds `HRPAYROLL_REVIEW_PLANNER_ENABLED=true` to `stack.env`. The shipped limits stay: an 8 second wait, 50 calls per UTC day per running backend (counted in memory, separate from the explanation budget), and built-in rules whenever the planner is not used. What it is sent does not change: language, coded topic words, the previous intent and checks, a yes/no context flag and the lists of allowed codes.
+
+**Check by hand: AI Payroll Review** (needs two Paid months, here January and February). As Admin or Payroll Officer, open the February payroll run, go to **AI Payroll Review** and ask:
+
+- English: `Why did total net pay increase from the previous month?`
+- Malay: `Kenapa jumlah gaji bersih meningkat berbanding bulan sebelumnya?`
+
+Read the badge on each answer:
+
+| Badge starts with | Meaning |
+|---|---|
+| `AI-assisted planning` / `Perancangan berbantukan AI` | A planner reply was received and accepted. The figures are still computed by the server |
+| `No AI model output was used` / `Tiada output model AI digunakan` | The planner is on, but the call failed, timed out, was over a limit or its reply was rejected. The backend log has a `Review planner ...` warning for a failed call or an unusable reply, not for a limit |
+| `No AI model was used` / `Tiada model AI digunakan` | The planner is not on, or this question is one the review answers without it (a work date, a weekend rate) |
+
+**Check by hand: Explain my pay.** As an Employee with a Paid payslip, choose **Explain my pay**, then **Get an AI-assisted explanation**, and wait for the page to update. No button means the feature is off. Use a payslip that has not been asked about before.
+
+| What the page says | Meaning |
+|---|---|
+| `AI-assisted explanation — an Amazon Bedrock model chose which points to show first. ...`, with an **Explanation** list | A model reply was accepted |
+| `Saved breakdown — an Amazon Bedrock explanation was attempted but not used.` | Fallback |
+| `Saved breakdown — the daily limit for provider-assisted explanations was reached, so no provider was asked.` | The daily cap of 10; nothing was sent |
+
+The saved record holds the same outcome (`payslip_explanation.status` `SUCCEEDED` or `FALLBACK`, and `last_error_code`). The page and the badge are what the application recorded. Neither proves that AWS served or billed a call: for that, read the account's own Bedrock usage or invocation records for the region and time. The review planner has had no live check, and its 300 token reply limit with this model is untested live.
+
 **What the launch does when it is on**
 - **Host role:** exactly one extra statement, `{"Effect":"Allow","Action":["bedrock-mantle:CreateInference"],"Resource":"arn:aws:bedrock-mantle:<region>:<account>:project/*"}`. No other Bedrock action, no bearer-token action, no queue permission.
 - **Instance metadata:** `HttpTokens=required` stays, and `HttpPutResponseHopLimit=2` is added, because the backend runs in a container and one hop cannot reach the instance role.

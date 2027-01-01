@@ -62,6 +62,8 @@ The built-in rules answer when no planner is configured, the provider fails or t
 | `hrpayroll.review.planner.timeout` | `8s` | Longest wait for a reply |
 | `hrpayroll.review.planner.daily-call-cap` | `50` | Calls per UTC day, counted in memory per running instance |
 
+In the hosted demo, set `HRPAYROLL_REVIEW_PLANNER_ENABLED=true` with `EXPLANATIONS=bedrock-mantle` at launch ([runbook, section 21](hosted-demo-runbook.md)).
+
 ## Work dates
 
 A date in a question (`2026-01-14`, `14/01/2026`, `14 January`, `14hb Januari`) is a work date. It is removed before months and revision numbers are read, so it never chooses what is compared, and the active pair and employee stay as they were.
