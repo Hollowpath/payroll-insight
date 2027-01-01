@@ -28,6 +28,16 @@ details open below the table. The company comparison leads with the **company ne
 screens are in [docs/screenshots/](screenshots/) and are used in the README; they are scripted captures of presentation, not a
 recorded run, and none was taken on AWS. Viewport captures are in that folder and full-page versions in `docs/screenshots/full/`.
 
+**Changes of 1 January 2027** (verified by tests and local captures, not a recorded run of these flows):
+- **Explain my pay** opens with **What changed**; the points and the full earnings and deductions are collapsed.
+- **AI Payroll Review** puts follow-ups under the answer and collapses evidence under **Show evidence and calculations**.
+- **Readiness** tells the Officer what to ask an Admin to do, and the Admin what to ask the Officer to do.
+- **Leave, holidays and leave entitlements** warn when the year shown is not 2026 and offer **Show 2026**.
+- Overtime submission and decision times are shown in Malaysia time.
+- The compare button on a payslip says to choose a month first, and the calculator no longer has an **Update figures** button.
+
+Current captures of some of these screens are listed in [screenshots/README.md](screenshots/README.md).
+
 ## Flow 1: who can see and do what (all three roles)
 | Sign in as | Expected |
 |---|---|

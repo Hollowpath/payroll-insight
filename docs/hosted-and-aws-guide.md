@@ -31,6 +31,7 @@ The current ledger of what is live, offline, pending and untested is at the top 
 | [hosted-demo-launch-plan.md](hosted-demo-launch-plan.md) | **Historical plan**, partly superseded | The scope, cost and decisions behind the demo launch |
 | [bedrock-explanations.md](bedrock-explanations.md) | Design and operations reference with dated live attempts | The optional AI explanation: contract, settings, daily cap, recorded attempts |
 | [deployment-verification-2026-12-20.md](deployment-verification-2026-12-20.md) | **Recorded outcome** of one rehearsal | What was and was not verified on 2026-12-20, for commit `963c5d0` |
+| [deployment-verification-2027-01-01.md](deployment-verification-2027-01-01.md) | **Recorded outcome** of one rehearsal | Revision `ffbe9fa`: the usability review, both AI features, teardown and what is still pending |
 | [rehearsal-fixes-proposal.md](rehearsal-fixes-proposal.md) | Historical proposal (implemented locally) | The reasoning behind the post-rehearsal fixes |
 | [../.github/CI-CHECKS.md](../.github/CI-CHECKS.md) | Maintainer reference | The CI workflows and which statuses must not be required unconditionally |
 

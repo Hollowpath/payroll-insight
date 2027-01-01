@@ -33,6 +33,14 @@ on 2026-12-09 using the opt-in Mantle API with `openai.gpt-oss-20b` in `eu-west-
 pending. **Nova Micro Runtime live output remains unverified, and billing is unconfirmed for every live attempt.** Bedrock is **off by default**. Live calls, model
 activation and spending are the owner's decisions.
 
+## What the employee sees
+
+The page opens with **What changed**: sentences the server computes from this payslip and the previous Paid one, without any model, naming the saved amounts that make up the change in net pay (for example overtime and its work date). They say what differs, never why a salary or record changed. The points and the full earnings and deductions are collapsed under **Details behind your pay** and **All earnings and deductions**. A model, when enabled, only reorders the points inside those details.
+
+![Explain my pay after a rejected Amazon Bedrock reply: the computed answer, then the fallback note.](screenshots/current/explain-my-pay-fallback-desktop.png)
+
+*A fallback: the reply was rejected and the saved breakdown is shown.*
+
 ## What it does
 "Explain my pay" has a provider seam. With no provider (the default) the answer is the saved breakdown, labelled
 "Sample explanation — no AI model called." With the Bedrock provider enabled, the model is asked only to **put the applicable points in order of importance**: the server decides which statement types apply to this payslip (the insights above), and the model returns the types the reader most needs, most important first, each with the fixed evidence ids that support it. The server validates every id and type again, requires each statement's headline figure
@@ -213,6 +221,13 @@ the asynchronous worker flow. The asynchronous flow has its own separate entry a
 - This is a single manual observation, not an automated test. Record: [deployment-verification-2026-12-20.md](deployment-verification-2026-12-20.md).
 
 Account identifiers, request IDs, support case IDs and credentials are deliberately not recorded in this repository.
+
+### AWS rehearsal, 1 January 2027 (revision `ffbe9fa`)
+- Observed in the browser: a saved explanation labelled as AI-assisted, on the screen design before the change above. Job record, budget and billing were not checked. Record: [deployment-verification-2027-01-01.md](deployment-verification-2027-01-01.md).
+
+### Local run, 1 January 2027 (after the change)
+- One job, `FALLBACK` with `REJECTED_EVIDENCE`: the reply cited an evidence ID that the point did not allow, so nothing from the model was used. The provider contract was not changed by this work. It was not retried: a job gets one provider call.
+- **Open:** having a model write the explanation. It would need pay figures sent to the provider, checks on generated text and a new disclosure.
 
 ## Before enabling (owner)
 Verify the region and model access and the data-retention terms of the chosen model/API, estimate spend against the credit ceiling, and enable the

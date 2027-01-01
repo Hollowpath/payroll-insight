@@ -4,6 +4,18 @@ A read-only investigation of a payroll run for the Admin and the Payroll Officer
 
 **With the default configuration no AI model is used.** Built-in rules read the question and choose the checks. Every answer says which way it was produced.
 
+![Replay of a Review answer in English: the answer, the model disclosure, then follow-up questions.](screenshots/current/payroll-review-en-replay-desktop.png)
+
+*A replay, not a new model response: suggestions from an earlier Amazon Bedrock call shown over a local answer with no model.*
+
+## Reading an answer
+
+1. **The first sentence** says what changed and why, for example "Company net pay rose by RM 52.51, mainly because overtime pay added RM 54.81." The reason comes from the saved amounts, so it is the same with or without a model. The other parts that moved follow it.
+2. **A line of ordinary text** says whether a model was used, and what it did.
+3. **Follow-up questions** sit directly under the answer, with **Type another question** to go back to the input.
+4. The compared pair and anything the records cannot show come next.
+5. **Show evidence and calculations** opens the contributors, findings and reconciliation.
+
 ## What it compares
 
 | Comparison | Base side |
@@ -44,7 +56,7 @@ The model can only:
 - say the question is unclear, which makes an uncertain question ask for clarification,
 - pick up to three suggested next questions. They are shown first, followed by the built-in suggestions, with repeats and the question just asked removed.
 
-It cannot choose records, hide a money difference, calculate or write any text. Where the question's own words decide the intent, they win over the model. **The added value is likely to be small and has not been measured**: tests use offline stubs, which show routing and rejection behaviour, not how well a real model understands anything.
+It cannot choose records, hide a money difference, calculate or write any text. Where the question's own words decide the intent, they win over the model. **The added value is likely to be small and has not been measured** (see the recorded check below): tests use offline stubs, which show routing and rejection behaviour, not how well a real model understands anything.
 
 ## What a provider receives
 

@@ -91,7 +91,7 @@ sequenceDiagram
         W->>DB: store the validated choice (or a fallback)
     end
 ```
-The server writes every word and number; a model, when enabled, only orders existing points. Details: [bedrock-explanations.md](bedrock-explanations.md).
+The server writes every word and number, including the opening **What changed** sentences computed from the two saved payslips; a model, when enabled, only orders existing points. Details: [bedrock-explanations.md](bedrock-explanations.md).
 
 ## Authentication and authorization
 - Local profile only: HS256 tokens (15 minutes; hosted sessions are separate: 30 minutes idle, 8 hours absolute, see [hosted-runbook.md](hosted-runbook.md#session-lifetime)) signed with a locally generated secret. Any other Spring profile refuses to start.
@@ -225,7 +225,7 @@ documents, document jobs), V14 (release of glossary `PSG-2026-01`).
 Both are read-only and add no tables. The [Payroll Calculator](payroll-calculator.md) (every role) runs unsaved scenarios through `EmployeeMonthCalculator`. [AI Payroll Review](ai-payroll-review.md) (Admin and Officer) compares saved, immutable revisions; its optional model, off by default, only chooses among fixed checks.
 
 ## Explanations and audit history
-- **Explain my pay** (read-only): the server writes the explanation from the saved payslip result, with or without a model, including day counts, how basic pay was worked out, overtime, contribution wages, PCB inputs and the change from the previous Paid month. Points are included only when their arithmetic reconciles, and none states a cause. The optional Bedrock adapter only chooses the order of existing points. See [bedrock-explanations.md](bedrock-explanations.md).
+- **Explain my pay** (read-only): the server writes the explanation from the saved payslip result, with or without a model, including day counts, how basic pay was worked out, overtime, contribution wages, PCB inputs and the change from the previous Paid month. Points are included only when their arithmetic reconciles. The opening sentences name which saved amounts make up a change in net pay; nothing states why an amount or record changed. The optional Bedrock adapter only chooses the order of existing points. See [bedrock-explanations.md](bedrock-explanations.md).
 - **Audit history:** `audit_event` is append-only. The Admin's employee page lists recent audit entries for that employee and refreshes after every change made on the page (declarations, salary, classification and the other employee mutations).
 
 ## Not built

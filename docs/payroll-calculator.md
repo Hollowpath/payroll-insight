@@ -13,6 +13,10 @@ Every signed-in role can open **Calculator**.
 
 The API has no employee parameter: personal values are only ever read for the employee record of the signed-in account. Each prefilled field says where it came from (personal, company, synthetic or unavailable). When year-to-date pay, EPF and tax cannot be taken from earlier Paid months, `0.00` is shown as a stated assumption.
 
+Figures update as you change the inputs; there is no button to press. **Reset to baseline** undoes your edits.
+
+![The calculator showing a personal baseline for February 2026.](screenshots/current/calculator-desktop.png)
+
 ## How it calculates
 
 `POST /api/calculator/compare` validates a baseline and a scenario, then runs both through `EmployeeMonthCalculator`, the same class the payroll run uses. There is no second set of statutory formulas, and the browser does no money arithmetic: amounts and differences arrive as decimal strings.
