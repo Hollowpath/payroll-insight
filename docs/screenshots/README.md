@@ -17,7 +17,7 @@ All images are of the local application with synthetic data. None was taken on A
 | `admin-company-comparison-desktop-dark.png` | Admin company comparison, dark theme | February against January |
 | `admin-holidays-desktop.png` | Admin company holidays | Complete 2026 calendar |
 
-All were retaken on 1 January 2027 from the code at `11ae6b6` (application code as of `efcba8a`), with no AI model running. The demo business date is in February 2026. **The "Local demo" badge and the demo date banner are hidden at capture time**; the application still shows them, and nothing else on screen was altered.
+All were retaken on 1 January 2027 from the code at `11ae6b6` (application code as of `efcba8a`), with no AI model running. The company comparison and the full-page payslip were retaken again after amounts in their paragraphs gained thousands separators. The demo business date is in February 2026. **The "Local demo" badge and the demo date banner are hidden at capture time**; the application still shows them, and nothing else on screen was altered.
 
 ## Still without a current capture
 

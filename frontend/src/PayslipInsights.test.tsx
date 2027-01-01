@@ -39,7 +39,7 @@ describe('what each point is about', () => {
 describe('the insights on Explain my pay', () => {
   const view: PayslipExplanation = {
     runId: RUN, wageMonth: '2026-03', status: 'Paid',
-    explanation: 'For 2026-03, your saved gross pay is RM 3584.84, made up of Basic pay payable RM 3483.87, Overtime pay RM 100.97.',
+    explanation: 'For 2026-03, your saved gross pay is RM 3,584.84, made up of Basic pay payable RM 3,483.87, Overtime pay RM 100.97.',
     earnings: [{ code: 'basicPayable', label: 'Basic pay payable', amount: '3483.87' }],
     deductions: [{ code: 'epf', label: 'EPF', amount: '395.00' }],
     gross: '3584.84', totalDeductions: '544.35', netPay: '3040.49', sample: 'Sample explanation — no AI model called.', jobState: 'NOT_REQUESTED',
@@ -124,7 +124,7 @@ describe('the insights on Explain my pay', () => {
       statements: [{ type: 'NET_PAY_SUMMARY', text: 'Net pay for 2026-03: Net pay RM 3040.49.', evidence: [ev({ id: 'total.net', label: 'Net pay', amount: '3040.49' })] }],
       jobState: 'SUCCEEDED',
     });
-    expect(await within(page).findByRole('list', { name: 'Explanation' })).toHaveTextContent('Net pay for 2026-03: Net pay RM 3040.49.');
+    expect(await within(page).findByRole('list', { name: 'Explanation' })).toHaveTextContent('Net pay for 2026-03: Net pay RM 3,040.49.');
     expect(within(page).getByRole('list', { name: 'Insights' })).toBeInTheDocument();
   });
 });

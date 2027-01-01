@@ -77,7 +77,7 @@ function StatementCard({ st, runId, evidenceLabel }: { st: ExplanationStatement;
   return (
     <li className="insight">
       <h3>{statementHeading(st.type)}</h3>
-      <p>{st.text}</p>
+      <p>{tidy(st.text)}</p>
       {(own || earlierId) && (
         <p className="insight-links">
           {own && <Link to={`/payslips?payslip=${encodeURIComponent(runId)}`}>View in payslip</Link>}
@@ -253,7 +253,7 @@ function ExplanationLoader({ runId }: { runId: string }) {
               <ul className="insight-list" aria-label="Explanation">
                 {view.statements.map((st, i) => <StatementCard key={`${st.type}-${i}`} st={st} runId={runId} evidenceLabel="Saved figures cited" />)}
               </ul>
-            ) : <p>{view.explanation}</p>}
+            ) : <p>{tidy(view.explanation)}</p>}
             {view.insights && view.insights.length > 0 && (
               <section aria-labelledby="insights-h">
                 <h2 id="insights-h">What your saved payslip shows</h2>

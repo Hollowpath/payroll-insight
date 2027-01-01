@@ -5,6 +5,7 @@ import { explanationPolling } from './pages/PayslipExplanationPage';
 import { payslipPolling } from './pages/PayslipsPage';
 import { admin, count, employee, loginAs, mockApi, officer, only, open, signIn, start } from './test-harness';
 import type { OwnPayslip, OwnPayslipSummary } from './types';
+import { tidy } from './pages/review/AnswerView';
 
 const defaults = { ...payslipPolling };
 const explainDefaults = { ...explanationPolling };
@@ -287,7 +288,7 @@ describe('Explain my pay (one guided, fixed-wording question)', () => {
     expect(within(page).getByText(/Net pay: RM 3,482\.35/)).toBeInTheDocument();
     expect(within(page).getByText('EPF').nextSibling).toHaveTextContent('RM 440.00');
     expect(within(page).getByText('PCB (monthly tax deduction)').nextSibling).toHaveTextContent('RM 50.00');
-    expect(page).toHaveTextContent(explanation.explanation);
+    expect(page).toHaveTextContent(tidy(explanation.explanation));
     // Read-only: the only request the page made was the one GET.
     expect(calls.filter((c) => c.key.includes('/explanation')).map((c) => c.key)).toEqual([`GET /api/me/payslips/${RUN}/explanation`]);
     await user.click(screen.getByRole('link', { name: 'Back to this payslip' }));
@@ -352,7 +353,7 @@ describe('Explain my pay (one guided, fixed-wording question)', () => {
     await open(`/payslips/${RUN}/explanation`);
     expect(await screen.findByRole('list', { name: 'Explanation' })).toBeInTheDocument();
     expect(screen.getAllByRole('link', { name: 'View in payslip' }).length).toBeGreaterThan(0);
-    expect(screen.getByText(/Net pay RM 3482\.35/)).toBeInTheDocument();
+    expect(screen.getByText(/Net pay RM 3,482\.35/)).toBeInTheDocument();
 
     // Straight to a different valid explanation, whose response is still pending: nothing from the first may remain.
     await open(`/payslips/${OTHER}/explanation`);
@@ -382,7 +383,8 @@ describe('Explain my pay (one guided, fixed-wording question)', () => {
     await user.click(await screen.findByRole('link', { name: 'Explain my pay' }));
     const page = (await screen.findByRole('heading', { name: 'Explain my pay' })).closest('section')!;
     expect(screen.getByRole('note')).toHaveTextContent(FALLBACK);
-    expect(within(page).getAllByText(explanation.explanation)).toHaveLength(1);
+    expect(within(page).getAllByText(tidy(explanation.explanation))).toHaveLength(1);
+    expect(page).toHaveTextContent('your saved gross pay is RM 4,000.00');             // grouped in the paragraph too
     expect(within(page).queryByRole('list', { name: 'Explanation' })).not.toBeInTheDocument();
     expect(within(page).queryByRole('list', { name: 'Saved figures cited' })).not.toBeInTheDocument();
     expect(within(page).getByText('Gross pay').nextSibling).toHaveTextContent('RM 4,000.00');
@@ -655,11 +657,11 @@ describe('Explain my pay (asynchronous: POST queues, bounded polling, persisted 
     const user = start(`/payslips/${RUN}/explanation`);
     await signIn(user);
     expect(await screen.findByText(/Net pay: RM 3,482\.35/)).toBeInTheDocument();                // the saved breakdown, before anything is requested
-    expect(screen.getByText(saved.explanation)).toBeInTheDocument();
+    expect(screen.getByText(tidy(saved.explanation))).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Get an AI-assisted explanation' }));
     expect(await screen.findByRole('status')).toHaveTextContent('Your explanation is being prepared');
     expect(screen.getByText(/Net pay: RM 3,482\.35/)).toBeInTheDocument();                       // still visible while waiting
-    expect(await screen.findByText('Net pay for 2026-01: Net pay RM 3482.35.')).toBeInTheDocument();
+    expect(await screen.findByText('Net pay for 2026-01: Net pay RM 3,482.35.')).toBeInTheDocument();
     expect(noteText()).toBe(ACCEPTED);
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Get an AI-assisted explanation' })).not.toBeInTheDocument();
@@ -682,7 +684,7 @@ describe('Explain my pay (asynchronous: POST queues, bounded polling, persisted 
     expect(explainCalls(calls, 'GET')).toBe(1 + explanationPolling.maxAttempts);                 // and no more
     finished = true;
     await user.click(screen.getByRole('button', { name: 'check again' }));
-    expect(await screen.findByText('Net pay for 2026-01: Net pay RM 3482.35.')).toBeInTheDocument();
+    expect(await screen.findByText('Net pay for 2026-01: Net pay RM 3,482.35.')).toBeInTheDocument();
     expect(explainCalls(calls, 'POST')).toBe(0);                                                 // returning never queues anything by itself
   });
 
@@ -690,7 +692,7 @@ describe('Explain my pay (asynchronous: POST queues, bounded polling, persisted 
     const calls = mockApi(routes({ [`GET ${EXPLAIN}`]: () => ({ status: 200, body: done }) }));
     const user = start(`/payslips/${RUN}/explanation`);
     await signIn(user);
-    expect(await screen.findByText('Net pay for 2026-01: Net pay RM 3482.35.')).toBeInTheDocument();
+    expect(await screen.findByText('Net pay for 2026-01: Net pay RM 3,482.35.')).toBeInTheDocument();
     expect(screen.getByText(/^Net pay: RM 3,482\.35$/, { selector: 'strong' })).toBeInTheDocument();   // the saved breakdown is still there
     await new Promise((r) => setTimeout(r, 120));
     expect(explainCalls(calls, 'GET')).toBe(1);
@@ -701,7 +703,7 @@ describe('Explain my pay (asynchronous: POST queues, bounded polling, persisted 
     mockApi(routes({ [`GET ${EXPLAIN}`]: () => ({ status: 200, body: { ...saved, sample: FALLBACK, jobState: 'FALLBACK' } }) }));
     const user = start(`/payslips/${RUN}/explanation`);
     await signIn(user);
-    expect(await screen.findByText(saved.explanation)).toBeInTheDocument();
+    expect(await screen.findByText(tidy(saved.explanation))).toBeInTheDocument();
     expect(noteText()).toBe(FALLBACK);
     expect(screen.queryByRole('button', { name: /AI-assisted/ })).not.toBeInTheDocument();
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
