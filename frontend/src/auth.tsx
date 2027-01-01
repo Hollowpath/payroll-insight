@@ -80,6 +80,7 @@ interface AuthState {
   signOutProblem: SignOutProblem | null;
   /** A live session that this browser cannot protect: no payroll page, only Sign out. */
   unsupportedSession: boolean;
+  reopenApp: () => void;
   /** The person's own "Try sign-out again". */
   retrySignOut: () => void;
   /** Hosted mode: signs out of the sign-in service when there is no app session. Only ever called from a user action. */
@@ -137,6 +138,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setLoggingOut(false);
   }, []);
 
+  /**
+   * Shows the warning for an unconfirmed sign-out. With no token of its own, and the marker never replaced, this page could only send one
+   * read now, which may belong to a newer session under the same marker: it offers no retry, only reopening the app.
+   */
+  const showUnconfirmed = useCallback((record: Unconfirmed) => {
+    unconfirmed.current = record;
+    const tokenless = csrfToken() === null && record.from === record.to;
+    setSignOutProblem({ state: record.stale || tokenless ? 'stale' : 'unconfirmed', remembered: true });
+  }, []);
+
+  /** The explicit choice that gives the warning up: the next load restores whoever is signed in, and sends no sign-out. */
+  const reopenApp = useCallback(() => {
+    const kept = readUnconfirmed();
+    if (kept && !kept.stale && concerns(kept, currentAttempt()) && !saveUnconfirmed({ ...kept, stale: true })) clearUnconfirmed(kept.from);
+    browser.reload();
+  }, []);
+
   // Mode discovery, then (hosted only) restoring the user from the session cookie. Local mode has no restore: the bearer token is
   // memory-only, so a reload signs out by design.
   useEffect(() => {
@@ -155,8 +173,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           if (record && concerns(record, marker)) {
             // Nothing is restored: whatever the server would answer, it is not a confirmation.
             if (live) {
-              unconfirmed.current = record;
-              setSignOutProblem({ state: 'unconfirmed', remembered: true });
+              showUnconfirmed(record);
               setStatus(mode);
             }
             return;
@@ -165,8 +182,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             const me = await api.sessionMe();
             const since = readUnconfirmed();      // another tab may have clicked Sign out while this was on its way
             if (live && since && !since.stale && concerns(since, currentAttempt())) {
-              unconfirmed.current = since;
-              setSignOutProblem({ state: 'unconfirmed', remembered: true });
+              showUnconfirmed(since);
               setStatus(mode);
               return;
             }
@@ -215,7 +231,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => {
       live = false;
     };
-  }, [attempt, abandonLogout]);
+  }, [attempt, abandonLogout, showUnconfirmed]);
 
   useEffect(() => {
     setUnauthorizedHandler(() => {
@@ -223,8 +239,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // Another tab's sign-out is not confirmed: "your session has ended" would claim more than is known.
       const record = pendingLogout.current ? null : readUnconfirmed();
       if (record && !record.stale && concerns(record, currentAttempt())) {
-        unconfirmed.current = record;
-        setSignOutProblem({ state: 'unconfirmed', remembered: true });
+        showUnconfirmed(record);
         setUser(null);
         return;
       }
@@ -234,7 +249,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setNotice(pendingLogout.current ? null : SESSION_ENDED);      // unanswered Sign out: its answer says what happened
     });
     return () => setUnauthorizedHandler(null);
-  }, []);
+  }, [showUnconfirmed]);
 
   useEffect(() => {
     setAccountChangedHandler(() => {
@@ -254,9 +269,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (event.key !== SIGN_OUT_KEY || pendingLogout.current || retrying.current) return;
       const record = readUnconfirmed();
       if (record && concerns(record, currentAttempt())) {
-        // Stale: this tab keeps no record, so it sends nothing and stays as it is until the person reopens it.
-        unconfirmed.current = record.stale ? null : record;
-        setSignOutProblem({ state: record.stale ? 'stale' : 'unconfirmed', remembered: true });
+        showUnconfirmed(record);
+        // Marked stale elsewhere: this tab keeps no record, so it stays as it is until the person reopens it.
+        if (record.stale) unconfirmed.current = null;
         setUser(null);
       } else if (!record && unconfirmed.current) {
         // A moved marker means a newer sign-in ended the warning: if that session is gone by the time it is asked for, say so.
@@ -268,7 +283,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
     window.addEventListener('storage', changed);
     return () => window.removeEventListener('storage', changed);
-  }, [status]);
+  }, [status, showUnconfirmed]);
 
   // Hosted mode: on coming back to the page, ask who is signed in now, so a page left behind by another sign-in stops showing its data.
   useEffect(() => {
@@ -386,14 +401,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return withAttemptLock(() => {
       const record = readUnconfirmed();
       if (record && !record.stale && concerns(record, currentAttempt())) {
-        unconfirmed.current = record;
-        setSignOutProblem({ state: 'unconfirmed', remembered: true });
+        showUnconfirmed(record);
         setUser(null);
         return;
       }
       browser.go(url);
     });
-  }, []);
+  }, [showUnconfirmed]);
 
   const startHostedSignIn = useCallback(() => {
     if (!locksAndStorageWork()) {
@@ -568,9 +582,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const record = unconfirmed.current;
     if (!record || retrying.current || pendingLogout.current) return;
     const kept = readUnconfirmed();
-    // Another tab's sign-out was refused for its token; or this page would have to fetch a token, and the warning that kept a newer
-    // re-verification from starting is gone, so that token could be for a newer session.
-    const unguarded = csrfToken() === null && signOutProblem?.remembered === true && kept?.from !== record.from;
+    // Another tab's sign-out was refused for its token; or this page would have to fetch a token that may be for a newer session: the
+    // marker was never replaced, or the warning that kept a re-verification from starting is gone.
+    const unguarded = csrfToken() === null && (record.from === record.to || (signOutProblem?.remembered === true && kept?.from !== record.from));
     if (unguarded || (kept?.stale && kept.from === record.from)) {
       unconfirmed.current = null;
       setSignOutProblem({ state: 'stale', remembered: true });
@@ -604,8 +618,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const retry = useCallback(() => setAttempt((n) => n + 1), []);
 
   const value = useMemo(
-    () => ({ status, user, accountChanged, notice, login, startHostedSignIn, startStepUp, logout, sessionWarning, staySignedIn, serverNow, logoutError, loggingOut, signOutProblem, unsupportedSession, retrySignOut, signOutOfProvider, providerSigningOut, providerSignOutError, sessionFoundLive, retry }),
-    [status, user, accountChanged, notice, login, startHostedSignIn, startStepUp, logout, sessionWarning, staySignedIn, serverNow, logoutError, loggingOut, signOutProblem, unsupportedSession, retrySignOut, signOutOfProvider, providerSigningOut, providerSignOutError, sessionFoundLive, retry],
+    () => ({ status, user, accountChanged, notice, login, startHostedSignIn, startStepUp, logout, sessionWarning, staySignedIn, serverNow, logoutError, loggingOut, signOutProblem, unsupportedSession, reopenApp, retrySignOut, signOutOfProvider, providerSigningOut, providerSignOutError, sessionFoundLive, retry }),
+    [status, user, accountChanged, notice, login, startHostedSignIn, startStepUp, logout, sessionWarning, staySignedIn, serverNow, logoutError, loggingOut, signOutProblem, unsupportedSession, reopenApp, retrySignOut, signOutOfProvider, providerSigningOut, providerSignOutError, sessionFoundLive, retry],
   );
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

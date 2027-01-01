@@ -1064,20 +1064,40 @@ describe('a sign-out the server has not confirmed', () => {
     expect([count(calls, 'GET /api/auth/me'), count(calls, LOGOUT)]).toEqual([0, 0]);
   });
 
-  it('still fetches a token for a retry after a reload', async () => {
+  it('sends nothing from a reloaded warning whose marker is unchanged, however new the session under it, until the app is reopened', async () => {
     mockApi({ ...base, [LOGOUT]: lost });
     vi.spyOn(navigator.locks, 'request').mockRejectedValue(new DOMException('refused', 'SecurityError'));      // keeps the marker
+    const marker = currentAttempt();
     const user = open('/employees');
     await signOut(user);
     await warning();
+    expect(stored()).toEqual({ from: marker, to: marker });
     cleanup();
     setHostedMode(false);
-    const calls = mockApi({ ...base, [LOGOUT]: endedByServer, [PROVIDER]: available });
+    // A newer session under the same marker, with its own token.
+    const newer = { ...base, 'GET /api/auth/me': (() => ({ status: 200, body: { ...admin, csrfToken: 'newer-token' } })) as Handler, [LOGOUT]: endedByServer, [PROVIDER]: available };
+    const calls = mockApi(newer);
+    const reload = vi.spyOn(browser, 'reload').mockImplementation(() => {});
     const reloaded = open('/employees');
     await warning();
-    await reloaded.click(screen.getByRole('button', { name: RETRY }));
+    expect(screen.getByText(staleText)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: RETRY })).not.toBeInTheDocument();
+    expect(screen.queryByRole('navigation', { name: 'Main' })).not.toBeInTheDocument();
+    expect([count(calls, 'GET /api/auth/me'), count(calls, LOGOUT)]).toEqual([0, 0]);
+    expect(stored()).toEqual({ from: marker, to: marker });      // nothing is given up until the person asks
+    await reloaded.click(screen.getByRole('button', { name: 'Reopen the app' }));
+    expect(reload).toHaveBeenCalledOnce();
+
+    cleanup();
+    setHostedMode(false);
+    const reopened = mockApi(newer);
+    const again = open('/employees');
+    expect(await screen.findByRole('heading', { level: 1, name: 'Employees' })).toBeInTheDocument();
+    expect(count(reopened, LOGOUT)).toBe(0);
+    expect(stored()).toBeNull();
+    await signOut(again);
     await waitFor(() => expect(go).toHaveBeenCalledExactlyOnceWith(LOGOUT_URL));
-    expect(only(calls, LOGOUT)[0].headers.get('X-XSRF-TOKEN')).toBeTruthy();
+    expect(only(reopened, LOGOUT)[0].headers.get('X-XSRF-TOKEN')).toBe('newer-token');
   });
 
   const refusedLocks = () => { vi.spyOn(navigator.locks, 'request').mockRejectedValue(new DOMException('refused', 'SecurityError')); };

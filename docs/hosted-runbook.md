@@ -344,6 +344,10 @@ other 401 is **unconfirmed**. (409 `account-changed` still shows the "different 
 - The provider logout follows only a confirmed app sign-out. A failure there is reported as a provider failure.
 - While a sign-out is unconfirmed, no email re-verification is started: it would be a new sign-in under the same marker, which a late failure could not
   tell apart. One started before **Sign out** was clicked is older, and the sign-out is meant to end it.
+- **A warning without its own token, over an unchanged marker, sends nothing.** After a reload, or on a screen that never held the token, a marker that
+  could not be replaced may already cover a newer session. The page offers only **Reopen the app**: no token is read and no logout is sent. Choosing it
+  gives the warning up and shows who is signed in now, from where **Sign out** works as usual. A reply lost while the page was being closed or reloaded
+  ends up here too, because the marker had not been replaced yet.
 - **A refused CSRF token is never retried for a sign-out.** It means the session in this browser is not the one the page holds a token for, such as a newer
   email re-verification. The tab hides payroll, sends nothing more and offers **Reopen the app**, which shows who is signed in now without signing anyone
   out. This includes the first **Sign out** from a tab left open across a later sign-in of the same account: it no longer signs the browser out.
@@ -355,13 +359,14 @@ Limits:
 - **This is not sign-out until confirmed.** The server session stays live until a sign-out reaches the server or it reaches its inactivity or 8-hour
   limit. On a shared computer, do not leave until sign-out is confirmed.
 - **No new sign-in from the app while unconfirmed.** A tab opened or reloaded shows the warning without a **Sign in** button, for anyone using this
-  browser, until a retry is confirmed or a newer sign-in is started by other means. If the server cannot be reached, the warning stays.
+  browser, until a retry is confirmed, someone chooses **Reopen the app** where it is offered, or a newer sign-in is started by other means. While a
+  warning offers only a retry and the server cannot be reached, it stays.
 - The marker change is a browser-side refusal, not revocation; as described above, the marker is not secret and restoring its old value undoes it.
 - **A capability lost under an open page** (Web Locks, storage or cookie writes): the marker may not be replaced, so the older session or an older sign-in
   in flight can still become usable in this browser, and the warning may not survive a reload or reach other tabs.
-- **After a reload the page cannot tell sessions apart.** It holds markers only, and reads a token for whatever session the browser has. What keeps that
-  the session being signed out is that re-verification is refused while the warning is stored. A sign-in or re-verification started by other means than the
-  app's buttons keeps the marker and is not covered: a later **Try sign-out again** could end it.
+- **A retry after the marker was replaced** still reads a token for whatever session the browser has under the new marker. The old session is bound to
+  the old one, and the app's buttons start nothing under the new one while the warning is stored. A sign-in or re-verification started by other means, such
+  as a typed start address, keeps the current marker: a later **Try sign-out again** could end that session.
 
 ### Sign-in and sign-out at the provider
 

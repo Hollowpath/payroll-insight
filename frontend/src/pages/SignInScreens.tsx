@@ -61,7 +61,7 @@ export function ProviderSignOut() {
  * Hosted mode: a sign-out the server has not confirmed. No payroll page is shown, and nothing here claims the person is signed out.
  */
 export function SignOutUnconfirmed() {
-  const { signOutProblem, retrySignOut, startHostedSignIn, notice } = useAuth();
+  const { signOutProblem, retrySignOut, reopenApp, startHostedSignIn, notice } = useAuth();
   if (!signOutProblem) return null;
   const { state, remembered } = signOutProblem;
   return (
@@ -80,7 +80,7 @@ export function SignOutUnconfirmed() {
       {state === 'stale' && (
         <>
           <p className="state">This page is out of date, so nothing more is sent from it. Reopen the app to check who is signed in, then sign out from there.</p>
-          <button type="button" className="button primary" onClick={() => browser.reload()}>Reopen the app</button>
+          <button type="button" className="button primary" onClick={reopenApp}>Reopen the app</button>
         </>
       )}
       {state === 'superseded' && <p className="state">A newer sign-in was started in this browser, so nothing more is sent for the earlier one.</p>}
