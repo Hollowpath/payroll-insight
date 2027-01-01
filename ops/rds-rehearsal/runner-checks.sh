@@ -164,7 +164,7 @@ SQL
   [ $rc -eq 0 ] && grep -q 'migrate: done' "$H/out/migrate.log" && pass "migrate: runtime role provisioned and Flyway applied (exit 0)" || { fail "migrate" "exit=$rc; see /run/hrp/out/migrate.log"; finish; }
 
   IFS=, read -r ok total max <<<"$(dpsql "$H/mig.env" -Atq -F, -c "select count(*) filter (where success), count(*), coalesce(max(version::int) filter (where version ~ '^[0-9]+\$'),0) from flyway_schema_history" 2>/dev/null)"
-  [ "${ok:-x}" = "${total:-y}" ] && [ "${max:-0}" = 18 ] && pass "flyway_schema_history: $ok rows, all success, highest version V$max" || fail "flyway_schema_history" "ok=$ok total=$total max=$max"
+  [ "${ok:-x}" = "${total:-y}" ] && [ "${max:-0}" = 29 ] && pass "flyway_schema_history: $ok rows, all success, highest version V$max" || fail "flyway_schema_history" "ok=$ok total=$total max=$max"
 
   mkenv "$H/maintprov.env" "POSTGRES_HOST=$DB_HOST" "POSTGRES_DB=hrpayroll" "POSTGRES_USER=hrpayroll_migrator" "POSTGRES_PASSWORD=$(sec mig_pw)" \
     "DB_TLS_REQUIRED=true" "PGSSLMODE=verify-full" "PGSSLROOTCERT=/dbca/ca.pem" "MAINT_DB_PASSWORD=$(sec maint_pw)"
