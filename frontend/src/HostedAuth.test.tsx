@@ -998,6 +998,107 @@ describe('a sign-out the server has not confirmed', () => {
     expect(screen.queryByRole('heading', { name: 'This browser cannot be used' })).not.toBeInTheDocument();
   });
 
+  const staleText = /This page is out of date/;
+  /** A first sign-out that gets no reply, then a retry whose token the server refuses. /me would hand out another. */
+  async function refusedRetry(blockWarning: boolean) {
+    let logout: Handler = lost;
+    const calls = mockApi({ ...base, [LOGOUT]: (init) => logout(init), [PROVIDER]: available });
+    const user = open('/employees');
+    await screen.findByRole('heading', { level: 1, name: 'Employees' });
+    if (blockWarning) noStorage();
+    await signOut(user);
+    await warning();
+    logout = csrfRefusal;
+    const reads = count(calls, 'GET /api/auth/me');
+    await user.click(screen.getByRole('button', { name: RETRY }));
+    await screen.findByText(staleText);
+    expect(count(calls, LOGOUT)).toBe(2);                              // the click and the retry: nothing sent again by itself
+    expect(count(calls, 'GET /api/auth/me')).toBe(reads);              // and no newer token was fetched
+    expect(screen.queryByRole('button', { name: RETRY })).not.toBeInTheDocument();
+    expect(screen.queryByRole('navigation', { name: 'Main' })).not.toBeInTheDocument();
+    expect(go).not.toHaveBeenCalled();
+    return calls;
+  }
+
+  it('sends nothing more after a refused token, even when no warning could be kept', async () => {
+    await refusedRetry(true);
+    expect(stored()).toBeNull();
+  });
+
+  it('shows the current session when reopened after a refused token, without sending a sign-out', async () => {
+    await refusedRetry(false);
+    expect(stored()).toMatchObject({ stale: true });
+    cleanup();
+    setHostedMode(false);
+    const calls = mockApi({ ...base, [LOGOUT]: endedByServer });
+    open('/employees');
+    expect(await screen.findByRole('heading', { level: 1, name: 'Employees' })).toBeInTheDocument();
+    expect(stored()).toBeNull();
+    expect(count(calls, LOGOUT)).toBe(0);
+  });
+
+  it('sends nothing from another warning tab once a refused token has marked the warning', async () => {
+    const calls = mockApi({ ...base, [LOGOUT]: lost });
+    const user = open('/employees');
+    await signOut(user);
+    await warning();
+    localStorage.setItem(SIGN_OUT_KEY, JSON.stringify({ ...stored(), stale: true }));      // written by another tab, event not yet seen
+    await user.click(screen.getByRole('button', { name: RETRY }));
+    expect(await screen.findByText(staleText)).toBeInTheDocument();
+    expect(count(calls, LOGOUT)).toBe(1);
+  });
+
+  it('fetches no token for a reloaded warning that has since been removed from storage', async () => {
+    mockApi({ ...base, [LOGOUT]: lost });
+    const user = open('/employees');
+    await signOut(user);
+    await warning();
+    cleanup();
+    setHostedMode(false);
+    const calls = mockApi({ ...base, [LOGOUT]: endedByServer });
+    const reloaded = open('/employees');
+    await warning();
+    localStorage.clear();                                          // site data cleared: its event names no key
+    await reloaded.click(screen.getByRole('button', { name: RETRY }));
+    expect(await screen.findByText(staleText)).toBeInTheDocument();
+    expect([count(calls, 'GET /api/auth/me'), count(calls, LOGOUT)]).toEqual([0, 0]);
+  });
+
+  it('still fetches a token for a retry after a reload', async () => {
+    mockApi({ ...base, [LOGOUT]: lost });
+    vi.spyOn(navigator.locks, 'request').mockRejectedValue(new DOMException('refused', 'SecurityError'));      // keeps the marker
+    const user = open('/employees');
+    await signOut(user);
+    await warning();
+    cleanup();
+    setHostedMode(false);
+    const calls = mockApi({ ...base, [LOGOUT]: endedByServer, [PROVIDER]: available });
+    const reloaded = open('/employees');
+    await warning();
+    await reloaded.click(screen.getByRole('button', { name: RETRY }));
+    await waitFor(() => expect(go).toHaveBeenCalledExactlyOnceWith(LOGOUT_URL));
+    expect(only(calls, LOGOUT)[0].headers.get('X-XSRF-TOKEN')).toBeTruthy();
+  });
+
+  const refusedLocks = () => { vi.spyOn(navigator.locks, 'request').mockRejectedValue(new DOMException('refused', 'SecurityError')); };
+
+  it('says why when the browser refuses the lock for a sign-in', async () => {
+    mockApi({ ...base, 'GET /api/auth/me': unauthenticated });
+    refusedLocks();
+    const user = open('/employees');
+    await user.click(await screen.findByRole('button', { name: /continue to sign in/i }));
+    expect(await screen.findByText(/cannot protect a sign-in/)).toBeInTheDocument();
+    expect(go).not.toHaveBeenCalled();
+  });
+
+  it('still signs out when the browser refuses locks', async () => {
+    mockApi({ ...base, [LOGOUT]: endedByServer, [PROVIDER]: available });
+    refusedLocks();
+    const user = open('/employees');
+    await signOut(user);
+    await waitFor(() => expect(go).toHaveBeenCalledExactlyOnceWith(LOGOUT_URL));
+  });
+
   it('gives up on an unanswered sign-out after its time limit', async () => {
     logoutTiming.timeoutMs = 20;
     mockApi({

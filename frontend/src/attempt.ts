@@ -50,14 +50,24 @@ export function currentAttempt(): string | null {
 
 /**
  * Runs `work` while no other tab of this application is writing the marker. Without the Web Locks API it runs at once: enough for a click,
- * but not for replaceAttempt, which then does nothing.
+ * but not for replaceAttempt, which then does nothing. False if the browser refused the lock, and `work` did not run.
  */
-export function withAttemptLock(work: () => void): void {
+export async function withAttemptLock(work: () => void): Promise<boolean> {
   if (!navigator.locks) {
     work();
-    return;
+    return true;
   }
-  void navigator.locks.request(ATTEMPT_LOCK, work);
+  let ran = false;
+  try {
+    await navigator.locks.request(ATTEMPT_LOCK, () => {
+      ran = true;
+      work();
+    });
+  } catch (e) {
+    if (ran) throw e;
+    return false;
+  }
+  return true;
 }
 
 /**
@@ -67,7 +77,7 @@ export function withAttemptLock(work: () => void): void {
  */
 export function replaceAttempt(expected: string, beforeWrite: (next: string) => boolean): void {
   if (!navigator.locks) return;
-  withAttemptLock(() => {
+  void withAttemptLock(() => {
     if (currentAttempt() !== expected) return;
     const next = randomValue();
     if (beforeWrite(next)) write(next);

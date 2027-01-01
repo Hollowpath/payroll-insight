@@ -344,8 +344,11 @@ other 401 is **unconfirmed**. (409 `account-changed` still shows the "different 
 - The provider logout follows only a confirmed app sign-out. A failure there is reported as a provider failure.
 - While a sign-out is unconfirmed, no email re-verification is started: it would be a new sign-in under the same marker, which a late failure could not
   tell apart. One started before **Sign out** was clicked is older, and the sign-out is meant to end it.
-- The first **Sign out** from a tab left open across a later sign-in of the same account still signs the browser out, as before. If it fails, it changes
-  neither the marker nor the later sign-in, and its retry sends nothing.
+- **A refused CSRF token is never retried for a sign-out.** It means the session in this browser is not the one the page holds a token for, such as a newer
+  email re-verification. The tab hides payroll, sends nothing more and offers **Reopen the app**, which shows who is signed in now without signing anyone
+  out. This includes the first **Sign out** from a tab left open across a later sign-in of the same account: it no longer signs the browser out.
+- **A browser without Web Locks, working site storage or cookie writes** gets no hosted sign-in and no email re-verification. A session it already holds
+  restores no payroll page, only **Sign out**. A lock request the browser rejects at sign-in or re-verification is reported the same way.
 
 Limits:
 
@@ -354,10 +357,11 @@ Limits:
 - **No new sign-in from the app while unconfirmed.** A tab opened or reloaded shows the warning without a **Sign in** button, for anyone using this
   browser, until a retry is confirmed or a newer sign-in is started by other means. If the server cannot be reached, the warning stays.
 - The marker change is a browser-side refusal, not revocation; as described above, the marker is not secret and restoring its old value undoes it.
-- **No Web Locks:** the marker is not replaced, so the older session or an older sign-in in flight can still become usable in this browser.
-- **Blocked cookie writes:** the old marker stays, with the same effect.
-- **Blocked or cleared storage:** the warning may not survive a reload or reach other tabs. Nothing then stops an email re-verification in
-  another tab, and a later **Try sign-out again** would end that new session too.
+- **A capability lost under an open page** (Web Locks, storage or cookie writes): the marker may not be replaced, so the older session or an older sign-in
+  in flight can still become usable in this browser, and the warning may not survive a reload or reach other tabs.
+- **After a reload the page cannot tell sessions apart.** It holds markers only, and reads a token for whatever session the browser has. What keeps that
+  the session being signed out is that re-verification is refused while the warning is stored. A sign-in or re-verification started by other means than the
+  app's buttons keeps the marker and is not covered: a later **Try sign-out again** could end it.
 
 ### Sign-in and sign-out at the provider
 

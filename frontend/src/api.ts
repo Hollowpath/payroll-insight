@@ -83,7 +83,7 @@ export const api = {
   sessionActivity: () => request<SessionTiming>('/auth/activity', { method: 'POST' }),
   /** `expectedAttempt`, on a repeated sign-out: the server changes nothing if the browser's marker is no longer that one. */
   hostedLogout: (signal?: AbortSignal, expectedAttempt?: string | null) =>
-    request<{ logoutUrl?: string }>('/auth/logout', expectAttempt({ method: 'POST', signal }, expectedAttempt)),
+    request<{ logoutUrl?: string }>('/auth/logout', expectAttempt({ method: 'POST', signal }, expectedAttempt), { resendAfterCsrfRefusal: false }),
   /**
    * Hosted mode, without an app session: the server-configured provider logout URL. Read-only and never counts as activity; 409 while an
    * app session is live. It takes no input, so no destination can come from the browser.

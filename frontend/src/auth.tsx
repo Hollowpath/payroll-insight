@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { api, ApiError, setAccessToken, setUnauthorizedHandler } from './api';
 import { browserCanProtectSignIn, currentAttempt, locksAndStorageWork, newAttempt, replaceAttempt, withAttemptLock } from './attempt';
 import { clearUnconfirmed, concerns, readUnconfirmed, saveUnconfirmed, SIGN_OUT_KEY, type Unconfirmed } from './signout';
-import { csrfToken, pinAccount, recheckAccount, setAccountChangedHandler, setHostedMode, unpinAccount } from './http';
+import { isCsrfRefusal, csrfToken, pinAccount, recheckAccount, setAccountChangedHandler, setHostedMode, unpinAccount } from './http';
 import { browser } from './navigation';
 import type { Me, SessionTiming } from './types';
 
@@ -40,7 +40,7 @@ export const logoutTiming = { timeoutMs: 15_000 };
  * was started in this browser, so nothing more is sent for this one. unendable: the browser no longer holds what names the session.
  */
 export interface SignOutProblem {
-  state: 'unconfirmed' | 'retrying' | 'superseded' | 'unendable';
+  state: 'unconfirmed' | 'retrying' | 'superseded' | 'unendable' | 'stale';
   /** False if the browser would not keep the warning for a reload. */
   remembered: boolean;
 }
@@ -66,7 +66,7 @@ interface AuthState {
   startHostedSignIn: () => void;
   /** Hosted mode: leaves for the email re-verification sign-in. Only ever called from a user action. */
   /** False if this browser cannot protect a new sign-in: nothing was started. */
-  startStepUp: (url: string) => boolean;
+  startStepUp: (url: string) => Promise<boolean>;
   logout: () => void;
   /** Hosted mode only: set while the session is about to end. */
   sessionWarning: SessionWarning | null;
@@ -149,7 +149,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setHostedMode(mode === 'hosted');
         if (mode === 'hosted') {
           const marker = currentAttempt();      // read before asking, and compared after: the answer belongs to this sign-in only
-          const record = readUnconfirmed();
+          const stored = readUnconfirmed();
+          // A stale warning blocks nothing on a fresh load: this is the reopening it asks for, and it shows who is signed in now.
+          const record = stored?.stale ? null : stored;
           if (record && concerns(record, marker)) {
             // Nothing is restored: whatever the server would answer, it is not a confirmation.
             if (live) {
@@ -162,7 +164,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           try {
             const me = await api.sessionMe();
             const since = readUnconfirmed();      // another tab may have clicked Sign out while this was on its way
-            if (live && since && concerns(since, currentAttempt())) {
+            if (live && since && !since.stale && concerns(since, currentAttempt())) {
               unconfirmed.current = since;
               setSignOutProblem({ state: 'unconfirmed', remembered: true });
               setStatus(mode);
@@ -192,6 +194,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             }
           } catch (e) {
             if (!(e instanceof ApiError && e.status === 401)) throw e;      // 401: simply not signed in
+            if (live && stored?.stale) clearUnconfirmed(stored.from);
             if (live && record) {
               unconfirmed.current = record;
               setSignOutProblem({ state: 'superseded', remembered: true });
@@ -219,7 +222,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (!userRef.current) return;               // nobody was signed in: nothing ended
       // Another tab's sign-out is not confirmed: "your session has ended" would claim more than is known.
       const record = pendingLogout.current ? null : readUnconfirmed();
-      if (record && concerns(record, currentAttempt())) {
+      if (record && !record.stale && concerns(record, currentAttempt())) {
         unconfirmed.current = record;
         setSignOutProblem({ state: 'unconfirmed', remembered: true });
         setUser(null);
@@ -251,8 +254,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (event.key !== SIGN_OUT_KEY || pendingLogout.current || retrying.current) return;
       const record = readUnconfirmed();
       if (record && concerns(record, currentAttempt())) {
-        unconfirmed.current = record;
-        setSignOutProblem({ state: 'unconfirmed', remembered: true });
+        // Stale: this tab keeps no record, so it sends nothing and stays as it is until the person reopens it.
+        unconfirmed.current = record.stale ? null : record;
+        setSignOutProblem({ state: record.stale ? 'stale' : 'unconfirmed', remembered: true });
         setUser(null);
       } else if (!record && unconfirmed.current) {
         // A moved marker means a newer sign-in ended the warning: if that session is gone by the time it is asked for, say so.
@@ -377,11 +381,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
    * An email re-verification is a new sign-in under the same marker, so a late sign-out failure could not tell it apart. It is therefore
    * not started while a sign-out is unconfirmed; one started before the Sign out click is older, and the sign-out is meant to end it.
    */
-  const startStepUp = useCallback((url: string) => {
+  const startStepUp = useCallback(async (url: string) => {
     if (!browserCanProtectSignIn()) return false;
-    withAttemptLock(() => {
+    return withAttemptLock(() => {
       const record = readUnconfirmed();
-      if (record && concerns(record, currentAttempt())) {
+      if (record && !record.stale && concerns(record, currentAttempt())) {
         unconfirmed.current = record;
         setSignOutProblem({ state: 'unconfirmed', remembered: true });
         setUser(null);
@@ -389,7 +393,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
       browser.go(url);
     });
-    return true;
   }, []);
 
   const startHostedSignIn = useCallback(() => {
@@ -397,7 +400,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setNotice(BROWSER_UNSUPPORTED);      // blocked cookie writes are reported below, by the marker write itself
       return;
     }
-    withAttemptLock(() => {
+    void withAttemptLock(() => {
       const attempt = newAttempt();      // on this click only, and before leaving: see attempt.ts
       if (!attempt) {
         setNotice(SIGN_IN_COOKIE_BLOCKED);
@@ -405,6 +408,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
       newChoice();
       browser.go(`${HOSTED_LOGIN_PATH}?attempt=${attempt}`);
+    }).then((locked) => {
+      if (!locked) setNotice(BROWSER_UNSUPPORTED);
     });
   }, [newChoice]);
 
@@ -495,6 +500,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           if (confirmed(record) && mine === latestChoice.current) lookUpProvider(currentAttempt());
           return;
         }
+        if (isCsrfRefusal(e)) {
+          // This page's token is not for the session now in the browser (a newer one, for example). Reading a fresh token and sending
+          // again would end that session on an old click, so this sign-out is over: marked for every tab, or removed if it cannot be.
+          const kept = readUnconfirmed();
+          if (kept?.from === record.from && !saveUnconfirmed({ ...kept, stale: true })) clearUnconfirmed(record.from);
+          unconfirmed.current = null;
+          unpinAccount();
+          setSignOutProblem({ state: 'stale', remembered: true });
+          setUnsupportedSession(false);
+          setUser(null);
+          setNotice(null);
+          return;
+        }
         // The outcome is unknown, or nothing was ended. From here no page is shown until the server confirms.
         if (mine !== latestChoice.current) return;
         // The record is gone: another tab had this sign-out confirmed, or restored a newer sign-in. Either way nothing is stored or marked
@@ -549,6 +567,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const retrySignOut = useCallback(() => {
     const record = unconfirmed.current;
     if (!record || retrying.current || pendingLogout.current) return;
+    const kept = readUnconfirmed();
+    // Another tab's sign-out was refused for its token; or this page would have to fetch a token, and the warning that kept a newer
+    // re-verification from starting is gone, so that token could be for a newer session.
+    const unguarded = csrfToken() === null && signOutProblem?.remembered === true && kept?.from !== record.from;
+    if (unguarded || (kept?.stale && kept.from === record.from)) {
+      unconfirmed.current = null;
+      setSignOutProblem({ state: 'stale', remembered: true });
+      return;
+    }
     const marker = currentAttempt();
     // Without a marker of its own this sign-out cannot be told from a later one, unless the browser never had one to give.
     if (marker !== null ? !concerns(record, marker) : record.from !== null) {
@@ -572,7 +599,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
       sendLogout(record, marker, readUnconfirmed() !== null);
     })();
-  }, [sendLogout]);
+  }, [sendLogout, signOutProblem?.remembered]);
 
   const retry = useCallback(() => setAttempt((n) => n + 1), []);
 

@@ -10,6 +10,8 @@ export interface Unconfirmed {
   from: string | null;
   /** The marker written after the failure; equal to `from` if none was. */
   to: string | null;
+  /** The server refused a sign-out's CSRF token: the session in the browser is not the one it was for. Nothing more is sent for it. */
+  stale?: boolean;
 }
 
 export function concerns(record: Unconfirmed, marker: string | null): boolean {
@@ -20,8 +22,8 @@ export function readUnconfirmed(): Unconfirmed | null {
   try {
     const value: unknown = JSON.parse(localStorage.getItem(SIGN_OUT_KEY) ?? 'null');
     if (!value || typeof value !== 'object') return null;
-    const { from, to } = value as Record<string, unknown>;
-    return typeof from === 'string' && typeof to === 'string' ? { from, to } : null;
+    const { from, to, stale } = value as Record<string, unknown>;
+    return typeof from === 'string' && typeof to === 'string' ? { from, to, ...(stale === true && { stale }) } : null;
   } catch {
     return null;
   }

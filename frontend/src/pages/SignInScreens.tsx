@@ -77,6 +77,12 @@ export function SignOutUnconfirmed() {
           </button>
         </>
       )}
+      {state === 'stale' && (
+        <>
+          <p className="state">This page is out of date, so nothing more is sent from it. Reopen the app to check who is signed in, then sign out from there.</p>
+          <button type="button" className="button primary" onClick={() => browser.reload()}>Reopen the app</button>
+        </>
+      )}
       {state === 'superseded' && <p className="state">A newer sign-in was started in this browser, so nothing more is sent for the earlier one.</p>}
       {state === 'unendable' && <p className="state">This browser no longer holds what is needed to end that session. An unused session ends by itself after 30 minutes.</p>}
       {!remembered && <p className="state">This browser did not keep this warning, so a reload will not show it.</p>}

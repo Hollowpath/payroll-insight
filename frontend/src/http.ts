@@ -200,9 +200,10 @@ async function send(path: string, init: RequestInit, accept: string, mayRetry = 
   return response;
 }
 
-export async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+/** `resendAfterCsrfRefusal: false` for a request that must only ever act on the session whose token this page already holds. */
+export async function request<T>(path: string, init: RequestInit = {}, { resendAfterCsrfRefusal = true } = {}): Promise<T> {
   const started = epoch;
-  const response = await send(path, init, 'application/json');
+  const response = await send(path, init, 'application/json', resendAfterCsrfRefusal);
   if (response.status === 204) return undefined as T;
   const body = (await response.json()) as T;
   discardIfStale(started);

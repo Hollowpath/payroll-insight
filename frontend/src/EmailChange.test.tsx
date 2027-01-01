@@ -69,6 +69,19 @@ describe('Login email page (hosted)', () => {
     expect(go).not.toHaveBeenCalled();
   });
 
+  it('says so when the browser refuses the lock for a re-verification', async () => {
+    base(() => ({ status: 200, body: awaiting }));
+    const go = vi.spyOn(browser, 'go').mockImplementation(() => {});
+    const user = open();
+    const p = await page();
+    const verify = await p.findByRole('button', { name: 'Verify it is you' });
+    vi.spyOn(navigator.locks, 'request').mockRejectedValue(new DOMException('refused', 'SecurityError'));
+    await user.click(verify);
+    expect(await p.findByRole('alert')).toHaveTextContent(/cannot protect a new sign-in/);
+    expect(go).not.toHaveBeenCalled();
+    vi.restoreAllMocks();
+  });
+
   it('needs a fresh sign-in before the code can be entered, and sends the step-up request', async () => {
     base(() => ({ status: 200, body: awaiting }));
     const user = open();

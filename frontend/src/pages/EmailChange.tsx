@@ -121,7 +121,7 @@ export function AccountEmailPage() {
             <div>
               <p>To enter the code, confirm it is you by signing in again. You come straight back here.</p>
               <div className="actions">
-                <button type="button" className="button primary" onClick={() => setVerifyRefused(!startStepUp(`${STEP_UP_URL}?account=${encodeURIComponent(user?.userId ?? '')}`))}>Verify it is you</button>
+                <button type="button" className="button primary" onClick={() => void startStepUp(`${STEP_UP_URL}?account=${encodeURIComponent(user?.userId ?? '')}`).then((ok) => setVerifyRefused(!ok))}>Verify it is you</button>
               </div>
               {verifyRefused && (
                 <p role="alert" className="state state-error">
