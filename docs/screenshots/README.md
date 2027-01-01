@@ -6,8 +6,8 @@ All images are of the local application with synthetic data. None was taken on A
 
 | File | Screen | What it is |
 |---|---|---|
-| `explain-my-pay-fallback-desktop.png`, `full/explain-my-pay-fallback-desktop-full.png` | Explain my pay | **Fallback**: a real Amazon Bedrock call whose reply was rejected |
-| `payroll-review-en-replay-desktop.png`, `payroll-review-ms-replay-desktop.png` | AI Payroll Review | **Replay**: suggestions from earlier Bedrock calls over a local answer with no model. Not new responses |
+| `explain-my-pay-local-desktop.png` | Explain my pay | January 2026 saved payslip |
+| `payroll-review-en-local-desktop.png`, `payroll-review-ms-local-desktop.png` | Payroll Review | Built-in rules in English and Malay |
 | `calculator-desktop.png` | Calculator | Personal baseline, no edit |
 | `my-pay-comparison-desktop.png` | Why did my net pay change? | No model |
 | `payslips-phone.png` | My payslips, 390 px | No model |
@@ -17,7 +17,7 @@ All images are of the local application with synthetic data. None was taken on A
 | `admin-company-comparison-desktop-dark.png` | Admin company comparison, dark theme | February against January |
 | `admin-holidays-desktop.png` | Admin company holidays | Complete 2026 calendar |
 
-All were retaken on 1 January 2027 from the code at `11ae6b6` (application code as of `efcba8a`), with no AI model running. The company comparison and the full-page payslip were retaken again after amounts in their paragraphs gained thousands separators. The demo business date is in February 2026. **The "Local demo" badge and the demo date banner are hidden at capture time**; the application still shows them, and nothing else on screen was altered.
+The Review and payslip explanation views use the default local configuration at `dfe7ae4`. The other views were captured on 1 January 2027 at `11ae6b6`, with the company comparison updated at `eb9d70c`. The demo business date is in February 2026. **The "Local demo" badge and the demo date banner are hidden at capture time**; the application still shows them, and nothing else on screen was altered.
 
 ## Still without a current capture
 

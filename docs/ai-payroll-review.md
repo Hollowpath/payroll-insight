@@ -4,9 +4,7 @@ A read-only investigation of a payroll run for the Admin and the Payroll Officer
 
 **With the default configuration no AI model is used.** Built-in rules read the question and choose the checks. Every answer says which way it was produced.
 
-![Replay of a Review answer in English: the answer, the model disclosure, then follow-up questions.](screenshots/current/payroll-review-en-replay-desktop.png)
-
-*A replay, not a new model response: suggestions from an earlier Amazon Bedrock call shown over a local answer with no model.*
+![The local Payroll Review answer and three follow-up questions in English.](screenshots/current/payroll-review-en-local-desktop.png)
 
 ## Reading an answer
 
@@ -73,7 +71,7 @@ A local run on synthetic data with real Bedrock calls (Mantle, `openai.gpt-oss-2
 - **Explain my pay: fell back.** The one job ended `FALLBACK` with `REJECTED_EVIDENCE`: the reply cited an evidence ID that the point did not allow, so nothing from the model was used. The page said "an Amazon Bedrock explanation was attempted but not used". It was not retried.
 - **AI Payroll Review: the model's plan was accepted** in four calls (English and Malay, each at two widths). It chose the checks and suggested follow-ups. The answer sentences, including why pay changed, are computed and written by the application and are the same without a model.
 - **The suggestions varied and added little.** Three of the four offered back the question just asked, one of them with "Show the evidence"; the fourth offered only "Show the evidence". This is why built-in suggestions are now added.
-- **Screens captured after the change are replays.** They combine those recorded suggestions with a local run that had no model. No further call was made, so they are not new Bedrock responses.
+- The current screenshots show the local app using built-in rules with the model disabled.
 
 **Open:** having a model write the explanation. It would need pay figures sent to the provider, checks on generated text and a new disclosure. No decision has been made.
 
