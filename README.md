@@ -37,9 +37,13 @@ These two features are part of [v0.2.0](docs/release-notes/v0.2.0.md); [v0.1.0](
 <td width="50%" valign="top"><img src="docs/screenshots/current/leave-year-desktop.png" alt="My leave shows 2027 and offers Show 2026 to return to the payroll year."><br><sub><b>Leave balance</b> flags the year mismatch and offers a shortcut to 2026.</sub></td>
 <td width="50%" valign="top"><img src="docs/screenshots/current/payroll-review-ms-replay-desktop.png" alt="Replay of the AI Payroll Review answer in Bahasa Melayu, with follow-up questions under it."><br><sub><b>Review in Bahasa Melayu (replay):</b> not a new model response.</sub></td>
 </tr>
+<tr>
+<td width="50%" valign="top"><img src="docs/screenshots/current/admin-company-comparison-desktop-dark.png" alt="Admin company payroll comparison in dark mode: a +RM 52.51 company net-pay change between February and January."><br><sub><b>Admin, dark theme:</b> the February-versus-January company comparison.</sub></td>
+<td width="50%" valign="top"><img src="docs/screenshots/current/admin-holidays-desktop.png" alt="Admin Company holidays page for a Complete 2026 calendar year, with a note that removal and moving are locked."><br><sub><b>Admin:</b> a Complete holiday year locks what it disallows and says why.</sub></td>
+</tr>
 </table>
 
-Captured from the local application with synthetic names and figures; the red banner is the demo business-date clock. None of the images on this page was taken on AWS. [Screenshot index](docs/screenshots/README.md).
+Captured from the local application with synthetic names and figures, on a demo business date in February 2026; the local-demo badge and date banner are hidden in these captures. None of the images on this page was taken on AWS. [Screenshot index](docs/screenshots/README.md).
 
 ## Engineering decisions worth inspecting
 - **Immutable, checksummed payroll revisions.** Each calculation is a new revision; approval binds the exact revision the Admin reviewed; recalculation clears both declarations; Submitted, Approved and Paid months lock the leave, overtime, calendar and employee changes that feed them. Tests: `PayrollRunIT`, `PayrollLifecycleIT`, `PayrollConcurrencyIT`.
