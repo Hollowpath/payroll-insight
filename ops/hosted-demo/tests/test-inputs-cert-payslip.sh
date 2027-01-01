@@ -135,6 +135,11 @@ chk "EXPLANATIONS=sqs is refused (SQS is a separate verification item, not wired
 chk "EXPLANATIONS=yes is refused" 1 "$DL" EXPLANATIONS=yes
 chk "a malformed region is refused" 1 "$DL" EXPLANATIONS=bedrock-mantle "BEDROCK_REGION=eu west 2"
 chk "a malformed model id is refused" 1 "$DL" EXPLANATIONS=bedrock-mantle 'BEDROCK_MODEL_ID=bad;id'
+chk "HRPAYROLL_REVIEW_PLANNER_ENABLED=true with EXPLANATIONS=bedrock-mantle is accepted" 0 "$DL" EXPLANATIONS=bedrock-mantle HRPAYROLL_REVIEW_PLANNER_ENABLED=true
+chk "HRPAYROLL_REVIEW_PLANNER_ENABLED=false alone is accepted (the feature stays off)" 0 "$DL" HRPAYROLL_REVIEW_PLANNER_ENABLED=false
+chk "HRPAYROLL_REVIEW_PLANNER_ENABLED=true alone is refused" 1 "$DL" HRPAYROLL_REVIEW_PLANNER_ENABLED=true; echo "$LAST" | grep -q "needs EXPLANATIONS=bedrock-mantle" && ok "...and says what it needs" || bad "message: $LAST"
+chk "HRPAYROLL_REVIEW_PLANNER_ENABLED=true with EXPLANATIONS=no is refused" 1 "$DL" EXPLANATIONS=no HRPAYROLL_REVIEW_PLANNER_ENABLED=true
+chk "HRPAYROLL_REVIEW_PLANNER_ENABLED=yes is refused" 1 "$DL" EXPLANATIONS=bedrock-mantle HRPAYROLL_REVIEW_PLANNER_ENABLED=yes
 
 echo; echo "inputs/cert/payslip tests: $PASSES passed, $FAILS failed"
 [ "$FAILS" -eq 0 ]

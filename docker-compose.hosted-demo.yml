@@ -22,6 +22,8 @@ services:
       HRPAYROLL_EXPLANATION_BEDROCK_MODEL_ID: ${HRPAYROLL_EXPLANATION_BEDROCK_MODEL_ID:-}
       HRPAYROLL_EXPLANATION_BEDROCK_API: ${HRPAYROLL_EXPLANATION_BEDROCK_API:-converse}
       HRPAYROLL_EXPLANATION_DELIVERY_MODE: ${HRPAYROLL_EXPLANATION_DELIVERY_MODE:-postgres}
+      # OPTIONAL AI Payroll Review planner. OFF unless the provision stage wrote it for HRPAYROLL_REVIEW_PLANNER_ENABLED=true, which also needs the explanations above.
+      HRPAYROLL_REVIEW_PLANNER_ENABLED: ${HRPAYROLL_REVIEW_PLANNER_ENABLED:-false}
 
 volumes:
   # The payslip PDFs live on their own encrypted EBS data volume, mounted by the host at /srv/hrp/documents, so the volume can be snapshotted

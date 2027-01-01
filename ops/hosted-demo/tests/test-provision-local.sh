@@ -123,6 +123,11 @@ echo "=== 1c. optional features requested at launch: PDF worker and Bedrock Mant
 run_case feat DOCUMENTS_WORKER=yes EXPLANATIONS=bedrock-mantle BEDROCK_REGION=eu-west-2 BEDROCK_MODEL_ID=openai.gpt-oss-20b
 yes_ "no FAIL line when the optional features are requested" '! printf "%s\n" "$REPORT" | grep -q "^FAIL"'
 yes_ "stack.env enables the PDF worker and exactly the Mantle settings (worker, Bedrock, region, model, api=mantle, delivery=postgres) and nothing else" 'f="$W/feat/E/stack.env"; grep -q "^HRPAYROLL_DOCUMENTS_WORKER_ENABLED=true\$" "$f" && grep -q "^HRPAYROLL_EXPLANATION_WORKER_ENABLED=true\$" "$f" && grep -q "^HRPAYROLL_EXPLANATION_BEDROCK_ENABLED=true\$" "$f" && grep -q "^HRPAYROLL_EXPLANATION_BEDROCK_REGION=eu-west-2\$" "$f" && grep -q "^HRPAYROLL_EXPLANATION_BEDROCK_MODEL_ID=openai.gpt-oss-20b\$" "$f" && grep -q "^HRPAYROLL_EXPLANATION_BEDROCK_API=mantle\$" "$f" && grep -q "^HRPAYROLL_EXPLANATION_DELIVERY_MODE=postgres\$" "$f" && [ "$(grep -c "^HRPAYROLL_EXPLANATION" "$f")" = 6 ] && ! grep -qiE "SQS|QUEUE|AWS_ACCESS|AWS_SECRET|API_KEY" "$f"'
+yes_ "explanations alone write no review planner setting" '! grep -q "HRPAYROLL_REVIEW" "$W/feat/E/stack.env"'
+run_case review EXPLANATIONS=bedrock-mantle BEDROCK_REGION=eu-west-2 BEDROCK_MODEL_ID=openai.gpt-oss-20b HRPAYROLL_REVIEW_PLANNER_ENABLED=true
+yes_ "both requested: stack.env turns the review planner on" '! printf "%s\n" "$REPORT" | grep -q "^FAIL" && grep -q "^HRPAYROLL_REVIEW_PLANNER_ENABLED=true\$" "$W/review/E/stack.env"'
+run_case alone HRPAYROLL_REVIEW_PLANNER_ENABLED=true
+yes_ "the planner without the explanations stops the provision stage with a FAIL line and writes no stack.env" 'printf "%s\n" "$REPORT" | grep -q "^FAIL the review planner needs" && [ ! -e "$W/alone/E/stack.env" ]'
 run_case badfeat EXPLANATIONS=bedrock-mantle "BEDROCK_REGION=not a region" BEDROCK_MODEL_ID=openai.gpt-oss-20b
 yes_ "an invalid region stops the provision stage with a FAIL line and writes no stack.env" 'printf "%s\n" "$REPORT" | grep -q "^FAIL the explanation settings are invalid" && [ ! -e "$W/badfeat/E/stack.env" ]'
 echo "=== 2. the first live run's two failures, reproduced and kept fail-closed"
