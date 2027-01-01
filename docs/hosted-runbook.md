@@ -172,6 +172,61 @@ settings, one run, then the process ends). It is not scheduled by this repositor
   `command=cleanup sessions=<n> transactions=<n> batches=<n> complete=<true|false>`; exit 0 done, 2 refused. The command writes no
   audit row (the maintenance role cannot); the counts are in the process log.
 
+## Upgrading from V28 to V29, and rolling back
+
+**Never executed against a real hosted stack.** The commands are assembled from `ops/hosted-demo/` and the Compose files. There is **no scripted
+in-place upgrade**: `host-stages.sh` has no `migrate` stage (migration is inside `provision`, which creates the role and database and cannot be re-run),
+and `40-stages.sh` does not expose `quiesce`. The demo stack is disposable; building a new one is the scripted route.
+
+Two prerequisites for an in-place upgrade are manual:
+
+- **Migration password.** `provision` generates it and deletes it. A database administrator must set a new one for `hrpayroll_migrator`, with the
+  protections of "Secret-safe logging" (including `pg_stat_statements.track_utility = off`). No script here does that.
+- **New images.** Build with `bash ops/hosted-demo/05-build-images.sh` (it overwrites its previous archives, so keep a copy or the old commit). Upload each
+  `migrate`, `backend` and `frontend` archive to `s3://<bucket>/images/<name>.tar.gz` as `10-launch.sh` does.
+
+On the host, as root (Session Manager):
+
+```bash
+dc() { docker compose -p hrpayroll-hosted -f /opt/hrp/docker-compose.hosted.yml -f /opt/hrp/docker-compose.hosted-demo.yml "$@"; }
+```
+
+1. **Back up** (from the owner's machine): `bash ops/hosted-demo/60-backup.sh <run>`. It stops the backend, snapshots, then **starts it again**, so do
+   this before stopping.
+2. **Stop the backend:** `dc --env-file /etc/hrp/stack.env stop backend` (what the `quiesce` stage runs).
+3. **Confirm it is stopped:** `dc --env-file /etc/hrp/stack.env ps -a backend` must show it exited, not running. Stop here if it does not. Also check that
+   no other backend uses this database.
+4. **Load the new images** (the line `prep` uses; do not re-run `prep`):
+   `for i in migrate backend frontend; do aws s3 cp "s3://<bucket>/images/$i.tar.gz" - --region ap-southeast-1 --only-show-errors | gunzip | docker load; done`
+5. **Migrate, Flyway only** (`flyway` skips runtime-role provisioning). Create `/run/hrp/migrate.env`, mode 600, with `HOSTED_DB_HOST`,
+   `HOSTED_DB_NAME=hrpayroll`, `HOSTED_DB_CA_DIR=/etc/hrp/dbca`, `HOSTED_MIGRATION_USER=hrpayroll_migrator` and `HOSTED_MIGRATION_PASSWORD`, then
+   `dc --env-file /run/hrp/migrate.env --profile setup run --rm migrate flyway`. It must exit 0 and end with `migrate: done`.
+6. **Verify the schema.** Create `/run/hrp/mig.env`, mode 600, with `PGHOST`, `PGPORT=5432`, `PGUSER=hrpayroll_migrator`, `PGPASSWORD`,
+   `PGDATABASE=hrpayroll`, `PGSSLMODE=verify-full`, `PGSSLROOTCERT=/dbca/ca.pem`, then:
+
+   ```bash
+   docker run --rm -i --env-file /run/hrp/mig.env -v /etc/hrp/dbca:/dbca:ro --entrypoint psql hrpayroll-hosted-migrate:local -v ON_ERROR_STOP=1 <<'SQL'
+   SELECT version, description, success FROM flyway_schema_history WHERE version IN ('28', '29') ORDER BY installed_rank;
+   SELECT indexname, indexdef FROM pg_indexes WHERE schemaname = 'public' AND tablename = 'auth_login_transaction' AND indexname = 'ix_login_tx_binder';
+   SQL
+   ```
+
+   Expect versions 28 and 29 with `success = t`, and one index row on `(binder_hash)`. Then delete both files: `rm -f /run/hrp/migrate.env /run/hrp/mig.env`.
+7. **Start** the new backend and frontend together: `bash ops/hosted-demo/40-stages.sh <run> up` from the owner's machine (a rehearsal run also needs
+   `REHEARSAL_TARGET`). It runs `up -d --no-build --wait`, then checks HTTPS. Do not use the `resume` stage: it starts the old container.
+8. **Verify healthy:** `dc --env-file /etc/hrp/stack.env ps -a` shows backend, frontend and proxy running and healthy. On failure read
+   `dc --env-file /etc/hrp/stack.env logs backend`.
+
+**Rollback** to the V28 application. V29 is only an index, so **leave the schema and `flyway_schema_history` as they are**; do not drop the index or
+restore a snapshot for this.
+
+1. Repeat steps 2 and 3.
+2. Put back the previous `backend` **and** `frontend` archives (or rebuild them from the previous commit) and load them as in step 4. Roll both back
+   together: a V28 backend ignores `X-Expected-Attempt` and sends no `signed-out` problem type, which the new frontend relies on.
+3. Repeat steps 7 and 8. Do not run `migrate`.
+
+A rollback past V28 is different: see **Rollback** under "Cookies after a session or sign-in ends".
+
 ## Tested behavior and pending deployment work
 
 | Area | Status |
@@ -238,9 +293,14 @@ the attempt marker of that sign-in.
 - **Deployment.** Stop the old application first, and keep it stopped until the new one is up. On the demo host run the `quiesce` stage of
   `ops/hosted-demo/host-stages.sh`, which runs `docker compose -p hrpayroll-hosted -f /opt/hrp/docker-compose.hosted.yml
   -f /opt/hrp/docker-compose.hosted-demo.yml --env-file /etc/hrp/stack.env stop backend`; elsewhere stop the `backend` service of your stack. Nothing
-  enforces this: a backend left running can create sessions after V28 revokes them. Then apply V28 and start the new backend and frontend together.
+  enforces this: a backend left running can create sessions after V28 revokes them. Then apply V28 and start the new backend and frontend together. Full steps: [Upgrading from V28 to V29](#upgrading-from-v28-to-v29-and-rolling-back).
 - **V28** revokes every unrevoked session (reason `OPERATOR`), with **no audit events**, so everyone signs in once. Pending sign-in rows are kept,
-  but one started on the old version cannot sign the user in. The backend refuses to start on an older schema (`HOSTED_SCHEMA_OUTDATED`).
+  but one started on the old version cannot sign the user in. The backend refuses to start on a schema without V28's column (`HOSTED_SCHEMA_OUTDATED`).
+- **V28 audit gap.** V28 changed those session rows and wrote nothing to the audit trail: there is no audit record of which sessions it revoked, or
+  that it revoked them. **Do not reconstruct or infer those events** from `auth_session` rows with `revoked_reason = 'OPERATOR'`: the reason does not
+  identify the migration, so such a row is not evidence that V28 revoked it. V29 adds no audit rows. Cleanup also deletes revoked sessions after 24 hours.
+- **V29** (`V29__login_transaction_binder_index.sql`) adds one index, `ix_login_tx_binder` on `auth_login_transaction (binder_hash)`. No data, column,
+  grant or session changes. The startup check does **not** look for it, so verify it as below.
 - **Rollback.** Redeploy the old code; the column stays and is ignored. Sessions from before the upgrade stay revoked, sessions made by the new
   code do not resolve, and a sign-in cancelled before the rollback stays unusable. Sessions created while rolled back survive a later roll-forward,
   because V28 does not run again: revoke all sessions before rolling back a second time.
@@ -261,12 +321,43 @@ sign-in that completes afterwards is **refused in this browser**. The server has
 
 **What this does not cover**
 
-- **A Sign out that never reaches the server** changes nothing: the app says it could not be confirmed, and an older sign-in still in flight can
-  still complete.
+- **A Sign out that never reaches the server** ends nothing on the server. See "Sign out that cannot be confirmed" below.
 - **A very late sign-in start**, or two started at once, can replace the secret and sign the newer session out. It never switches accounts. The
   unreachable session ends by the inactivity timeout.
 - **A very late email re-authentication start** can replace a newer sign-in's binder, so that sign-in fails and the browser stays signed out.
 - **A copied secret** cannot authenticate, but with a forged `Origin` header it can sign that browser's session out.
+
+### Sign out that cannot be confirmed
+
+App sign-out is **confirmed** only by a 200, or by a 401 of type `urn:hrpayroll:problem:signed-out`. A network error, a time limit, a 5xx, a 403 or any
+other 401 is **unconfirmed**. (409 `account-changed` still shows the "different account" screen.)
+
+- Payroll pages are removed and the app shows "Sign-out could not be confirmed. Your session may still be active." with **Try sign-out again**.
+  Nothing retries by itself or is queued.
+- Under the browser's Web Lock `hrp-attempt` (which **Sign in** also takes), the tab replaces the attempt marker if the cookie still holds the marker its
+  session was restored under; otherwise it writes nothing. A newer sign-in is left alone.
+- The warning survives a reload through one `localStorage` entry that holds marker values only (no credential, no payroll data). While the recorded marker
+  is current the app does not restore pages. Other open tabs hide their data. A confirmed sign-out, or a session restored under a different marker, clears it.
+- A retry sends nothing if a newer sign-in was started in this browser. Otherwise it sends `POST /api/auth/logout` with `X-Expected-Attempt`; the server
+  answers 409 `urn:hrpayroll:problem:attempt-changed`, changing nothing, if that differs from the marker cookie in the same request. A 401 from
+  `/api/auth/me` is never taken as signed out: the POST is still sent.
+- The provider logout follows only a confirmed app sign-out. A failure there is reported as a provider failure.
+- While a sign-out is unconfirmed, no email re-verification is started: it would be a new sign-in under the same marker, which a late failure could not
+  tell apart. One started before **Sign out** was clicked is older, and the sign-out is meant to end it.
+- The first **Sign out** from a tab left open across a later sign-in of the same account still signs the browser out, as before. If it fails, it changes
+  neither the marker nor the later sign-in, and its retry sends nothing.
+
+Limits:
+
+- **This is not sign-out until confirmed.** The server session stays live until a sign-out reaches the server or it reaches its inactivity or 8-hour
+  limit. On a shared computer, do not leave until sign-out is confirmed.
+- **No new sign-in from the app while unconfirmed.** A tab opened or reloaded shows the warning without a **Sign in** button, for anyone using this
+  browser, until a retry is confirmed or a newer sign-in is started by other means. If the server cannot be reached, the warning stays.
+- The marker change is a browser-side refusal, not revocation; as described above, the marker is not secret and restoring its old value undoes it.
+- **No Web Locks:** the marker is not replaced, so the older session or an older sign-in in flight can still become usable in this browser.
+- **Blocked cookie writes:** the old marker stays, with the same effect.
+- **Blocked or cleared storage:** the warning may not survive a reload or reach other tabs. Nothing then stops an email re-verification in
+  another tab, and a later **Try sign-out again** would end that new session too.
 
 ### Sign-in and sign-out at the provider
 
@@ -277,7 +368,10 @@ The provider keeps its own sign-in session (documented by AWS as one hour for Co
   made within the skew allowance before the transaction would pass that check, so `prompt=login` is the control inside that window.
 - **The server and provider clocks must agree.** If the application's clock is ahead of the provider's by more than the allowed skew, every sign-in is refused.
 - **prompt=login needs Cognito managed login.** The classic hosted UI does not honour it. `ops/hosted-demo/20-cognito.sh` creates a managed login (version 2) domain.
-- **Sign out that gets 401** (expiry, revocation, or an earlier sign-out whose reply was lost) continues to the provider's logout page.
+- A 401 of type `urn:hrpayroll:problem:nothing-to-end` means the request named no sign-in (the start secret is gone): no retry is offered, only a new
+  sign-in and the provider sign-out.
+- **Sign out that gets 401** continues to the provider's logout page only when the problem type is `urn:hrpayroll:problem:signed-out`, which the server
+  sends when the start secret was presented and the sign-in was cancelled or revoked. Any other 401 is unconfirmed (see "Sign out that cannot be confirmed").
 - **Every hosted sign-in screen offers "Sign out of the sign-in service"**, for a session that ended before anyone clicked Sign out.
 - Both use `GET /api/auth/hosted/provider-logout`. It returns only the configured logout URL, takes no destination from the caller, answers 409 while the
   browser still has a live application session, and never counts as activity.

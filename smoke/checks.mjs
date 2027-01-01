@@ -25,7 +25,8 @@ const LIVE_TYPE = 'urn:hrpayroll:problem:session-live';
 const LOOKUP = '/api/auth/hosted/provider-logout';
 const PROVIDER_COOKIE = 'stub_provider_session';                          // HostedRehearsalStub.ProviderSessions.COOKIE
 const SERVICE_BUTTON = 'Sign out of the sign-in service';
-const UNCONFIRMED = 'Sign-out could not be confirmed. Please try again.';
+const UNCONFIRMED = 'Sign-out could not be confirmed. Your session may still be active.';
+const RETRY_SIGN_OUT = 'Try sign-out again';
 const LOOKUP_FAILED = 'Sign-out of the sign-in service could not be started. Please try again.';
 const STILL_SIGNED_IN = 'You are still signed in to Payroll Insight here. To sign out, use Sign out in the account menu.';
 
@@ -810,14 +811,16 @@ export async function runChecks({ browserPath, control, app, idp, launchArgs = [
       await signOut(page);
       await alertWith(page, UNCONFIRMED).waitFor({ timeout: 20000 });
       expect(lostStatus === 200, `server answered ${lostStatus}`);
-      expect(sameSession(await theSession(context), held) && await providerCookie(context), 'browser cookies untouched, as after a truly lost response');
+      expect(sameSession(await theSession(context), held) && await providerCookie(context), 'session cookies untouched, as after a truly lost response');
+      expect(!(await nav(page).isVisible()), 'no page of the application is shown');
+      const again = page.getByRole('button', { name: RETRY_SIGN_OUT });
       const retry = page.waitForEvent('requestfailed', (r) => new URL(r.url()).pathname === '/api/auth/logout');
-      await signOut(page);
+      await again.click();
       await retry;
       await alertWith(page, UNCONFIRMED).waitFor({ timeout: 20000 });
-      expect(await nav(page).isVisible() && s.seen.logouts.length === 0 && lookups(s.seen).length === 0, 'still on the app; provider not visited');
+      expect(!(await nav(page).isVisible()) && s.seen.logouts.length === 0 && lookups(s.seen).length === 0, 'still unconfirmed; provider not visited');
       await page.route(`${APP}${LOOKUP}`, (route) => route.fulfill({ status: 500, contentType: 'application/problem+json', body: '{"title":"Error","status":500}' }));
-      await signOut(page);                                                    // reaches the server: 401, then the lookup fails
+      await again.click();                                                    // reaches the server: 401 signed-out, then the lookup fails
       await alertWith(page, LOOKUP_FAILED).waitFor({ timeout: 20000 });
       expect(s.seen.logouts.length === 0 && await providerCookie(context), 'provider not visited');
       await page.unroute(`${APP}${LOOKUP}`);

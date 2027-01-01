@@ -69,6 +69,10 @@ All 28 passed locally on 2026-12-31 (disposable PostgreSQL, the provider stub, h
 disabled in a throwaway copy, checks 11, 12, 16, 22, 23 and 24 failed; with cancellation of pending sign-ins disabled, checks 14 and 15 failed. Those
 two runs predate the marker (26 checks then). The recorded runs below are older and cover checks 1 to 12.
 
+**Also changed since the 2026-12-31 run:** Sign out now counts as done only on a 200 or a `signed-out` 401, an unconfirmed one shows a warning with a manual
+retry, and the provider logout follows only a confirmed one (see [hosted-runbook.md](hosted-runbook.md#sign-out-that-cannot-be-confirmed)). That run does not
+cover this behaviour, and the descriptions of checks 23 and 24 above are from before it.
+
 Behaviour changed after those runs: the backend no longer deletes cookies on sign-out, stale-session rejection or callback responses (see [hosted-runbook.md](hosted-runbook.md#cookies-after-a-session-or-sign-in-ends)). Where an earlier run expected a cleared cookie (checks 3 and 11), its result describes the behaviour of that time.
 
 ## First-Officer provisioning sequence
