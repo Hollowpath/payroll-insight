@@ -129,14 +129,33 @@ class PayrollReviewPlannerIT extends PayrollReviewTestBase {
     }
 
     @Test
+    void followUpsNeverRepeatEachOtherOrTheQuestionJustAsked() throws Exception {
+        rehearsal();
+        stub.reply = "{\"intent\":\"NET_CHANGE_CAUSE\",\"checks\":[],\"next\":[\"PREVIOUS_MONTH\",\"EVIDENCE\"]}";
+        JsonNode a = ask("2026-02", "Why did net payroll change compared with the previous month?");
+        assertThat(followUps(a)).containsExactly("Show the evidence.", "Who contributed most to this change?", "Why did deductions change?");
+        assertThat(a.get("modeLabel").asText()).contains("suggestions, then the application's built-in ones");
+
+        stub.reply = "{\"intent\":\"SHOW_EVIDENCE\",\"checks\":[],\"next\":[\"EVIDENCE\"]}";
+        assertThat(followUps(ask("2026-02", "Show the evidence."))).doesNotContain("Show the evidence.").isNotEmpty();
+    }
+
+    private static List<String> followUps(JsonNode answer) {
+        List<String> out = new ArrayList<>();
+        answer.get("followUps").forEach(f -> out.add(f.get("question").asText()));
+        return out;
+    }
+
+    @Test
     void aPlanOrdersTheChecksAndSuggestionsButCannotChangeOrHideFigures() throws Exception {
         rehearsal();
         JsonNode a = ask("2026-02", "Who contributed most to this change?");
         assertThat(a.get("mode").asText()).isEqualTo("AI_PLANNED");
         assertThat(a.get("modeLabel").asText()).contains("chose which checks");
         assertThat(ids(a).get(0)).isEqualTo("overtime-EMP-0002");
-        assertThat(a.at("/followUps")).hasSize(1);
+        // The model's suggestion leads, the built-in ones follow.
         assertThat(a.at("/followUps/0/question").asText()).isEqualTo("What about leave?");
+        assertThat(followUps(a)).contains("Show the evidence.").doesNotHaveDuplicates();
         // The plan omitted deductions and the reconciliation checks: they are reported anyway.
         assertThat(ids(a)).contains("net-change", "composition", "deductions-EMP-0001", "pcb-EMP-0001", "limits");
         assertThat(row(a, "net").get("change").asText()).isEqualTo("+338.43");
