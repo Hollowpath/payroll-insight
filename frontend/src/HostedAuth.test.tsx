@@ -1064,14 +1064,23 @@ describe('a sign-out the server has not confirmed', () => {
     expect([count(calls, 'GET /api/auth/me'), count(calls, LOGOUT)]).toEqual([0, 0]);
   });
 
-  it('sends nothing from a reloaded warning whose marker is unchanged, however new the session under it, until the app is reopened', async () => {
+  // Two ways the marker stays: no lock, so nothing is tried; or the new value is recorded and the cookie write then fails.
+  it.each([
+    ['the lock was refused', () => { vi.spyOn(navigator.locks, 'request').mockRejectedValue(new DOMException('refused', 'SecurityError')); }],
+    ['the cookie write failed', () => { vi.spyOn(Document.prototype, 'cookie', 'set').mockImplementation(() => {}); }],
+  ])('sends nothing from a reloaded warning when %s, however new the session under the marker, until the app is reopened', async (_name, keepMarker) => {
     mockApi({ ...base, [LOGOUT]: lost });
-    vi.spyOn(navigator.locks, 'request').mockRejectedValue(new DOMException('refused', 'SecurityError'));      // keeps the marker
     const marker = currentAttempt();
     const user = open('/employees');
+    await screen.findByRole('heading', { level: 1, name: 'Employees' });
+    keepMarker();
     await signOut(user);
     await warning();
-    expect(stored()).toEqual({ from: marker, to: marker });
+    expect(currentAttempt()).toBe(marker);
+    const left = stored();
+    expect(left?.from).toBe(marker);
+    vi.restoreAllMocks();
+    go = vi.spyOn(browser, 'go').mockImplementation(() => {});
     cleanup();
     setHostedMode(false);
     // A newer session under the same marker, with its own token.
@@ -1084,7 +1093,7 @@ describe('a sign-out the server has not confirmed', () => {
     expect(screen.queryByRole('button', { name: RETRY })).not.toBeInTheDocument();
     expect(screen.queryByRole('navigation', { name: 'Main' })).not.toBeInTheDocument();
     expect([count(calls, 'GET /api/auth/me'), count(calls, LOGOUT)]).toEqual([0, 0]);
-    expect(stored()).toEqual({ from: marker, to: marker });      // nothing is given up until the person asks
+    expect(stored()).toEqual(left);                               // nothing is given up until the person asks
     await reloaded.click(screen.getByRole('button', { name: 'Reopen the app' }));
     expect(reload).toHaveBeenCalledOnce();
 

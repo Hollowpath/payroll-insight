@@ -144,7 +144,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
    */
   const showUnconfirmed = useCallback((record: Unconfirmed) => {
     unconfirmed.current = record;
-    const tokenless = csrfToken() === null && record.from === record.to;
+    // Asked of the cookie, not the record: the record is written first, so it names a new marker even when writing the cookie then failed.
+    const tokenless = csrfToken() === null && currentAttempt() === record.from;
     setSignOutProblem({ state: record.stale || tokenless ? 'stale' : 'unconfirmed', remembered: true });
   }, []);
 
@@ -581,16 +582,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const retrySignOut = useCallback(() => {
     const record = unconfirmed.current;
     if (!record || retrying.current || pendingLogout.current) return;
+    const marker = currentAttempt();
     const kept = readUnconfirmed();
     // Another tab's sign-out was refused for its token; or this page would have to fetch a token that may be for a newer session: the
     // marker was never replaced, or the warning that kept a re-verification from starting is gone.
-    const unguarded = csrfToken() === null && (record.from === record.to || (signOutProblem?.remembered === true && kept?.from !== record.from));
+    const unguarded = csrfToken() === null && (marker === record.from || (signOutProblem?.remembered === true && kept?.from !== record.from));
     if (unguarded || (kept?.stale && kept.from === record.from)) {
       unconfirmed.current = null;
       setSignOutProblem({ state: 'stale', remembered: true });
       return;
     }
-    const marker = currentAttempt();
     // Without a marker of its own this sign-out cannot be told from a later one, unless the browser never had one to give.
     if (marker !== null ? !concerns(record, marker) : record.from !== null) {
       setSignOutProblem((p) => p && { ...p, state: 'superseded' });
