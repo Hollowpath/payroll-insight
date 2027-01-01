@@ -64,22 +64,32 @@ import { ApiError, background, idempotent, json, request, requestBlob, setAccess
 export { ApiError, setAccessToken, setUnauthorizedHandler };
 export type { Downloaded } from './http';
 
+function expectAttempt(init: RequestInit, marker?: string | null): RequestInit {
+  if (!marker) return init;
+  const headers = new Headers(init.headers);
+  headers.set('X-Expected-Attempt', marker);
+  return { ...init, headers };
+}
+
 export const api = {
   /** The backend's own statement of how users sign in; the SPA never infers it. */
   authMode: () => request<{ mode: string }>('/auth/mode'),
   /** Hosted mode: the signed-in user for the session cookie (401 when there is none). */
-  sessionMe: () => request<Me>('/auth/me'),
+  sessionMe: (signal?: AbortSignal) => request<Me>('/auth/me', { signal }),
   /** Hosted mode: CSRF-protected; resolves with the provider logout URL only after the session was revoked. */
   /** When this session ends (idle and absolute). Never counts as activity. */
   sessionTiming: () => request<SessionTiming>('/auth/session', background()),
   /** "Stay signed in": an explicit sign of activity. It cannot extend the absolute end. */
   sessionActivity: () => request<SessionTiming>('/auth/activity', { method: 'POST' }),
-  hostedLogout: (signal?: AbortSignal) => request<{ logoutUrl?: string }>('/auth/logout', { method: 'POST', signal }),
+  /** `expectedAttempt`, on a repeated sign-out: the server changes nothing if the browser's marker is no longer that one. */
+  hostedLogout: (signal?: AbortSignal, expectedAttempt?: string | null) =>
+    request<{ logoutUrl?: string }>('/auth/logout', expectAttempt({ method: 'POST', signal }, expectedAttempt)),
   /**
    * Hosted mode, without an app session: the server-configured provider logout URL. Read-only and never counts as activity; 409 while an
    * app session is live. It takes no input, so no destination can come from the browser.
    */
-  providerLogout: () => request<{ logoutUrl?: string }>('/auth/hosted/provider-logout', background()),
+  providerLogout: (expectedAttempt?: string | null) =>
+    request<{ logoutUrl?: string }>('/auth/hosted/provider-logout', expectAttempt(background(), expectedAttempt)),
   login: (email: string, password: string) =>
     request<LoginResponse>('/auth/login', { method: 'POST', ...json({ email, password }) }),
   me: () => request<Me>('/me'),

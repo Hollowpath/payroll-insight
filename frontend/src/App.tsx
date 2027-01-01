@@ -9,7 +9,7 @@ import { EmployeeDetailPage } from './pages/EmployeeDetailPage';
 import { EmployeeCreatePage, EmployeeEditPage } from './pages/EmployeeFormPage';
 import { EmployeeListPage } from './pages/EmployeeListPage';
 import { LoginPage } from './pages/LoginPage';
-import { AccountChanged, AuthLoading, AuthUnavailable, SignInRefused } from './pages/SignInScreens';
+import { AccountChanged, AuthLoading, AuthUnavailable, SignInRefused, SignOutUnconfirmed } from './pages/SignInScreens';
 import { ProfilePage } from './pages/ProfilePage';
 import { AccountEmailPage } from './pages/EmailChange';
 import { AllocationsPage } from './pages/AllocationsPage';
@@ -255,8 +255,10 @@ function Landing() {
 }
 
 export function App() {
-  // Ahead of every route: nothing belonging to the earlier account stays mounted.
-  if (useAuth().accountChanged) return <AccountChanged />;
+  const { accountChanged, signOutProblem } = useAuth();
+  // Ahead of every route: nothing belonging to the earlier account stays mounted, and no page while a sign-out is not confirmed.
+  if (accountChanged) return <AccountChanged />;
+  if (signOutProblem) return <SignOutUnconfirmed />;
   return (
     <Suspense fallback={<Loading label="Loading the page…" />}>
     <Routes>

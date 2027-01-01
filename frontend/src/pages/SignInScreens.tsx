@@ -58,6 +58,38 @@ export function ProviderSignOut() {
 }
 
 /**
+ * Hosted mode: a sign-out the server has not confirmed. No payroll page is shown, and nothing here claims the person is signed out.
+ */
+export function SignOutUnconfirmed() {
+  const { signOutProblem, retrySignOut, startHostedSignIn, notice } = useAuth();
+  if (!signOutProblem) return null;
+  const { state, remembered } = signOutProblem;
+  return (
+    <AuthFrame>
+      <h1>Sign-out not confirmed</h1>
+      <p role="alert" className="state state-error">Sign-out could not be confirmed. Your session may still be active.</p>
+      {(state === 'unconfirmed' || state === 'retrying') && (
+        <>
+          <p className="state">Check your connection, then try again. On a shared computer, do not leave until this succeeds.</p>
+          {/* aria-disabled, not disabled: a disabled button loses focus. */}
+          <button type="button" className="button primary" onClick={state === 'retrying' ? undefined : retrySignOut} aria-disabled={state === 'retrying'}>
+            {state === 'retrying' ? 'Trying to sign out…' : 'Try sign-out again'}
+          </button>
+        </>
+      )}
+      {state === 'superseded' && <p className="state">A newer sign-in was started in this browser, so nothing more is sent for the earlier one.</p>}
+      {state === 'unendable' && <p className="state">This browser no longer holds what is needed to end that session. An unused session ends by itself after 30 minutes.</p>}
+      {!remembered && <p className="state">This browser did not keep this warning, so a reload will not show it.</p>}
+      {notice && <p role="status" className="state">{notice}</p>}
+      {(state === 'superseded' || state === 'unendable') && (
+        <button type="button" className="button primary" onClick={startHostedSignIn}>Sign in</button>
+      )}
+      {state === 'unendable' && <ProviderSignOut />}
+    </AuthFrame>
+  );
+}
+
+/**
  * The generic outcome pages the backend redirects to. They say nothing about the account (no subject, no reason) and never start
  * a sign-in by themselves: the user must choose to try again, so a refused account cannot loop through the provider.
  */

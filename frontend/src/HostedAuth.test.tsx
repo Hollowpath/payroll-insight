@@ -1,5 +1,5 @@
 import { RESET_SIGN_IN_HELP } from './passwordResetText';
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -7,12 +7,19 @@ import { App } from './App';
 import { AuthProvider } from './auth';
 import { csrfToken, isCsrfRefusal, pinAccount, request, setAccessToken, setHostedMode } from './http';
 import { browser } from './navigation';
+import { currentAttempt, newAttempt } from './attempt';
+import { logoutTiming } from './auth';
+import { SIGN_OUT_KEY } from './signout';
 import { admin, count, mockApi, officer, only, type Call, type Handler } from './test-harness';
 
 const hostedMode: Handler = () => ({ status: 200, body: { mode: 'hosted' } });
 const meAs = (user: object): Handler => () => ({ status: 200, body: { ...user, csrfToken: 'csrf-one' } });
 const unauthenticated: Handler = () => ({ status: 401, body: { title: 'Unauthorized', detail: 'Sign in required.' } });
 const csrfRefusal: Handler = () => ({ status: 403, body: { type: 'urn:hrpayroll:problem:csrf-refused', title: 'Forbidden', detail: 'Any wording at all.' } });
+/** The 401 that says the server did end this browser's sign-in. */
+const endedByServer: Handler = () => ({ status: 401, body: { type: 'urn:hrpayroll:problem:signed-out', title: 'Unauthorized', detail: 'Sign in required.' } });
+const UNCONFIRMED = 'Sign-out could not be confirmed. Your session may still be active.';
+const RETRY = 'Try sign-out again';
 const LOGOUT_URL = 'https://idp.example.invalid/logout?client_id=synthetic&logout_uri=https%3A%2F%2Fapp.example.invalid%2Fsignin';
 
 let go: ReturnType<typeof vi.spyOn>;
@@ -31,7 +38,28 @@ function open(path: string) {
 const noAuthMaterial = (calls: Call[]) => calls.every((c) => !c.headers.has('Authorization'));
 const storageEmpty = () => expect([localStorage.length, sessionStorage.length]).toEqual([0, 0]);
 
+function gate() {
+  let release: () => void = () => {};
+  const opened = new Promise<void>((resolve) => { release = resolve; });
+  return { opened, release };
+}
+
+/** Holds a mocked answer until the test releases it. */
+const delayed = (opened: Promise<void>, answer: Handler): Handler => async (init) => {
+  await opened;
+  return answer(init);
+};
+
+/** Opens the gate and lets everything that follows from the answer run. */
+async function deliver(release: () => void) {
+  await act(async () => {
+    release();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+}
+
 beforeEach(() => {
+  newAttempt();      // a browser that is signed in always holds the marker its Sign in click wrote
   go = vi.spyOn(browser, 'go').mockImplementation(() => {});
 });
 afterEach(() => {
@@ -238,13 +266,13 @@ describe('CSRF header', () => {
     expect([csrf, role, expired, origin, lookalike].map(isCsrfRefusal)).toEqual([true, false, false, false, false]);
   });
 
-  it('keeps the user signed in after a CSRF refusal', async () => {
+  it('does not call a sign-out done after a CSRF refusal, or claim the session ended', async () => {
     mockApi({ 'GET /api/auth/mode': hostedMode, 'GET /api/auth/me': meAs(admin), 'POST /api/auth/logout': csrfRefusal });
     const user = open('/employees');
     await user.click(await screen.findByRole('button', { name: /account menu/ }));
     await user.click(await screen.findByRole('button', { name: 'Sign out' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('Sign-out could not be confirmed. Please try again.');
-    expect(screen.getByRole('navigation', { name: 'Main' })).toBeInTheDocument();
+    expect(await screen.findByRole('alert')).toHaveTextContent(UNCONFIRMED);
+    expect(screen.queryByRole('navigation', { name: 'Main' })).not.toBeInTheDocument();
     expect(screen.queryByText('Your session has ended. Please sign in again.')).not.toBeInTheDocument();
   });
 });
@@ -271,7 +299,7 @@ describe('hosted logout', () => {
     storageEmpty();
   });
 
-  it('shows a retryable error on failure, stays signed in, and navigates nowhere', async () => {
+  it('hides the application on failure, offers a manual retry, and navigates nowhere', async () => {
     let healthy = false;
     mockApi({
       'GET /api/auth/mode': hostedMode,
@@ -282,13 +310,12 @@ describe('hosted logout', () => {
     const user = open('/employees');
     await user.click(await screen.findByRole('button', { name: /account menu/ }));
     await user.click(await screen.findByRole('button', { name: 'Sign out' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('Sign-out could not be confirmed. Please try again.');
-    // In the sticky header, so it stays in view on a scrolled page and is not covered by the narrow-screen menu.
-    expect(screen.getByRole('banner')).toContainElement(screen.getByRole('alert'));
-    expect(screen.getByRole('navigation', { name: 'Main' })).toBeInTheDocument();
+    expect(await screen.findByRole('alert')).toHaveTextContent(UNCONFIRMED);
+    expect(screen.queryByRole('navigation', { name: 'Main' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Employees' })).not.toBeInTheDocument();
     expect(go).not.toHaveBeenCalled();
-    healthy = true;                                                                               // the menu stays open after a failed sign-out
-    await user.click(screen.getByRole('button', { name: 'Sign out' }));
+    healthy = true;
+    await user.click(screen.getByRole('button', { name: RETRY }));
     await waitFor(() => expect(go).toHaveBeenCalledExactlyOnceWith(LOGOUT_URL));
     expect(screen.queryByText(/could not be confirmed/i)).not.toBeInTheDocument();
   });
@@ -306,11 +333,11 @@ describe('hosted logout', () => {
     const user = open('/employees');
     await user.click(await screen.findByRole('button', { name: /account menu/ }));
     await user.click(await screen.findByRole('button', { name: 'Sign out' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('Sign-out could not be confirmed. Please try again.');
+    expect(await screen.findByRole('alert')).toHaveTextContent(UNCONFIRMED);
     expect(screen.queryByText(/still signed in/i)).not.toBeInTheDocument();
     expect(go).not.toHaveBeenCalled();
     lost = false;
-    await user.click(screen.getByRole('button', { name: 'Sign out' }));
+    await user.click(screen.getByRole('button', { name: RETRY }));
     await waitFor(() => expect(go).toHaveBeenCalledExactlyOnceWith(LOGOUT_URL));
     expect(only(calls, 'POST /api/auth/logout').map((c) => c.headers.get('X-XSRF-TOKEN'))).toEqual(['csrf-one', 'csrf-one']);
     expect(screen.queryByText(/could not be confirmed/i)).not.toBeInTheDocument();
@@ -346,7 +373,7 @@ describe('hosted provider sign-out', () => {
   it('continues to the provider when an explicit Sign out finds the session already over', async () => {
     const calls = mockApi({
       'GET /api/auth/mode': hostedMode, 'GET /api/auth/me': meAs(admin),
-      'POST /api/auth/logout': unauthenticated, [PROVIDER]: available,
+      'POST /api/auth/logout': endedByServer, [PROVIDER]: available,
     });
     const user = open('/employees');
     await clickSignOut(user);
@@ -365,17 +392,17 @@ describe('hosted provider sign-out', () => {
       'GET /api/auth/mode': hostedMode, 'GET /api/auth/me': meAs(admin),
       'POST /api/auth/logout': () => {
         if (lost) throw new TypeError('Failed to fetch');
-        return { status: 401, body: { title: 'Unauthorized', detail: 'Sign in required.' } };
+        return endedByServer();
       },
       [PROVIDER]: available,
     });
     const user = open('/employees');
     await clickSignOut(user);
-    expect(await screen.findByRole('alert')).toHaveTextContent('Sign-out could not be confirmed. Please try again.');
+    expect(await screen.findByRole('alert')).toHaveTextContent(UNCONFIRMED);
     expect(count(calls, PROVIDER)).toBe(0);
     expect(go).not.toHaveBeenCalled();
     lost = false;
-    await user.click(screen.getByRole('button', { name: 'Sign out' }));
+    await user.click(screen.getByRole('button', { name: RETRY }));
     await waitFor(() => expect(go).toHaveBeenCalledExactlyOnceWith(LOGOUT_URL));
   });
 
@@ -450,7 +477,7 @@ describe('hosted provider sign-out', () => {
 
   it('shows the same failure when the lookup after an explicit Sign out fails', async () => {
     mockApi({
-      'GET /api/auth/mode': hostedMode, 'GET /api/auth/me': meAs(admin), 'POST /api/auth/logout': unauthenticated,
+      'GET /api/auth/mode': hostedMode, 'GET /api/auth/me': meAs(admin), 'POST /api/auth/logout': endedByServer,
       [PROVIDER]: () => ({ status: 500, body: { title: 'Error', detail: 'boom' } }),
     });
     const user = open('/employees');
@@ -490,25 +517,6 @@ describe('hosted provider sign-out', () => {
   // The person's latest action wins: an answer that arrives after they chose something else changes nothing.
   const SIGN_IN = signInUrl();
 
-  function gate() {
-    let release: () => void = () => {};
-    const opened = new Promise<void>((resolve) => { release = resolve; });
-    return { opened, release };
-  }
-
-  /** Holds a mocked answer until the test releases it. */
-  const delayed = (opened: Promise<void>, answer: Handler): Handler => async (init) => {
-    await opened;
-    return answer(init);
-  };
-
-  /** Opens the gate and lets everything that follows from the answer run. */
-  async function deliver(release: () => void) {
-    await act(async () => {
-      release();
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    });
-  }
 
   const lateOutcomes: [string, Handler][] = [
     ['a logout URL', available],
@@ -588,7 +596,7 @@ describe('hosted provider sign-out', () => {
     const held = gate();
     mockApi({
       'GET /api/auth/mode': hostedMode, 'GET /api/auth/me': meAs(admin),
-      'POST /api/auth/logout': unauthenticated, [PROVIDER]: delayed(held.opened, available),
+      'POST /api/auth/logout': endedByServer, [PROVIDER]: delayed(held.opened, available),
     });
     const user = open('/employees');
     await clickSignOut(user);
@@ -661,6 +669,7 @@ describe('hosted provider sign-out', () => {
       await clickSignOut(user);
       await deliver(poll.release);
       elsewhere = true;
+      newAttempt();      // signing in elsewhere always writes a new marker first
       await user.click(screen.getByRole('button', { name: SERVICE_BUTTON }));
       // The restore redirects from the sign-in screen to the home page, and a change of page closes the account menu.
       await screen.findByRole('heading', { level: 1, name: 'Employees' });
@@ -791,5 +800,251 @@ describe('sign-in outcome screens', () => {
     open('/signin/not-authorized');
     expect(await screen.findByRole('link', { name: 'Back to sign in' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Sign in again' })).not.toBeInTheDocument();
+  });
+});
+
+describe('a sign-out the server has not confirmed', () => {
+  const LOGOUT = 'POST /api/auth/logout';
+  const PROVIDER = 'GET /api/auth/hosted/provider-logout';
+  const available: Handler = () => ({ status: 200, body: { logoutUrl: LOGOUT_URL } });
+  const lost: Handler = () => { throw new TypeError('Failed to fetch'); };
+  const base = { 'GET /api/auth/mode': hostedMode, 'GET /api/auth/me': meAs(admin) };
+  const stored = () => JSON.parse(localStorage.getItem(SIGN_OUT_KEY) ?? 'null') as { from: string; to: string } | null;
+
+  beforeEach(() => {
+    // jsdom has no Web Locks: this one grants at once, which is what a lock nobody else holds does.
+    Object.defineProperty(navigator, 'locks', { configurable: true, value: { request: async (_name: string, work: () => void) => work() } });
+  });
+  afterEach(() => {
+    Reflect.deleteProperty(navigator, 'locks');
+    logoutTiming.timeoutMs = 15_000;
+    vi.restoreAllMocks();
+  });
+
+  async function signOut(user: ReturnType<typeof userEvent.setup>) {
+    await user.click(await screen.findByRole('button', { name: /account menu/ }));
+    await user.click(await screen.findByRole('button', { name: 'Sign out' }));
+  }
+  const warning = async () => expect(await screen.findByRole('alert')).toHaveTextContent(UNCONFIRMED);
+
+  it('changes the marker after the failure and remembers nothing but the two markers', async () => {
+    mockApi({ ...base, [LOGOUT]: lost });
+    const before = currentAttempt();
+    const user = open('/employees');
+    await signOut(user);
+    await warning();
+    await waitFor(() => expect(currentAttempt()).not.toBe(before));
+    expect(stored()).toEqual({ from: before, to: currentAttempt() });
+    expect([localStorage.length, sessionStorage.length]).toEqual([1, 0]);
+    expect(screen.queryByRole('navigation', { name: 'Main' })).not.toBeInTheDocument();
+  });
+
+  it('keeps the warning after a reload without asking who is signed in, and a retry really sends the POST', async () => {
+    mockApi({ ...base, [LOGOUT]: lost });
+    const user = open('/employees');
+    await signOut(user);
+    await warning();
+    cleanup();
+    setHostedMode(false);
+    // The changed marker makes the session check answer 401 although the server may still hold the session.
+    const calls = mockApi({ ...base, 'GET /api/auth/me': unauthenticated, [LOGOUT]: endedByServer, [PROVIDER]: available });
+    const reloaded = open('/employees');
+    await warning();
+    expect(count(calls, 'GET /api/auth/me')).toBe(0);
+    await reloaded.click(screen.getByRole('button', { name: RETRY }));
+    await waitFor(() => expect(go).toHaveBeenCalledExactlyOnceWith(LOGOUT_URL));
+    const sent = only(calls, LOGOUT);
+    expect(sent).toHaveLength(1);
+    expect(sent[0].headers.get('X-Expected-Attempt')).toBe(currentAttempt());
+    expect(stored()).toBeNull();
+  });
+
+  it('does not take a 401 that ended nothing for a sign-out', async () => {
+    const nothingToEnd: Handler = () => ({ status: 401, body: { type: 'urn:hrpayroll:problem:nothing-to-end', title: 'Unauthorized', detail: 'Sign in required.' } });
+    mockApi({ ...base, [LOGOUT]: nothingToEnd, [PROVIDER]: available });
+    const user = open('/employees');
+    await signOut(user);
+    await warning();
+    expect(screen.getByText(/no longer holds what is needed/)).toBeInTheDocument();
+    expect(go).not.toHaveBeenCalled();
+    expect(stored()).not.toBeNull();
+  });
+
+  it('keeps the retry after a 401 that is not one of the application\'s answers', async () => {
+    mockApi({ ...base, [LOGOUT]: unauthenticated, [PROVIDER]: available });
+    const user = open('/employees');
+    await signOut(user);
+    await warning();
+    expect(screen.getByRole('button', { name: RETRY })).toBeInTheDocument();
+    expect(go).not.toHaveBeenCalled();
+  });
+
+  it('leaves a later sign-in alone when the failure arrives after it, and sends no retry for the earlier one', async () => {
+    const held = gate();
+    const calls = mockApi({ ...base, [LOGOUT]: delayed(held.opened, lost) });
+    const user = open('/employees');
+    await signOut(user);
+    const newer = newAttempt();                                   // Sign in clicked in another tab
+    await deliver(held.release);
+    await warning();
+    expect(currentAttempt()).toBe(newer);
+    await user.click(screen.getByRole('button', { name: RETRY }));
+    expect(await screen.findByText(/newer sign-in was started/)).toBeInTheDocument();
+    expect(count(calls, LOGOUT)).toBe(1);
+    expect(currentAttempt()).toBe(newer);
+  });
+
+  it('ends the warning once a later sign-in is restored', async () => {
+    mockApi({ ...base, [LOGOUT]: lost });
+    const user = open('/employees');
+    await signOut(user);
+    await warning();
+    cleanup();
+    setHostedMode(false);
+    newAttempt();
+    open('/employees');
+    expect(await screen.findByRole('heading', { level: 1, name: 'Employees' })).toBeInTheDocument();
+    expect(stored()).toBeNull();
+  });
+
+  it.each([
+    ['says the session ended when a newer sign-in is gone before it could be restored here', true],
+    ['claims nothing of the kind when another tab had this sign-out confirmed', false],
+  ])('%s', async (_name, newerSignIn) => {
+    let me: Handler = meAs(admin);
+    mockApi({ ...base, 'GET /api/auth/me': (request) => me(request), [LOGOUT]: lost });
+    const user = open('/employees');
+    await signOut(user);
+    await warning();
+    // The other tab: either signs in afresh or has the sign-out confirmed. Both remove the record; no session is left either way.
+    me = unauthenticated;
+    if (newerSignIn) newAttempt();
+    localStorage.removeItem(SIGN_OUT_KEY);
+    act(() => { window.dispatchEvent(new StorageEvent('storage', { key: SIGN_OUT_KEY })); });
+
+    expect(await screen.findByRole('button', { name: /continue to sign in/i })).toBeInTheDocument();
+    const ended = screen.queryByText('Your session ended before it could be restored here. Please sign in again.');
+    if (newerSignIn) expect(ended).toBeInTheDocument();
+    else expect(ended).not.toBeInTheDocument();
+  });
+
+  it('hides another tab when the sign-out is recorded there', async () => {
+    const calls = mockApi({ ...base });
+    open('/employees');
+    await screen.findByRole('heading', { level: 1, name: 'Employees' });
+    // The first timing read is sent by an effect that runs after the one subscribing to storage events.
+    await waitFor(() => expect(count(calls, 'GET /api/auth/session')).toBeGreaterThan(0));
+    const record = { from: currentAttempt(), to: currentAttempt() };
+    localStorage.setItem(SIGN_OUT_KEY, JSON.stringify(record));
+    act(() => { window.dispatchEvent(new StorageEvent('storage', { key: SIGN_OUT_KEY })); });
+    await warning();
+    expect(screen.queryByRole('heading', { name: 'Employees' })).not.toBeInTheDocument();
+  });
+
+  it('changes no marker when the warning cannot be kept, and says so', async () => {
+    mockApi({ ...base, [LOGOUT]: lost });
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new DOMException('blocked', 'SecurityError'); });
+    const before = currentAttempt();
+    const user = open('/employees');
+    await signOut(user);
+    await warning();
+    expect(screen.getByText(/did not keep this warning/)).toBeInTheDocument();
+    expect(currentAttempt()).toBe(before);
+  });
+
+  it('changes no marker without Web Locks', async () => {
+    Reflect.deleteProperty(navigator, 'locks');
+    mockApi({ ...base, [LOGOUT]: lost });
+    const before = currentAttempt();
+    const user = open('/employees');
+    await signOut(user);
+    await warning();
+    expect(currentAttempt()).toBe(before);
+  });
+
+  it('gives up on an unanswered sign-out after its time limit', async () => {
+    logoutTiming.timeoutMs = 20;
+    mockApi({
+      ...base,
+      [LOGOUT]: (init) => new Promise((_resolve, reject) => init?.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')))),
+    });
+    const user = open('/employees');
+    await signOut(user);
+    await warning();
+  });
+
+  it('reports a provider failure separately, after the app sign-out is confirmed', async () => {
+    let healthy = false;
+    mockApi({ ...base, [LOGOUT]: () => (healthy ? endedByServer() : lost()), [PROVIDER]: () => ({ status: 500, body: { title: 'Error', detail: 'boom' } }) });
+    const user = open('/employees');
+    await signOut(user);
+    await warning();
+    healthy = true;
+    await user.click(screen.getByRole('button', { name: RETRY }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Sign-out of the sign-in service could not be started. Please try again.');
+    expect(screen.queryByText(UNCONFIRMED)).not.toBeInTheDocument();
+    expect(go).not.toHaveBeenCalled();
+  });
+
+  it('names its sign-in on the first request too, so a queued one cannot act for a later click', async () => {
+    const calls = mockApi({ ...base, [LOGOUT]: available });
+    const user = open('/employees');
+    await signOut(user);
+    await waitFor(() => expect(go).toHaveBeenCalledExactlyOnceWith(LOGOUT_URL));
+    expect(only(calls, LOGOUT)[0].headers.get('X-Expected-Attempt')).toBe(currentAttempt());
+  });
+
+  it('does not bring the warning back when another tab had the sign-out confirmed before this failure arrived', async () => {
+    const held = gate();
+    let confirmedElsewhere = false;
+    mockApi({
+      ...base,
+      'GET /api/auth/me': (init) => (confirmedElsewhere ? unauthenticated(init) : meAs(admin)(init)),
+      [LOGOUT]: delayed(held.opened, lost),
+    });
+    const before = currentAttempt();
+    const user = open('/employees');
+    await signOut(user);
+    confirmedElsewhere = true;
+    localStorage.removeItem(SIGN_OUT_KEY);
+    await deliver(held.release);
+    expect(await screen.findByRole('button', { name: 'Continue to sign in' })).toBeInTheDocument();
+    expect(screen.queryByText(UNCONFIRMED)).not.toBeInTheDocument();
+    expect(currentAttempt()).toBe(before);
+    expect(stored()).toBeNull();
+  });
+
+  it('shows no other session in the failing tab when a newer sign-in was restored before the failure arrived', async () => {
+    const held = gate();
+    const calls = mockApi({ ...base, [LOGOUT]: delayed(held.opened, lost) });
+    const user = open('/employees');
+    await signOut(user);
+    const newer = newAttempt();                                  // signed in and restored in another tab, which forgets the record
+    localStorage.removeItem(SIGN_OUT_KEY);
+    const asked = count(calls, 'GET /api/auth/me');
+    await deliver(held.release);
+    await warning();
+    expect(screen.getByText(/newer sign-in was started/)).toBeInTheDocument();
+    expect(screen.queryByRole('navigation', { name: 'Main' })).not.toBeInTheDocument();
+    expect(count(calls, 'GET /api/auth/me')).toBe(asked);
+    expect(currentAttempt()).toBe(newer);
+    expect(stored()).toBeNull();
+  });
+
+  it('does not use a session answer for an earlier marker to drop the warning or show data', async () => {
+    const held = gate();
+    let asked = 0;
+    mockApi({
+      ...base,
+      'GET /api/auth/me': (init) => (++asked === 1 ? delayed(held.opened, meAs(admin))(init) : unauthenticated(init)),
+    });
+    open('/employees');
+    await waitFor(() => expect(asked).toBe(1));
+    localStorage.setItem(SIGN_OUT_KEY, JSON.stringify({ from: currentAttempt(), to: currentAttempt() }));
+    newAttempt();                                                // a later click while the first answer is on its way
+    await deliver(held.release);
+    await warning();
+    expect(stored()).not.toBeNull();
+    expect(screen.queryByRole('heading', { name: 'Employees' })).not.toBeInTheDocument();
   });
 });
