@@ -52,6 +52,12 @@ explanation_kv() { # EXPLANATIONS=bedrock-mantle: Bedrock Mantle over PostgreSQL
     "HRPAYROLL_EXPLANATION_BEDROCK_MODEL_ID=$BEDROCK_MODEL_ID" "HRPAYROLL_EXPLANATION_BEDROCK_API=mantle" "HRPAYROLL_EXPLANATION_DELIVERY_MODE=postgres"
 }
 
+review_kv() { # HRPAYROLL_REVIEW_PLANNER_ENABLED=true (run.env): AI Payroll Review may call its planner. Refused without the Mantle explanations, whose client it uses.
+  [ "${HRPAYROLL_REVIEW_PLANNER_ENABLED:-false}" = true ] || return 0
+  [ "${EXPLANATIONS:-no}" = bedrock-mantle ] || return 1
+  echo "HRPAYROLL_REVIEW_PLANNER_ENABLED=true"
+}
+
 invitation_kv() { # INVITATIONS=yes (run.env): the app's invitation settings for the pool behind THIS run's issuer; nothing at all when off, so the Compose defaults keep the feature off
   [ "${INVITATIONS:-no}" = yes ] || return 0
   local pool="${COGNITO_ISSUER##*/}"
@@ -209,6 +215,9 @@ SQL
   local explain_out explain_kv=() line
   explain_out="$(explanation_kv)" || { fail "the explanation settings are invalid (region or model id)"; finish; }
   while IFS= read -r line; do [ -z "$line" ] || explain_kv+=("$line"); done <<<"$explain_out"
+  local review_out
+  review_out="$(review_kv)" || { fail "the review planner needs EXPLANATIONS=bedrock-mantle"; finish; }
+  [ -z "$review_out" ] || explain_kv+=("$review_out")
   local invite_out invite_kv=()
   invite_out="$(invitation_kv)" || { fail "the invitation settings are invalid (pool, region or validity)"; finish; }
   while IFS= read -r line; do [ -z "$line" ] || invite_kv+=("$line"); done <<<"$invite_out"

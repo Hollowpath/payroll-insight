@@ -257,6 +257,12 @@ yes_ "the instance is launched with IMDSv2 required AND a hop limit of 2 (the ba
 yes_ "state and run.env record the feature, the region, the model and the document worker, and the run.env upload carries no credential" 'grep -q "^EXPLANATIONS_USED=bedrock-mantle" "$E5RD/state.env" && grep -q "^BEDROCK_REGION=eu-west-2" "$E5RD/state.env" && grep -q "^DOCUMENTS_WORKER_USED=yes" "$E5RD/state.env" && grep -q "^EXPLANATIONS=bedrock-mantle$" "$E5RD/run.env" && grep -q "^BEDROCK_MODEL_ID=openai.gpt-oss-20b$" "$E5RD/run.env" && grep -q "^DOCUMENTS_WORKER=yes$" "$E5RD/run.env" && ! grep -qiE "secret|password|token" "$E5RD/run.env"'
 yes_ "an ordinary run's run.env says EXPLANATIONS=no and DOCUMENTS_WORKER=no" 'grep -q "^EXPLANATIONS=no$" "$D5RD/run.env" && grep -q "^DOCUMENTS_WORKER=no$" "$D5RD/run.env" && ! grep -q "BEDROCK" "$D5RD/run.env"'
 
+new_env e5r; launch ok "EXPLANATIONS=bedrock-mantle DOCUMENTS_WORKER=yes HRPAYROLL_REVIEW_PLANNER_ENABLED=true"; E5R="$RD"
+yes_ "with the review planner: state and run.env record it, and the host role is the same as for explanations alone (no extra statement)" '[ "$RC" -eq 0 ] && grep -q "^REVIEW_PLANNER_USED=yes" "$E5R/state.env" && grep -q "^HRPAYROLL_REVIEW_PLANNER_ENABLED=true$" "$E5R/run.env" && [ "$(grep -o "bedrock" "$E5R/inline.json" | wc -l)" = 2 ]'
+yes_ "without it, run.env says the planner is off, by default and with explanations alone" 'grep -q "^HRPAYROLL_REVIEW_PLANNER_ENABLED=false$" "$D5RD/run.env" && grep -q "^HRPAYROLL_REVIEW_PLANNER_ENABLED=false$" "$E5RD/run.env"'
+new_env e5a; launch ok "HRPAYROLL_REVIEW_PLANNER_ENABLED=true"
+yes_ "the review planner alone is refused before anything is created" '[ "$RC" -ne 0 ] && printf "%s" "$OUT" | grep -q "needs EXPLANATIONS=bedrock-mantle" && ! grep -qE "create-|run-instances|put-role-policy|s3 cp" "$LOG"'
+
 echo "=== F. certificate and DNS with restricted ingress"
 RD="$OKRD"; RUNS="$OKRUNS"; LOG="$OKLOG"; FDIR="$OKFDIR"; RID="$OKRID"; : > "$LOG"
 run ok "CERT_DIR=$CD/good" "$OPS/30-certificate.sh" "$RID"

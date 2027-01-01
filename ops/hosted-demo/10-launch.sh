@@ -100,6 +100,7 @@ write_run_env() { # names and ids only; uploaded twice (early for the certificat
     echo "DATA_VOLUME_ID=${DATA_VOLUME_ID:-}"; echo "DEADLINE_EPOCH=$DEADLINE_EPOCH"; [ -z "${DB_HOST:-}" ] || echo "DB_HOST=$DB_HOST"
     echo "DOCUMENTS_WORKER=${DOCUMENTS_WORKER_USED:-no}"; echo "EXPLANATIONS=${EXPLANATIONS_USED:-no}"
     [ "${EXPLANATIONS_USED:-no}" != bedrock-mantle ] || { echo "BEDROCK_REGION=$BEDROCK_REGION"; echo "BEDROCK_MODEL_ID=$BEDROCK_MODEL_ID"; }
+    if [ "${REVIEW_PLANNER_USED:-no}" = yes ]; then echo "HRPAYROLL_REVIEW_PLANNER_ENABLED=true"; else echo "HRPAYROLL_REVIEW_PLANNER_ENABLED=false"; fi
     echo "INVITATIONS=${INVITATIONS_USED:-no}"; [ "${INVITATIONS_USED:-no}" != yes ] || echo "INVITATION_VALIDITY_DAYS=$INVITATION_VALIDITY_DAYS_USED"
     echo "REHEARSAL=${REHEARSAL_USED:-no}"; [ "${REHEARSAL_USED:-no}" != yes ] || echo "REHEARSAL_RUN_ID=$REHEARSAL_RUN_ID"; } > "$RUN_DIR/run.env"
   awsr s3 cp "$(lp "$RUN_DIR/run.env")" "s3://$BUCKET/runner/run.env" --only-show-errors
@@ -119,6 +120,7 @@ if [ "${EXPLANATIONS:-}" = bedrock-mantle ]; then
   IMDS_HOPS=",HttpPutResponseHopLimit=2"     # the backend runs in a container: with IMDSv2 required, one hop would not reach the instance role (AWS EC2 guide)
   rec EXPLANATIONS_USED bedrock-mantle; rec BEDROCK_REGION "$BEDROCK_REGION"; rec BEDROCK_MODEL_ID "$BEDROCK_MODEL_ID"
 fi
+[ "${HRPAYROLL_REVIEW_PLANNER_ENABLED:-}" != true ] || rec REVIEW_PLANNER_USED yes     # no IAM statement of its own: it uses the one above
 [ "${DOCUMENTS_WORKER:-}" != yes ] || rec DOCUMENTS_WORKER_USED yes
 # OPT-IN employee invitations (runbook section 24): the backend container calls Cognito with the instance role, so IMDSv2 stays required and the hop limit is 2 (one hop would not
 # reach the role from a container). The Cognito actions are NOT in the inline policy above: they are granted by 20-cognito.sh on the pool's exact ARN once it exists.

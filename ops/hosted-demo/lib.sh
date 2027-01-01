@@ -92,6 +92,11 @@ check_inputs() {
       [[ "$BEDROCK_MODEL_ID" =~ ^[A-Za-z0-9._:-]{3,100}$ ]] || die "BEDROCK_MODEL_ID is not a plain model id (for example openai.gpt-oss-20b)" ;;
     *) die "EXPLANATIONS must be bedrock-mantle or unset (SQS delivery is a separate verification item, section 22, and is not wired into the launch)" ;;
   esac
+  case "${HRPAYROLL_REVIEW_PLANNER_ENABLED:-}" in   # OPTIONAL, off by default: AI Payroll Review's planner (runbook section 21). It calls the model through the explanation client.
+    ""|false) ;;
+    true) [ "${EXPLANATIONS:-}" = bedrock-mantle ] || die "HRPAYROLL_REVIEW_PLANNER_ENABLED=true needs EXPLANATIONS=bedrock-mantle (the planner uses that model client, region, model and IAM statement, and it turns on Explain my pay's model too)" ;;
+    *) die "HRPAYROLL_REVIEW_PLANNER_ENABLED must be true, false or unset" ;;
+  esac
   case "${EMPLOYEE_INVITATIONS:-}" in   # OPT-IN, off by default: a disposable email-sign-in pool the app invites Employees into (docs/hosted-employee-invitations.md, runbook section 24)
     ""|no) [ -z "${INVITATION_VALIDITY_DAYS:-}" ] || die "INVITATION_VALIDITY_DAYS only applies with EMPLOYEE_INVITATIONS=yes" ;;
     yes) INVITATION_DAYS="${INVITATION_VALIDITY_DAYS:-1}"
