@@ -30,16 +30,16 @@ These two features are part of [v0.2.0](docs/release-notes/v0.2.0.md); [v0.1.0](
 <td width="50%" align="center" valign="top"><img src="docs/screenshots/current/payslips-phone.png" alt="My payslips on a 390 pixel wide screen: stacked month cards with net pay and a Your payslip is being prepared status." width="250"><br><sub><b>Employee, phone width:</b> stacked payslip cards.</sub></td>
 </tr>
 <tr>
-<td width="50%" valign="top"><a href="docs/screenshots/full/officer-payroll-run-desktop-light-full.png"><img src="docs/screenshots/officer-payroll-run-desktop-light.png" alt="Payroll Officer view of the Paid 2026-02 run with net pay RM 22,096.15 and the compliance notice."></a><br><sub><b>Payroll Officer (earlier capture):</b> a Paid run with its status, revision and net pay.</sub></td>
-<td width="50%" valign="top"><a href="docs/screenshots/full/admin-company-comparison-desktop-dark-full.png"><img src="docs/screenshots/admin-company-comparison-desktop-dark.png" alt="Admin company payroll comparison in dark mode: a +RM 85.30 company net-pay change between February and January."></a><br><sub><b>Admin, dark theme (earlier capture):</b> the February-versus-January company comparison.</sub></td>
+<td width="50%" valign="top"><img src="docs/screenshots/current/payroll-run-desktop.png" alt="March 2026 payroll has yet to be prepared. The page lists the submission and payment windows."><br><sub><b>Payroll Officer</b> can see when submission opens and when payment must be recorded.</sub></td>
+<td width="50%" valign="top"><img src="docs/screenshots/current/notifications-desktop.png" alt="Employee notifications for approved leave and overtime, with Open and Mark read actions."><br><sub><b>Notifications</b> show approval times in Malaysia time and link to each record.</sub></td>
 </tr>
 <tr>
-<td width="50%" valign="top"><a href="docs/screenshots/full/admin-holidays-desktop-light-full.png"><img src="docs/screenshots/admin-holidays-desktop-light.png" alt="Admin Company holidays page for a Complete 2026 calendar year, with a note that removal and moving are locked."></a><br><sub><b>Admin (earlier capture):</b> a Complete holiday year locks what it disallows and says why.</sub></td>
+<td width="50%" valign="top"><img src="docs/screenshots/current/leave-year-desktop.png" alt="My leave shows 2027 and offers Show 2026 to return to the payroll year."><br><sub><b>Leave balance</b> flags the year mismatch and offers a shortcut to 2026.</sub></td>
 <td width="50%" valign="top"><img src="docs/screenshots/current/payroll-review-ms-replay-desktop.png" alt="Replay of the AI Payroll Review answer in Bahasa Melayu, with follow-up questions under it."><br><sub><b>Review in Bahasa Melayu (replay):</b> not a new model response.</sub></td>
 </tr>
 </table>
 
-Captured from the local application with synthetic names and figures; the red banner is the demo business-date clock. None of the images on this page was taken on AWS. Captures marked <b>earlier</b> show the interface before the January 2027 changes and have no current replacement yet. [Which capture is which](docs/screenshots/README.md).
+Captured from the local application with synthetic names and figures; the red banner is the demo business-date clock. None of the images on this page was taken on AWS. [Screenshot index](docs/screenshots/README.md).
 
 ## Engineering decisions worth inspecting
 - **Immutable, checksummed payroll revisions.** Each calculation is a new revision; approval binds the exact revision the Admin reviewed; recalculation clears both declarations; Submitted, Approved and Paid months lock the leave, overtime, calendar and employee changes that feed them. Tests: `PayrollRunIT`, `PayrollLifecycleIT`, `PayrollConcurrencyIT`.
