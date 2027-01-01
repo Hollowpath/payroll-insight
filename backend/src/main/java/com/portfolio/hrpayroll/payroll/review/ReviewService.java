@@ -48,8 +48,9 @@ import org.springframework.stereotype.Service;
 class ReviewService {
     static final int MAX_QUESTION = 500;
     private static final int YEAR = PayrollSettingsService.PAYROLL_YEAR;
-    static final String MODE_AI = "AI-assisted planning — a model chose which checks to list first and what to look at next. It received only coded "
-            + "topic words, no names, amounts or question text. The server computed every figure and wrote every word.";
+    static final String MODE_AI = "AI-assisted planning — a model chose which checks to list first. Follow-up questions are its suggestions, then the "
+            + "application's built-in ones, without repeats. The model received only coded topic words, no names, amounts or question text. "
+            + "The server computed every figure and wrote every word.";
     static final String MODE_AI_READ = "AI-assisted planning — the wording was ambiguous to the built-in rules, so a model chose how to read it and "
             + "which checks to list first. It received only coded topic words. The server computed every figure and wrote every word.";
     static final String MODE_AI_UNCLEAR = "AI-assisted planning — the wording was ambiguous to the built-in rules and a model judged it unclear, "
@@ -61,8 +62,9 @@ class ReviewService {
     private static final Map<String, String> MODE_MALAY = Map.of(
             MODE_AI_UNCLEAR, "Perancangan berbantukan AI — ayat soalan tidak jelas kepada peraturan terbina dan model menilainya tidak jelas, "
                     + "maka anda ditanya maksud anda. Ia hanya menerima kod topik.",
-            MODE_AI, "Perancangan berbantukan AI — model memilih pemeriksaan yang disenaraikan dahulu dan perkara yang dilihat seterusnya. Ia hanya "
-                    + "menerima kod topik, tanpa nama, amaun atau teks soalan. Pelayan mengira setiap angka dan menulis setiap perkataan.",
+            MODE_AI, "Perancangan berbantukan AI — model memilih pemeriksaan yang disenaraikan dahulu. Soalan susulan ialah cadangannya, diikuti "
+                    + "cadangan terbina aplikasi, tanpa ulangan. Model hanya menerima kod topik, tanpa nama, amaun atau teks soalan. Pelayan "
+                    + "mengira setiap angka dan menulis setiap perkataan.",
             MODE_AI_READ, "Perancangan berbantukan AI — ayat soalan tidak jelas kepada peraturan terbina, maka model memilih cara membacanya dan "
                     + "pemeriksaan yang disenaraikan dahulu. Ia hanya menerima kod topik. Pelayan mengira setiap angka dan menulis setiap perkataan.",
             MODE_OFFLINE, "Tiada model AI digunakan. Peraturan terbina memilih pemeriksaan; pelayan mengira setiap angka dan menulis setiap perkataan.",
@@ -335,7 +337,11 @@ class ReviewService {
             checks.addAll(named);
             checks.addAll(fallback.checks());
         }
-        List<NextStep> next = model != null && !model.next().isEmpty() ? model.next() : fallback.next();
+        // The model's suggestions come first, then the built-in ones; nothing is offered twice or offers back what was just asked.
+        java.util.Set<NextStep> offered = new java.util.LinkedHashSet<>(model == null ? List.of() : model.next());
+        offered.addAll(fallback.next());
+        offered.removeAll(asked(intent, kind, ReviewQuestion.read(question, List.of(), YEAR)));
+        List<NextStep> next = List.copyOf(offered);
 
         // ---- compose
         Delta focus = focusId == null ? null : analysis.delta(focusId);
@@ -361,7 +367,7 @@ class ReviewService {
                 shown == null ? null : new Focus(shown.who().id().toString(), shown.who().employeeNo(), shown.who().fullName()),
                 headline(analysis, intent, q, focus, List.copyOf(checks)), analysis.findings(focus, intent, List.copyOf(checks)),
                 analysis.reconciliation(focus), analysis.contributors(focus), unavailable, null,
-                followUps(next, ms, shown != null, selected.revisionNo() > 1), context);
+                followUps(next, ms, shown != null, selected.revisionNo() > 1).stream().filter(f -> !same(f.question(), question)).toList(), context);
     }
 
     private static String notPaid(ReviewAnalysis a, Side s, boolean ms) {
@@ -584,25 +590,74 @@ class ReviewService {
                 yield moved + a.t(" " + differ + " employee(s) have different saved results.", " " + differ + " pekerja mempunyai keputusan yang berbeza.");
             }
             default -> {
-                // The first check in the plan that actually moved money leads the sentence.
-                String lead = "";
-                for (Check c : checks) {
-                    String key = c == Check.SALARY ? "basic" : c == Check.OVERTIME ? "overtime" : c == Check.DEDUCTIONS ? "totalDeductions" : null;
-                    if (key != null && a.changeOf(focus, key).signum() != 0) {
-                        lead = " " + a.label(key) + ": " + ReviewAnalysis.change(a.changeOf(focus, key)) + ".";
-                        break;
-                    }
-                }
+                // Every part that moved money is named, from the saved figures alone: a model's choice of checks never changes this sentence.
+                String lead = causes(a, focus);
                 if (focus == null && a.largest().size() == 1) {
                     lead += a.t(" Largest contributor: ", " Penyumbang terbesar: ") + a.largest().get(0).who().fullName() + " ("
                             + ReviewAnalysis.change(a.largest().get(0).effect("net")) + ").";
                 }
-                yield moved + lead;
+                yield who + " " + a.moved(net) + lead;
             }
         };
     }
 
+    /**
+     * Completes "net pay rose by RM x": the biggest saved part that moved it that way, then the others. Just a full stop when the parts
+     * do not reconcile, so no reason is ever offered that the figures do not carry.
+     */
+    private static String causes(ReviewAnalysis a, Delta focus) {
+        BigDecimal net = a.changeOf(focus, "net"), basic = a.changeOf(focus, "basic"), overtime = a.changeOf(focus, "overtime"),
+                deductions = a.changeOf(focus, "totalDeductions");
+        if (!a.reconciliation(focus).reconciles() || (basic.signum() == 0 && overtime.signum() == 0 && deductions.signum() == 0)) return ".";
+        record Part(BigDecimal effect, String words) {}
+        List<Part> parts = new ArrayList<>();
+        if (overtime.signum() != 0) {
+            parts.add(new Part(overtime, a.t("overtime pay " + (overtime.signum() > 0 ? "added " : "fell by "),
+                    "bayaran kerja lebih masa " + (overtime.signum() > 0 ? "menambah " : "berkurang ")) + ReviewAnalysis.rm(overtime.abs())));
+        }
+        if (basic.signum() != 0) {
+            parts.add(new Part(basic, a.t("basic pay " + (basic.signum() > 0 ? "added " : "fell by "),
+                    "gaji pokok " + (basic.signum() > 0 ? "menambah " : "berkurang ")) + ReviewAnalysis.rm(basic.abs())));
+        }
+        if (deductions.signum() != 0) {
+            parts.add(new Part(deductions.negate(), a.t("deductions took " + ReviewAnalysis.rm(deductions.abs()) + (deductions.signum() > 0 ? " more" : " less"),
+                    "potongan " + (deductions.signum() > 0 ? "bertambah " : "berkurang ") + ReviewAnalysis.rm(deductions.abs()))));
+        }
+        Part main = parts.stream().filter(p -> p.effect().signum() == net.signum())
+                .max(java.util.Comparator.comparing((Part p) -> p.effect().abs())).orElse(null);
+        StringBuilder out = new StringBuilder(main == null ? "." : a.t(parts.size() == 1 ? " because " : ", mainly because ",
+                parts.size() == 1 ? " kerana " : ", terutamanya kerana ") + main.words() + ".");
+        for (Part p : parts) {
+            if (p != main) out.append(' ').append(Character.toUpperCase(p.words().charAt(0))).append(p.words().substring(1)).append('.');
+        }
+        if (basic.signum() == 0) out.append(a.t(" Basic pay did not change.", " Gaji pokok tidak berubah."));
+        return out.toString();
+    }
+
     // ---- follow-ups and early answers
+
+    /** The steps that would only repeat the question just answered. */
+    private static List<NextStep> asked(Intent intent, String kind, ReviewQuestion q) {
+        List<NextStep> out = new ArrayList<>();
+        switch (intent) {
+            case NET_CHANGE_CAUSE -> { if (kind.equals("PREVIOUS_PAID")) out.add(NextStep.PREVIOUS_MONTH); }
+            case TOP_CONTRIBUTOR -> out.add(NextStep.TOP_CONTRIBUTOR);
+            case EMPLOYEE_NET_CHANGE -> out.add(NextStep.THAT_EMPLOYEE);
+            case DEDUCTION_CHANGE -> out.add(NextStep.DEDUCTIONS);
+            case SHOW_EVIDENCE -> out.add(NextStep.EVIDENCE);
+            case MISSING_EMPLOYEES -> out.add(NextStep.MISSING);
+            case BLOCKED_EMPLOYEES -> out.add(NextStep.BLOCKED);
+            default -> { }
+        }
+        List<Check> named = namedChecks(q);
+        if (named.contains(Check.OVERTIME)) out.add(NextStep.OVERTIME);
+        if (named.contains(Check.LEAVE)) out.add(NextStep.LEAVE);
+        return out;
+    }
+
+    private static boolean same(String a, String b) {
+        return a.replaceAll("[^\\p{L}\\p{N}]", "").equalsIgnoreCase(b.replaceAll("[^\\p{L}\\p{N}]", ""));
+    }
 
     private static List<FollowUp> followUps(List<NextStep> next, boolean ms, boolean focus, boolean earlierRevision) {
         List<FollowUp> out = new ArrayList<>();

@@ -6,9 +6,10 @@ import { ErrorState, Loading, TableRegion, useLoad } from '../components';
 import { monthNames } from '../months';
 import type { PayslipChange, PayslipChangeLine } from '../types';
 import { NOT_AVAILABLE, UUID } from './PayslipsPage';
+import { ringgit, tidy } from './review/AnswerView';
 
-/** Saved amounts and signed changes are shown exactly as the server sent them; nothing is parsed, rounded or recomputed here. */
-const rm = (saved: string | null) => (saved === null ? 'not in this month' : `RM ${saved}`);
+/** Saved amounts and signed changes keep the server's digits: only "RM" and thousands separators are added, with nothing recomputed. */
+const rm = (saved: string | null) => (saved === null ? 'not in this month' : ringgit(saved));
 
 function Row({ line, from, to }: { line: PayslipChangeLine; from: string; to: string }) {
   return (
@@ -16,7 +17,7 @@ function Row({ line, from, to }: { line: PayslipChangeLine; from: string; to: st
       <th scope="row">{line.label}</th>
       <td data-label={`Comparison (${from})`}><span className="nowrap">{rm(line.previous)}</span></td>
       <td data-label={`Selected (${to})`}><span className="nowrap">{rm(line.selected)}</span></td>
-      <td data-label="Change (selected minus comparison)"><span className="nowrap">{line.change}</span>{line.changed ? ' (changed)' : ' (no change)'}</td>
+      <td data-label="Change (selected minus comparison)"><span className="nowrap">{rm(line.change)}</span>{line.changed ? ' (changed)' : ' (no change)'}</td>
     </tr>
   );
 }
@@ -103,10 +104,10 @@ function ComparisonLoader({ runId, comparisonRunId }: { runId: string; compariso
           <dl className="details">
             <div><dt>Selected month</dt><dd>{data.selected.wageMonth}</dd></div>
             <div><dt>Comparison month</dt><dd>{data.comparison.wageMonth}</dd></div>
-            <div><dt>Net pay change</dt><dd>{data.net.change} ({data.net.changed ? 'changed' : 'no change'})</dd></div>
+            <div><dt>Net pay change</dt><dd>{rm(data.net.change)} ({data.net.changed ? 'changed' : 'no change'})</dd></div>
           </dl>
           <p>{data.direction}</p>
-          <p>{data.explanation}</p>
+          <p>{tidy(data.explanation)}</p>
           <Table caption="Earnings and deductions" lines={data.components} from={data.comparison.wageMonth} to={data.selected.wageMonth} />
           <Table caption="Totals and net pay" lines={[...data.totals, data.net]} from={data.comparison.wageMonth} to={data.selected.wageMonth} />
           <p className="muted">{data.source}</p>

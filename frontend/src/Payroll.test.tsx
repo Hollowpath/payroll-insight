@@ -241,7 +241,7 @@ describe('run readiness and blocking reasons', () => {
     await signIn(user);
     const section = (await screen.findByRole('heading', { name: 'Readiness' })).closest('section')!;
     const declarations = within(section).getAllByRole('link', { name: 'Go to Declarations, below' });
-    expect(declarations).toHaveLength(2);
+    expect(declarations).toHaveLength(1);                                           // the other is the Officer's: an Admin is told to ask
     declarations.forEach((a) => expect(a).toHaveAttribute('href', '#decl-h'));
     expect(document.getElementById('decl-h')).not.toBeNull();                       // the target exists, and is below the readiness list
     expect(section.compareDocumentPosition(document.getElementById('decl-h')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -253,7 +253,7 @@ describe('run readiness and blocking reasons', () => {
     const user = start('/payroll/2026-01');
     await signIn(user);
     const section = (await screen.findByRole('heading', { name: 'Readiness' })).closest('section')!;
-    expect(within(section).getByText('An Admin resolves this.')).toBeInTheDocument();
+    expect(within(section).getByText('Next:').parentElement).toHaveTextContent('Next: ask an Admin to open the holiday calendar. Your account cannot do this.');
     expect(within(section).queryByRole('link', { name: 'Open the holiday calendar' })).not.toBeInTheDocument();
   });
 

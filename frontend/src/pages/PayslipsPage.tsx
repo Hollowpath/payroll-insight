@@ -92,7 +92,8 @@ function CompareChooser({ runId, months }: { runId: string; months: OwnPayslipSu
         </select>
       </label>
       {other ? <Link className="button" to={`/payslips/${encodeURIComponent(runId)}/compare/${encodeURIComponent(other)}`}>Why did my net pay change?</Link>
-        : <button type="button" className="button" disabled>Why did my net pay change?</button>}
+        : <button type="button" className="button" disabled aria-describedby="compare-hint">Why did my net pay change?</button>}
+      {!other && <span id="compare-hint" className="muted">Choose a month to compare with first.</span>}
     </div>
   );
 }

@@ -74,11 +74,11 @@ class PayrollReviewPlannerIT extends PayrollReviewTestBase {
         rehearsal();
 
         List<String> questions = List.of(
-                "Why did Zulqarnain Canarywock's net pay change from RM3,128.02 to RM3,430.10?",
+                "Why did Zulqarnain Canarywock's net pay change from RM 3,128.02 to RM 3,430.10?",
                 "Kenapa gaji bersih Perpetua berubah? Rahsia saya XYZZY 901234-10-5678",
                 "Who contributed most? My bank is CANARYBANK account 1234567890 and email canary@example.invalid",
                 "What about overtime for EMP-0002 on 2026-01-14, 90 minutes, XYZZYCANARY diagnosis",
-                "Compare revision 1 with February and January net salary, Muhammad Canary said RM400",
+                "Compare revision 1 with February and January net salary, Muhammad Canary said RM 400",
                 "Show the evidence for " + acc.employeeAId(),
                 "What about leave?");
         JsonNode context = null;
@@ -129,14 +129,33 @@ class PayrollReviewPlannerIT extends PayrollReviewTestBase {
     }
 
     @Test
+    void followUpsNeverRepeatEachOtherOrTheQuestionJustAsked() throws Exception {
+        rehearsal();
+        stub.reply = "{\"intent\":\"NET_CHANGE_CAUSE\",\"checks\":[],\"next\":[\"PREVIOUS_MONTH\",\"EVIDENCE\"]}";
+        JsonNode a = ask("2026-02", "Why did net payroll change compared with the previous month?");
+        assertThat(followUps(a)).containsExactly("Show the evidence.", "Who contributed most to this change?", "Why did deductions change?");
+        assertThat(a.get("modeLabel").asText()).contains("suggestions, then the application's built-in ones");
+
+        stub.reply = "{\"intent\":\"SHOW_EVIDENCE\",\"checks\":[],\"next\":[\"EVIDENCE\"]}";
+        assertThat(followUps(ask("2026-02", "Show the evidence."))).doesNotContain("Show the evidence.").isNotEmpty();
+    }
+
+    private static List<String> followUps(JsonNode answer) {
+        List<String> out = new ArrayList<>();
+        answer.get("followUps").forEach(f -> out.add(f.get("question").asText()));
+        return out;
+    }
+
+    @Test
     void aPlanOrdersTheChecksAndSuggestionsButCannotChangeOrHideFigures() throws Exception {
         rehearsal();
         JsonNode a = ask("2026-02", "Who contributed most to this change?");
         assertThat(a.get("mode").asText()).isEqualTo("AI_PLANNED");
         assertThat(a.get("modeLabel").asText()).contains("chose which checks");
         assertThat(ids(a).get(0)).isEqualTo("overtime-EMP-0002");
-        assertThat(a.at("/followUps")).hasSize(1);
+        // The model's suggestion leads, the built-in ones follow.
         assertThat(a.at("/followUps/0/question").asText()).isEqualTo("What about leave?");
+        assertThat(followUps(a)).contains("Show the evidence.").doesNotHaveDuplicates();
         // The plan omitted deductions and the reconciliation checks: they are reported anyway.
         assertThat(ids(a)).contains("net-change", "composition", "deductions-EMP-0001", "pcb-EMP-0001", "limits");
         assertThat(row(a, "net").get("change").asText()).isEqualTo("+338.43");
@@ -216,7 +235,7 @@ class PayrollReviewPlannerIT extends PayrollReviewTestBase {
             stub.reply = reply;
             JsonNode a = ask("2026-02", "Who contributed most to this change?");
             assertThat(a.get("mode").asText()).as(reply).isEqualTo("FALLBACK");
-            assertThat(a.get("headline").asText()).contains("+RM302.08");
+            assertThat(a.get("headline").asText()).contains("+RM 302.08");
             assertThat(row(a, "net").get("change").asText()).isEqualTo("+338.43");
             assertThat(a.toString()).doesNotContain("CANARY-REPLY");
         }
@@ -238,7 +257,7 @@ class PayrollReviewPlannerIT extends PayrollReviewTestBase {
         JsonNode slow = ask("2026-02", "Who contributed most to this change?");
         assertThat((System.nanoTime() - started) / 1_000_000).isLessThan(4_000);
         assertThat(slow.get("mode").asText()).isEqualTo("FALLBACK");
-        assertThat(slow.get("headline").asText()).contains("+RM302.08");
+        assertThat(slow.get("headline").asText()).contains("+RM 302.08");
         assertThat(output.getAll()).doesNotContain("CANARY-PROVIDER-SECRET", "CANARY-REPLY");
     }
 }

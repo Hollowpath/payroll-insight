@@ -118,7 +118,7 @@ describe('AI Payroll Review', () => {
     expect(details.open).toBe(false);
     await user.click(summary);
     expect(details.open).toBe(true);
-    expect(within(details).getByText('RM 10600.00')).toBeInTheDocument();
+    expect(within(details).getByText('RM 10,600.00')).toBeInTheDocument();
     expect(within(details).getAllByText('Not available')).toHaveLength(3);
   });
 

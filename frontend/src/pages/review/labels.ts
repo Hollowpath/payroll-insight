@@ -115,6 +115,8 @@ export interface AnswerWords {
   notReconciles: string;
   stillNeeded: string;
   followUps: string;
+  details: string;
+  askOwn: string;
   evidence: string;
   revision: string;
   notAvailable: string;
@@ -129,7 +131,7 @@ export const WORDS: Record<ReviewLanguage, AnswerWords> = {
     comparedWith: 'Comparison', about: 'About', contributors: 'Who contributed', employee: 'Employee', presenceHead: 'Presence', state: 'State',
     gross: 'Gross change', deductions: 'Deductions change', net: 'Net change', findings: 'Findings', reconciliation: 'Reconciliation',
     showNumbers: 'Numerical reconciliation', figure: 'Figure', base: 'Comparison', selected: 'Selected', change: 'Change', residual: 'Unexplained residual',
-    reconciles: 'Reconciles', notReconciles: 'Does not reconcile', stillNeeded: 'Still needs investigation', followUps: 'Follow-up questions',
+    reconciles: 'Reconciles', notReconciles: 'Does not reconcile', stillNeeded: 'Still needs investigation', followUps: 'Follow-up questions', details: 'Show evidence and calculations', askOwn: 'Type another question',
     evidence: 'Evidence', revision: 'revision', notAvailable: 'Not available',
     table: { name: 'Table', scrolls: 'scrolls sideways', hint: 'This table is wider than the screen. Scroll sideways, or focus it and use the arrow keys, to see every column.' },
   },
@@ -140,7 +142,7 @@ export const WORDS: Record<ReviewLanguage, AnswerWords> = {
     comparedWith: 'Perbandingan', about: 'Mengenai', contributors: 'Siapa yang menyumbang', employee: 'Pekerja', presenceHead: 'Kehadiran', state: 'Keadaan',
     gross: 'Perubahan gaji kasar', deductions: 'Perubahan potongan', net: 'Perubahan gaji bersih', findings: 'Penemuan', reconciliation: 'Penyesuaian',
     showNumbers: 'Penyesuaian angka', figure: 'Angka', base: 'Perbandingan', selected: 'Pilihan', change: 'Perubahan', residual: 'Baki tidak dijelaskan',
-    reconciles: 'Sepadan', notReconciles: 'Tidak sepadan', stillNeeded: 'Masih perlu disiasat', followUps: 'Soalan susulan',
+    reconciles: 'Sepadan', notReconciles: 'Tidak sepadan', stillNeeded: 'Masih perlu disiasat', followUps: 'Soalan susulan', details: 'Tunjukkan bukti dan pengiraan', askOwn: 'Taip soalan lain',
     evidence: 'Bukti', revision: 'semakan', notAvailable: 'Tidak tersedia',
     table: { name: 'Jadual', scrolls: 'boleh ditatal ke sisi', hint: 'Jadual ini lebih lebar daripada skrin. Tatal ke sisi, atau fokus padanya dan gunakan kekunci anak panah, untuk melihat setiap lajur.' },
   },

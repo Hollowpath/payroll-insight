@@ -227,7 +227,7 @@ export function Investigation({ month, options, language, onLanguage }: {
       {latest && (
         <div key={latest.id}>
           <p className="muted review-asked">{w.asked}: <span lang={latest.asked.lang}>{latest.asked.text}</span></p>
-          <AnswerView answer={latest.answer} headingRef={headingRef} onFollowUp={(q, label) => ask(q, context, { text: label, lang: latest.answer.language })}
+          <AnswerView answer={latest.answer} headingRef={headingRef} onAskOwn={() => input.current?.focus()} onFollowUp={(q, label) => ask(q, context, { text: label, lang: latest.answer.language })}
             onChoice={(q, c, label) => ask(q, c, { text: label, lang: latest.answer.language })} />
         </div>
       )}

@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { ApiError, api } from '../api';
 import { Empty, ErrorState, Field, Loading, TableRegion, statusTone, useLoad } from '../components';
 import type { LeavePreview, LeaveRequestView, LeaveType } from '../types';
+import { YearNotice } from './YearNotice';
 
 export const statusLabel: Record<string, string> = {
   PENDING: 'Pending',
@@ -108,6 +109,7 @@ export function LeavePage() {
                    onChange={(e) => setYear(Number(e.target.value) || thisYear)} />
           </label>
         </div>
+        <YearNotice year={year} onChange={setYear} />
         {balance.loading && <Loading label="Loading balance…" />}
         {!balance.loading && balance.error != null && <ErrorState error={balance.error} onRetry={balance.reload} />}
         {!balance.loading && !balance.error && b && (

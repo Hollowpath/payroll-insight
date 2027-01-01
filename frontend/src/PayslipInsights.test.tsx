@@ -16,8 +16,8 @@ const ev = (over: Partial<ExplanationEvidence>): ExplanationEvidence => ({ id: '
 
 describe('how a cited value is shown', () => {
   it('shows money as RM, a day count as days, minutes as minutes and keeps the sign of a difference', () => {
-    expect(figure(ev({ unit: 'MYR', amount: '3483.87' }))).toBe('RM 3483.87');
-    expect(figure(ev({ amount: '3483.87' }))).toBe('RM 3483.87');                 // an older server sent money only
+    expect(figure(ev({ unit: 'MYR', amount: '3483.87' }))).toBe('RM 3,483.87');
+    expect(figure(ev({ amount: '3483.87' }))).toBe('RM 3,483.87');                 // an older server sent money only
     expect(figure(ev({ unit: 'MYR', amount: '-341.86' }))).toBe('-RM 341.86');
     expect(figure(ev({ unit: 'MYR', amount: '+100.97' }))).toBe('+RM 100.97');
     expect(figure(ev({ unit: 'DAYS', amount: '27' }))).toBe('27 days');
@@ -39,7 +39,7 @@ describe('what each point is about', () => {
 describe('the insights on Explain my pay', () => {
   const view: PayslipExplanation = {
     runId: RUN, wageMonth: '2026-03', status: 'Paid',
-    explanation: 'For 2026-03, your saved gross pay is RM 3584.84, made up of Basic pay payable RM 3483.87, Overtime pay RM 100.97.',
+    explanation: 'For 2026-03, your saved gross pay is RM 3,584.84, made up of Basic pay payable RM 3,483.87, Overtime pay RM 100.97.',
     earnings: [{ code: 'basicPayable', label: 'Basic pay payable', amount: '3483.87' }],
     deductions: [{ code: 'epf', label: 'EPF', amount: '395.00' }],
     gross: '3584.84', totalDeductions: '544.35', netPay: '3040.49', sample: 'Sample explanation — no AI model called.', jobState: 'NOT_REQUESTED',
@@ -105,7 +105,7 @@ describe('the insights on Explain my pay', () => {
       .toEqual([`/payslips/${RUN}/compare/${OTHER}`]);
     // Net pay and its change from the previous month lead the page, with the comparison one click away; no cause is claimed.
     const hero = page.querySelector('.figure-hero')!;
-    expect(hero).toHaveTextContent('Net pay: RM 3040.49');
+    expect(hero).toHaveTextContent('Net pay: RM 3,040.49');
     expect(hero).toHaveTextContent('Change from 2026-02');
     expect(hero).not.toHaveTextContent(/because|due to|caused/i);
     expect(within(hero as HTMLElement).getByRole('link', { name: 'Compare the two months' })).toHaveAttribute('href', `/payslips/${RUN}/compare/${OTHER}`);
@@ -124,7 +124,7 @@ describe('the insights on Explain my pay', () => {
       statements: [{ type: 'NET_PAY_SUMMARY', text: 'Net pay for 2026-03: Net pay RM 3040.49.', evidence: [ev({ id: 'total.net', label: 'Net pay', amount: '3040.49' })] }],
       jobState: 'SUCCEEDED',
     });
-    expect(await within(page).findByRole('list', { name: 'Explanation' })).toHaveTextContent('Net pay for 2026-03: Net pay RM 3040.49.');
+    expect(await within(page).findByRole('list', { name: 'Explanation' })).toHaveTextContent('Net pay for 2026-03: Net pay RM 3,040.49.');
     expect(within(page).getByRole('list', { name: 'Insights' })).toBeInTheDocument();
   });
 });

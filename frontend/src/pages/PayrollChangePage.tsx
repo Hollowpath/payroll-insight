@@ -7,6 +7,7 @@ import { plainText } from '../plainText';
 import { ErrorState, Loading, TableRegion, useLoad } from '../components';
 import type { PayrollAmountChange, PayrollCompanyChange, PayrollEmployeeChange } from '../types';
 import { statusText } from './PayrollPage';
+import { tidy } from './review/AnswerView';
 
 const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
 
@@ -224,11 +225,11 @@ function ChangeLoader({ month, comparisonMonth }: { month: string; comparisonMon
           {!data.comparable ? (
             <>
               {data.missing.map((m) => <p key={m} role="status">{m}</p>)}
-              <p>{data.explanation}</p>
+              <p>{tidy(data.explanation)}</p>
             </>
           ) : (
             <>
-              <p>{data.explanation}</p>
+              <p>{tidy(data.explanation)}</p>
               <Totals data={data} />
               <EmployeeChanges data={data} />
             </>

@@ -18,6 +18,7 @@ Decision identifiers such as `D-56` or `D-81` in code comments and API descripti
 | [Configuration](configuration.md) | Environment variables and what each one does |
 | [Browser flows](browser-flows.md) | Manual walk-throughs for each role, and the dated browser runs recorded so far |
 | [Container stack](containers.md) | The local, synthetic-data container stack |
+| [Screenshots](screenshots/README.md) | Which captures are current, which are replays or fallbacks, and which screens still need one |
 | [Contributing](../CONTRIBUTING.md) · [Security policy](../SECURITY.md) | How to contribute; how to report a vulnerability |
 
 ## Engineering evidence
@@ -27,7 +28,8 @@ Decision identifiers such as `D-56` or `D-81` in code comments and API descripti
 | [Repository security and CI](repository-security.md) | The automated checks, GitHub security settings, and open code-scanning alerts |
 | [Engineering readiness](engineering-readiness.md) | Scope, implemented controls, known gaps and deferred controls |
 | [AWS and AI evidence](aws-and-ai-evidence.md) | Every owner-run AWS and live-AI observation, and what remains unverified |
-| [Deployment verification, 2026-12-20](deployment-verification-2026-12-20.md) | The record of the one full AWS rehearsal (revision `963c5d0`) |
+| [Deployment verification, 2027-01-01](deployment-verification-2027-01-01.md) | The rehearsal of revision `ffbe9fa` and the usability review on it |
+| [Deployment verification, 2026-12-20](deployment-verification-2026-12-20.md) | The record of the first full AWS rehearsal (revision `963c5d0`) |
 | [Dependency advisories](dependency-advisories.md) | Advisory assessments and their dates |
 | [Third-party notices](third-party-notices.md) | Bundled fonts and their licence |
 | [Release notes v0.2.0](release-notes/v0.2.0.md) | The calculator and payroll review, and the dependency updates since v0.1.0 |

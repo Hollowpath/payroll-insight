@@ -4,6 +4,7 @@ import { ApiError, api } from '../api';
 import { useAuth } from '../auth';
 import { Dialog, Empty, ErrorState, Field, Loading, TableRegion, useLoad } from '../components';
 import type { BindingResult, Holiday, HolidayType, MandatoryKind } from '../types';
+import { YearNotice } from './YearNotice';
 
 /** Types an Admin may choose by hand; UNCLASSIFIED is legacy only and STATUTORY_SUBSTITUTE is derived by the system. */
 const SELECTABLE: { value: HolidayType; label: string }[] = [
@@ -216,6 +217,7 @@ export function CompanyCalendarPage() {
                onChange={(e) => setYear(Number(e.target.value) || year)} />
       </label>
 
+      <YearNotice year={year} onChange={setYear} />
       <section className="card" aria-labelledby="year-status-h">
         <h2 id="year-status-h">{year} calendar status</h2>
         {yearStatus.loading && <p className="muted">Loading status…</p>}
@@ -227,7 +229,7 @@ export function CompanyCalendarPage() {
               {complete && yearStatus.data.completedByName && (
                 <span className="muted">
                   marked Complete by {yearStatus.data.completedByName}
-                  {yearStatus.data.completedAt ? ` on ${new Date(yearStatus.data.completedAt).toLocaleDateString()}` : ''}
+                  {yearStatus.data.completedAt ? ` on ${new Date(yearStatus.data.completedAt).toLocaleDateString('en-MY', { timeZone: 'Asia/Kuala_Lumpur', dateStyle: 'medium' })}` : ''}
                 </span>
               )}
             </p>
@@ -257,7 +259,7 @@ export function CompanyCalendarPage() {
             {complete && yearStatus.data.jurisdiction && (
               <p className="muted">
                 Completed for {yearStatus.data.jurisdiction.replace(/_/g, ' ')}; the annual public-holiday notice was confirmed
-                {yearStatus.data.noticeDeclaredAt ? ` on ${new Date(yearStatus.data.noticeDeclaredAt).toLocaleDateString()}` : ''}.
+                {yearStatus.data.noticeDeclaredAt ? ` on ${new Date(yearStatus.data.noticeDeclaredAt).toLocaleDateString('en-MY', { timeZone: 'Asia/Kuala_Lumpur', dateStyle: 'medium' })}` : ''}.
               </p>
             )}
             {isAdmin && !complete && (

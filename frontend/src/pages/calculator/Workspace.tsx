@@ -153,7 +153,7 @@ export function Workspace({ month, defaults }: { month: string; defaults: Calcul
           <MainInputs draft={draft} errors={errors} onChange={change} />
           <AdvancedInputs draft={draft} errors={errors} onChange={change} />
           <div className="actions">
-            <button type="submit" className="button primary">Update figures</button>
+            <span className="muted">Figures update as you change the inputs.</span>
             <button type="button" className="button" onClick={reset}>Reset to baseline</button>
           </div>
         </form>

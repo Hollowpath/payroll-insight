@@ -6,6 +6,8 @@ Synthetic data only. Scope and costs: [hosted-demo-launch-plan.md](hosted-demo-l
 >
 > **Status as of 2026-12-21.** The scripts passed offline checks against a stand-in AWS CLI (section 11) and have since **run against AWS**: five earlier live runs (sections 13 to 17), the Cognito-only account harness (three live runs: the first stopped at the RESEND check, then a full run and a targeted run), and a full rehearsal on 2026-12-20 ([deployment-verification-2026-12-20.md](deployment-verification-2026-12-20.md)). The AWS recheck (30 PASS, 0 FAIL) and a Cost Explorer review (account-wide, net USD 0.00 after credits for 2026-12-20 to 2026-12-21) were done on 2026-12-21; **the final invoice remains subject to AWS billing updates.** What is live, offline-only, pending or untested is in the ledger directly below.
 
+> **Update, 1 January 2027.** A further rehearsal of revision `ffbe9fa` ran and was torn down: [deployment-verification-2027-01-01.md](deployment-verification-2027-01-01.md). Its 24-hour recheck and billing are pending. The ledger below describes the 2026-12-20 rehearsal.
+
 ## Current verification ledger
 Sources: the offline suites, the Cognito-only harness runs, the 2026-12-20 rehearsal record (`docs/deployment-verification-2026-12-20.md`, tested revision `963c5d0a338a29c0780b12f0abfd494a10835002`) and the owner's and Codex's reports. **Codex is an AI coding assistant: its checks are AI-assisted review of material the owner supplied, not an independent human audit.** Nothing here comes from a new AWS call.
 

@@ -55,6 +55,8 @@ Start the frontend as in getting-started.md step 6. The base accounts are in `.l
 
 Employee B joins in March and Employee C in June, so payroll for those months would be blocked on purpose; stop at February.
 
+> **Screen wording updated 1 January 2027.** The figures below were validated as described above. The wording quoted in sections 5 and 7 was updated from the current code and has not been re-run on this demo database.
+
 ## Expected results
 | | January 2026 | February 2026 |
 |---|---|---|
@@ -67,12 +69,12 @@ Employee B joins in March and Employee C in June, so payroll for those months wo
 The company comparison (February minus January) reads **+RM 85.30** net pay: gross +100.00 and deductions +14.70, from one employee (Synthetic Employee A) with different saved amounts. Neither screen states a cause, because the saved results do not record one.
 
 ## 5. What to look at
-- **Employee A → Payslips → 2026-02 → Explain my pay.** With no AI model the page reads "Based on your saved payslip" and leads with net pay and the change from January, then cards for working days, contribution basis, PCB inputs, the comparison with January and a deduction glossary, each with one link to the payslip and an expandable list of the saved figures. A payslip PDF shows "being prepared" unless you also start the document worker.
+- **Employee A → Payslips → 2026-02 → Explain my pay.** With no AI model the page opens with **What changed**: take-home pay is RM 85.30 more than in January 2026, mainly because basic pay was RM 100.00 higher, then the deductions that moved. Below are net pay and the note "Based on your saved payslip". Open **Details behind your pay** for the points and their saved figures, or **All earnings and deductions** for every line. **Compare the two months** shows the component table. A payslip PDF shows "being prepared" unless you also start the document worker.
 - **Payroll Officer → Payroll → 2026-02 → What changed in this month's company payroll?** → compare with `2026-01` → **Show what changed.** Try **Show changes only** and the **Largest net-pay change** sort, and follow a record link back to a breakdown. The Admin sees the same comparison from *Company payroll*.
 - **Admin → Holidays.** The year is Complete, so removing or moving a holiday is locked with a stated reason; the binding Federal holiday exception remains.
 
 ## 6. Try the Payroll Calculator
-Sign in as **Synthetic Employee A** and open **Calculator**. Choose **February 2026**: the personal baseline shows estimated take-home pay of **RM 3,430.35**, matching the payslip. Change **Monthly basic salary (RM)** to `4200.00` and select **Update figures**:
+Sign in as **Synthetic Employee A** and open **Calculator**. Choose **February 2026**: the personal baseline shows estimated take-home pay of **RM 3,430.35**, matching the payslip. Change **Monthly basic salary (RM)** to `4200.00`; the figures update by themselves:
 
 | | Baseline | Scenario | Change |
 |---|---|---|---|
@@ -88,8 +90,8 @@ Sign in as the **Payroll Officer** (or Admin), open the `2026-02` payroll run an
 
 | Ask | Answer on the demo database |
 |---|---|
-| Why did net payroll change compared with the previous month? | Company net pay rose by RM85.30; basic pay +RM100.00; largest contributor Synthetic Employee A (+RM85.30) |
-| Why did Synthetic Employee A's net pay change? | Net pay RM3,345.05 to RM3,430.35: salary RM3,800.00 to RM3,900.00, total deductions +14.70 (EPF, SOCSO, EIS, PCB) |
+| Why did net payroll change compared with the previous month? | Company net pay rose by RM 85.30, mainly because basic pay added RM 100.00. Deductions took RM 14.70 more. Largest contributor: Synthetic Employee A (+RM 85.30). |
+| Why did Synthetic Employee A's net pay change? | Net pay rose by RM 85.30, mainly because basic pay added RM 100.00; deductions took RM 14.70 more. Open **Show evidence and calculations** for salary RM 3,800.00 to RM 3,900.00 and the EPF, SOCSO, EIS and PCB differences |
 | Did that employee work overtime on 14 January? | No approved overtime saved; paid working day. No month figures are shown for a day |
 | What about overtime last week? | No figures: it checks one day at a time and asks for a work date, showing the employee from the conversation beside the request; reply with just a date, such as `14 January`. This is newer than v0.2.0, which returns month figures here |
 

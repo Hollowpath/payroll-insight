@@ -191,7 +191,7 @@ describe('overtime submission', () => {
     expect(within(row).getByText('90 min (1.5 h)')).toBeInTheDocument();
     expect(within(row).getByText('Month-end close')).toBeInTheDocument();
     expect(within(row).getByText('Pending')).toBeInTheDocument();
-    expect(row.textContent).toContain('2026-08-04 01:02:03 UTC');
+    expect(row.textContent).toContain('4 Aug 2026, 9:02 am');
     expect(calls.filter((c) => c === 'GET /api/overtime/my/requests')).toHaveLength(2); // initial load + refresh
     expect(screen.getByLabelText('Work date')).toHaveValue(''); // form cleared
   });
@@ -295,7 +295,7 @@ describe('overtime submission', () => {
     expect(within(table).getByText('Not worked that day')).toBeInTheDocument();
     expect(within(table).getByText('Rejected')).toBeInTheDocument();
     expect(within(table).getByText('240 min (4 h)')).toBeInTheDocument();
-    expect(table.textContent).toContain('2026-08-05 09:00:00 UTC');
+    expect(table.textContent).toContain('5 Aug 2026, 5:00 pm');
     expect(screen.getByRole('main').textContent).not.toMatch(PAY_LIKE);
     expect(screen.getByRole('main').textContent).not.toMatch(/\d\.\d\d\b/); // no currency-style figures
   });
@@ -460,7 +460,7 @@ describe('overtime approvals', () => {
     expect(calls).toContain('GET /api/overtime/approvals?status=ALL');
     expect(within(otTable()).getByText('Approved')).toBeInTheDocument();
     expect(within(otTable()).getByText(/Synthetic Officer/)).toBeInTheDocument();
-    expect(otTable().textContent).toContain('2026-08-05 10:00:00 UTC');
+    expect(otTable().textContent).toContain('5 Aug 2026, 6:00 pm');
 
     await user.click(screen.getByRole('button', { name: 'Pending' }));
     await waitFor(() => expect(within(otTable()).getAllByRole('row')).toHaveLength(2));

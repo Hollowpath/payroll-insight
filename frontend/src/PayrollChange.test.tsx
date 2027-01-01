@@ -100,6 +100,7 @@ describe('the comparison page', () => {
     expect(screen.getByText('Company net-pay change').parentElement).toHaveTextContent('+RM 100.00');
     expect(within(totals).getByRole('row', { name: /Net pay/ })).toHaveTextContent('+100.00');
     expect(changeCalls(calls)).toEqual([`GET ${PATH}`]);
+    expect(screen.getByText(/Saved company net pay is RM 10,600\.00 in 2026-02 \(revision 2\) and RM 10,500\.00 in 2026-01/)).toBeInTheDocument();
   });
 
   it('works for the Payroll Officer, and the Employee never reaches it or calls the endpoint', async () => {

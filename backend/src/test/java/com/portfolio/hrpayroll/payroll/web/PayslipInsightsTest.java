@@ -78,6 +78,26 @@ class PayslipInsightsTest {
         return new PreviousMonth(februarySlip(), februaryDetail());
     }
 
+    @Test
+    void saysWhyTakeHomePayChangedLeadingWithTheOvertimeAndWhatLeftBasicPayAlone() {
+        OwnPayslipView january = slip("2026-01", "3500.00", "0.00", "3500.00", "385.00", "17.25", "0.00", "6.90", "0.00", "409.15", "3090.85");
+        OwnPayslipView february = slip("2026-02", "3500.00", "50.49", "3550.49", "385.00", "17.75", "0.00", "7.10", "0.00", "409.85", "3140.64");
+        Detail was = new Detail(31, 31, 20, 20, 0, 0, 0, 0, new BigDecimal("3500.00"), 31, new BigDecimal("3500.00"), new BigDecimal("0.00"),
+                0, new BigDecimal("0.00"), List.of(), new BigDecimal("3500.00"), new BigDecimal("3500.00"), new BigDecimal("6000.00"), false, null);
+        Detail now = new Detail(28, 28, 18, 18, 1, 0, 0, 0, new BigDecimal("3500.00"), 28, new BigDecimal("3500.00"), new BigDecimal("0.00"),
+                120, new BigDecimal("50.49"), List.of(new OtLine(120, new BigDecimal("3500.00"), "2026-02-10")),
+                new BigDecimal("3500.00"), new BigDecimal("3550.49"), new BigDecimal("6000.00"), false, null);
+
+        assertThat(PayslipInsights.changes(february, now, new PreviousMonth(january, was))).containsExactly(
+                "You took home RM 49.79 more than in January 2026, mainly because you were paid for 2 hours of approved overtime on 10 February, which added RM 50.49.",
+                "RM 0.70 more went to deductions: SOCSO RM 0.50 more and EIS RM 0.20 more.",
+                "Your basic pay stayed at RM 3,500.00. Your 1 day of approved annual leave was paid, so it did not reduce it.");
+        // No earlier month, or saved parts that do not add up to the change: nothing is claimed.
+        assertThat(PayslipInsights.changes(february, now, null)).isEmpty();
+        OwnPayslipView wrong = slip("2026-02", "3500.00", "50.49", "3550.49", "385.00", "17.75", "0.00", "7.10", "0.00", "409.85", "3200.00");
+        assertThat(PayslipInsights.changes(wrong, now, new PreviousMonth(january, was))).isEmpty();
+    }
+
     static Map<String, ExplanationStatement> byType(List<ExplanationStatement> list) {
         Map<String, ExplanationStatement> m = new LinkedHashMap<>();
         for (ExplanationStatement s : list) m.put(s.type(), s);

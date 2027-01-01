@@ -4,6 +4,12 @@ import com.portfolio.hrpayroll.payroll.web.PayrollManagementViews.EvidenceRef;
 import com.portfolio.hrpayroll.payroll.web.PayrollManagementViews.ExplanationStatement;
 import com.portfolio.hrpayroll.payroll.web.PayrollManagementViews.OwnPayslipView;
 import java.math.BigDecimal;
+import java.text.DecimalFormat;
+import java.text.DecimalFormatSymbols;
+import java.time.LocalDate;
+import java.time.YearMonth;
+import java.time.format.TextStyle;
+import java.util.Locale;
 import java.math.BigInteger;
 import java.math.RoundingMode;
 import java.util.ArrayList;
@@ -69,7 +75,9 @@ final class PayslipInsights {
 
     // ---- the saved figures beyond the payslip view
 
-    record OtLine(int minutes, BigDecimal monthlyBasic) {}
+    record OtLine(int minutes, BigDecimal monthlyBasic, String workDate) {
+        OtLine(int minutes, BigDecimal monthlyBasic) { this(minutes, monthlyBasic, null); }
+    }
 
     record Pcb(BigDecimal amount, BigDecimal ytdGross, BigDecimal ytdEpf, BigDecimal ytdPcb, BigDecimal currentGross, boolean belowThreshold) {}
 
@@ -91,7 +99,7 @@ final class PayslipInsights {
                 List<OtLine> lines = new ArrayList<>();
                 for (Object o : (List<Object>) ot.get("lines")) {
                     Map<String, Object> l = (Map<String, Object>) o;
-                    lines.add(new OtLine(integer(l.get("minutes")), money(l.get("monthlyBasic"))));
+                    lines.add(new OtLine(integer(l.get("minutes")), money(l.get("monthlyBasic")), l.get("workDate") == null ? null : String.valueOf(l.get("workDate"))));
                 }
                 Pcb pcb = null;
                 Object rawPcb = result.get("pcb");
@@ -308,7 +316,8 @@ final class PayslipInsights {
             addCount(counts, "Paid working days", pd.paid(), d.paid(), "");
             addCount(counts, "Approved annual leave days", pd.annualLeave(), d.annualLeave(), "");
             addCount(counts, "Approved unpaid working days", pd.unpaid(), d.unpaid(), "");
-            addCount(counts, "Days basic pay is paid for", pd.eligibleDays(), d.eligibleDays(), "");
+            // A shorter month changes this count without changing pay: shown only when basic pay itself differs.
+            if (pd.basicPayable().compareTo(d.basicPayable()) != 0) addCount(counts, "Days basic pay is paid for", pd.eligibleDays(), d.eligibleDays(), "");
             addCount(counts, "Overtime", pd.otMinutes(), d.otMinutes(), " minutes");
             t.append(counts.isEmpty() ? " The saved working-day counts and overtime minutes are the same in both months."
                     : " Saved counts that differ (" + prev.view().wageMonth() + " → " + p.wageMonth() + "): " + String.join("; ", counts) + ".");
@@ -319,6 +328,101 @@ final class PayslipInsights {
                 ref("prev.net", "Net pay in " + prev.view().wageMonth(), plain(before), MYR, "/payslips?payslip=" + prev.view().runId()),   // the earlier month's own payslip
                 ref("cmp.netChange", "Change in net pay", PayslipChangeComparison.signed(change), MYR, link));
         return Optional.of(new ExplanationStatement(MONTH_COMPARISON, t.toString(), refs));
+    }
+
+    // ---- the short answer to "what changed?"
+
+    private static final List<String> DEDUCTION_CODES = List.of("epf", "socso", "skbbk", "eis", "pcb");
+
+    /**
+     * Plain sentences saying which saved amounts differ from the previous Paid month, most useful first. No cause is claimed and no AI is
+     * involved. Empty when there is nothing to compare with, or when the saved components do not add up to the change in net pay.
+     */
+    static List<String> changes(OwnPayslipView p, Detail d, PreviousMonth prev) {
+        if (d == null || prev == null || prev.view().wageMonth().equals(p.wageMonth())) return List.of();
+        BigDecimal net = amount(p.netPay()), before = amount(prev.view().netPay());
+        if (net == null || before == null) return List.of();
+        BigDecimal change = net.subtract(before);
+        BigDecimal basic = difference(p, prev.view(), "basicPayable"), overtime = difference(p, prev.view(), "overtimePay");
+        BigDecimal deductions = BigDecimal.ZERO;
+        List<String> moved = new ArrayList<>();
+        for (String c : DEDUCTION_CODES) {
+            BigDecimal diff = difference(p, prev.view(), c);
+            deductions = deductions.add(diff);
+            if (diff.signum() != 0) moved.add(COMPONENT_LABELS.get(c) + " " + ringgit(diff.abs()) + (diff.signum() > 0 ? " more" : " less"));
+        }
+        if (basic.add(overtime).subtract(deductions).compareTo(change) != 0) return List.of();
+
+        String month = monthName(prev.view().wageMonth());
+        BigDecimal had = component(prev.view(), "overtimePay");
+        boolean overtimeIsNew = had == null || had.signum() == 0;
+
+        // The reasons that pushed take-home pay the same way it went, the biggest first.
+        record Reason(BigDecimal effect, String words) {}
+        List<Reason> reasons = new ArrayList<>();
+        if (overtime.signum() != 0) {
+            reasons.add(new Reason(overtime, overtimeIsNew && overtime.signum() > 0
+                    ? "you were paid for " + overtimeWorked(d) + ", which added " + ringgit(overtime)
+                    : "overtime pay was " + ringgit(overtime.abs()) + (overtime.signum() > 0 ? " higher" : " lower")));
+        }
+        if (basic.signum() != 0) {
+            reasons.add(new Reason(basic, "basic pay was " + ringgit(basic.abs()) + (basic.signum() > 0 ? " higher" : " lower")));
+        }
+        if (deductions.signum() != 0) {
+            reasons.add(new Reason(deductions.negate(), "deductions were " + ringgit(deductions.abs()) + (deductions.signum() > 0 ? " higher" : " lower")));
+        }
+        Reason main = reasons.stream().filter(r -> r.effect().signum() == change.signum())
+                .max(java.util.Comparator.comparing((Reason r) -> r.effect().abs())).orElse(null);
+
+        List<String> out = new ArrayList<>();
+        if (change.signum() == 0) {
+            out.add("You took home the same as in " + month + ": " + ringgit(net) + ".");
+        } else {
+            String lead = "You took home " + ringgit(change.abs()) + (change.signum() > 0 ? " more" : " less") + " than in " + month;
+            out.add(main == null ? lead + "." : lead + (reasons.size() == 1 ? " because " : ", mainly because ") + main.words() + ".");
+        }
+        for (Reason r : reasons) {
+            if (r == main) continue;
+            if (r.effect().compareTo(deductions.negate()) == 0 && deductions.signum() != 0) continue;   // said below, item by item
+            out.add(Character.toUpperCase(r.words().charAt(0)) + r.words().substring(1) + ".");
+        }
+        if (!moved.isEmpty()) {
+            String total = deductions.signum() == 0 ? "Your deductions changed but cancel each other out"
+                    : ringgit(deductions.abs()) + (deductions.signum() > 0 ? " more" : " less") + " went to deductions";
+            out.add(total + ": " + joinList(moved) + ".");
+        }
+        if (basic.signum() == 0) {
+            out.add("Your basic pay stayed at " + ringgit(d.basicPayable())
+                    + (d.annualLeave() > 0 && d.unpaid() == 0
+                    ? ". Your " + count(d.annualLeave(), "day") + " of approved annual leave " + (d.annualLeave() == 1 ? "was" : "were") + " paid, so it did not reduce it."
+                    : "."));
+        } else {
+            out.add("Your basic pay this month is " + ringgit(d.basicPayable()) + ".");
+        }
+        return out;
+    }
+
+    private static BigDecimal difference(OwnPayslipView now, OwnPayslipView before, String code) {
+        BigDecimal a = component(now, code), b = component(before, code);
+        return (a == null ? BigDecimal.ZERO : a).subtract(b == null ? BigDecimal.ZERO : b);
+    }
+
+    /** "2 hours of approved overtime on 10 February", from the saved lines. */
+    private static String overtimeWorked(Detail d) {
+        int h = d.otMinutes() / 60, m = d.otMinutes() % 60;
+        String time = h == 0 ? count(m, "minute") : count(h, "hour") + (m == 0 ? "" : " " + count(m, "minute"));
+        List<String> dates = d.otLines().stream().map(OtLine::workDate).filter(java.util.Objects::nonNull).distinct().sorted()
+                .map(LocalDate::parse).map(date -> date.getDayOfMonth() + " " + date.getMonth().getDisplayName(TextStyle.FULL, Locale.ENGLISH)).toList();
+        return time + " of approved overtime" + (dates.isEmpty() || dates.size() > 3 ? "" : " on " + joinList(dates));
+    }
+
+    private static String monthName(String wageMonth) {
+        YearMonth m = YearMonth.parse(wageMonth);
+        return m.getMonth().getDisplayName(TextStyle.FULL, Locale.ENGLISH) + " " + m.getYear();
+    }
+
+    private static String ringgit(BigDecimal v) {
+        return "RM " + new DecimalFormat("#,##0.00", DecimalFormatSymbols.getInstance(Locale.ROOT)).format(v);
     }
 
     private static void addCount(List<String> out, String label, int before, int now, String unit) {

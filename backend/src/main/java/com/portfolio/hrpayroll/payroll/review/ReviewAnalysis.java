@@ -133,7 +133,7 @@ final class ReviewAnalysis {
     }
 
     static String rm(BigDecimal v) {
-        return (v.signum() < 0 ? "-RM" : "RM") + grouped(v.abs());
+        return (v.signum() < 0 ? "-RM " : "RM ") + grouped(v.abs());
     }
 
     static String change(BigDecimal v) {

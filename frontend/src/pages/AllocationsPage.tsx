@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { ApiError, api } from '../api';
 import { Empty, ErrorState, Field, Loading, TableRegion, roleLabel, useLoad } from '../components';
 import type { AllocationHistoryEntry, AllocationRow } from '../types';
+import { YearNotice } from './YearNotice';
 
 /** Admin: assign or change each person's yearly annual-leave entitlement (reason required, history kept). */
 export function AllocationsPage() {
@@ -63,6 +64,7 @@ export function AllocationsPage() {
         <input type="number" aria-label="Entitlement year" value={year} min={2000} max={2100} style={{ width: '6rem' }}
                onChange={(e) => { setYear(Number(e.target.value) || year); setTarget(null); setHistory(null); }} />
       </label>
+      <YearNotice year={year} onChange={(y) => { setYear(y); setTarget(null); setHistory(null); }} />
       {message && <p role="status" className="state">{message}</p>}
       {failure && !target && <p role="alert" className="state state-error">{failure}</p>}
 
