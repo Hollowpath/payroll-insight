@@ -163,8 +163,8 @@ class HostedRuntimeConfiguration {
     @RestController
     @Profile("hosted & !operator & !maintenance")
     static class RuntimeEmailEndpoints extends AccountEmailEndpoints {
-        RuntimeEmailEndpoints(AccountEmailChangeService service, SessionStore sessions, HostedAuthSettings settings, HostedLoginService login) {
-            super(service, sessions, settings.issuer(), login);
+        RuntimeEmailEndpoints(AccountEmailChangeService service, HostedLoginService login) {
+            super(service, login);
         }
     }
 

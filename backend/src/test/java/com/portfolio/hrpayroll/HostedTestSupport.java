@@ -1,6 +1,13 @@
 package com.portfolio.hrpayroll;
 
+import static org.assertj.core.api.Assertions.assertThat;
+
 import com.portfolio.hrpayroll.hostedauth.HostedEndpointPolicy;
+import com.portfolio.hrpayroll.hostedauth.HostedSessions;
+import com.portfolio.hrpayroll.hostedauth.LoginTransactionStore;
+import com.portfolio.hrpayroll.hostedauth.OpaqueValue;
+import com.portfolio.hrpayroll.hostedauth.SessionCookies;
+import jakarta.servlet.http.Cookie;
 import java.net.URI;
 import java.security.SecureRandom;
 import java.util.Base64;
@@ -14,6 +21,8 @@ import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
+import org.springframework.http.HttpHeaders;
+import org.springframework.test.web.servlet.MvcResult;
 
 /**
  * Shared test plumbing for starting the application in hosted mode against the disposable PostgreSQL (as the restricted runtime role,
@@ -28,7 +37,70 @@ final class HostedTestSupport {
     static final String PKCE_KEY = randomKey();
     static final String CSRF_KEY = randomKey();
 
+    /** The sign-in marker these tests' browser wrote (the application writes a fresh one per click). */
+    static final String ATTEMPT = OpaqueValue.generate();
+
     private HostedTestSupport() {}
+
+    static Cookie attemptCookie() {
+        return new Cookie(SessionCookies.ATTEMPT, ATTEMPT);
+    }
+
+    /** What a signed-in browser holds: the sign-in secret and the proof of one transaction (the marker is {@link #ATTEMPT}). */
+    record Credential(String secret, String proofName, String proof) {
+        Cookie[] cookies() {
+            return new Cookie[] {new Cookie(SessionCookies.SECRET, secret), new Cookie(proofName, proof), attemptCookie()};
+        }
+
+        /** As a Cookie request header. */
+        String header() {
+            return SessionCookies.SECRET + "=" + secret + "; " + proofName + "=" + proof + "; " + SessionCookies.ATTEMPT + "=" + ATTEMPT;
+        }
+
+        String binder(byte[] csrfKey) {
+            return SessionCookies.binderFor(csrfKey, secret);
+        }
+    }
+
+    /** The value this answer set under this name, or null (also when it only expired it). */
+    static String cookieValue(MvcResult r, String name) {
+        return r.getResponse().getHeaders(HttpHeaders.SET_COOKIE).stream().filter(c -> c.startsWith(name + "="))
+                .map(c -> c.substring(name.length() + 1, c.indexOf(';'))).filter(v -> !v.isEmpty()).findFirst().orElse(null);
+    }
+
+    /** The proof cookie this answer issued, or null. */
+    static Cookie issuedProof(MvcResult r) {
+        return r.getResponse().getHeaders(HttpHeaders.SET_COOKIE).stream().filter(c -> c.startsWith(SessionCookies.PROOF_PREFIX))
+                .map(c -> new Cookie(c.substring(0, c.indexOf('=')), c.substring(c.indexOf('=') + 1, c.indexOf(';'))))
+                .filter(c -> !c.getValue().isEmpty()).findFirst().orElse(null);
+    }
+
+    /** The browser after a start and a successful callback, or null if the callback issued nothing. */
+    static Credential credential(MvcResult start, MvcResult callback) {
+        Cookie proof = issuedProof(callback);
+        return proof == null ? null : new Credential(cookieValue(start, SessionCookies.SECRET), proof.getName(), proof.getValue());
+    }
+
+    /** A session made through the real transaction consume and the audited, atomic sign-in, without HTTP. */
+    static Credential signIn(LoginTransactionStore transactions, HostedSessions sessions, byte[] csrfKey, UUID link) {
+        String secret = OpaqueValue.generate();
+        String binder = SessionCookies.binderFor(csrfKey, secret);
+        LoginTransactionStore.Started s = transactions.start("/home", binder, ATTEMPT);
+        UUID tx = transactions.consume(s.rawState(), binder).orElseThrow().id();
+        return new Credential(secret, SessionCookies.proofName(tx), sessions.signIn(tx, link, binder, ATTEMPT).orElseThrow().proof());
+    }
+
+    /** The login transaction a proof cookie belongs to. */
+    static UUID transactionOf(String proofName) {
+        String hex = proofName.substring(SessionCookies.PROOF_PREFIX.length());
+        return UUID.fromString(hex.replaceFirst("(.{8})(.{4})(.{4})(.{4})(.{12})", "$1-$2-$3-$4-$5"));
+    }
+
+    /** Asserts that the answer only expires proofs, and in particular never touches the secret or the binder. */
+    static void assertOnlyExpiresProofs(MvcResult r) {
+        assertThat(r.getResponse().getHeaders(HttpHeaders.SET_COOKIE)).allSatisfy(c ->
+                assertThat(c).startsWith(SessionCookies.PROOF_PREFIX).contains("=;").contains("Max-Age=0"));
+    }
 
     static String randomKey() {
         byte[] b = new byte[32];

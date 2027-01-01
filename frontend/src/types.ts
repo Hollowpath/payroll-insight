@@ -20,6 +20,8 @@ export interface Me {
   displayName: string;
   employeeId: string | null;
   employeeNo: string | null;
+  /** Hosted mode, from /auth/me only: the CSRF token for this session. */
+  csrfToken?: string;
 }
 
 export interface LoginResponse {

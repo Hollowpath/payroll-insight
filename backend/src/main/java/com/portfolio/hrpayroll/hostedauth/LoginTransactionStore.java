@@ -4,6 +4,7 @@ import com.portfolio.hrpayroll.common.OperationalClock;
 import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -32,19 +33,22 @@ public class LoginTransactionStore {
         this.clock = clock;
     }
 
-    public Started start(String returnPath) {
-        return insert(returnPath, null, null);
+    /**
+     * {@code rawBinder} is derived from the browser's sign-in secret and {@code attempt} is the browser's marker for this click (see
+     * {@link SessionCookies}); the marker ends the raw state, so the stored state hash covers it.
+     */
+    public Started start(String returnPath, String rawBinder, String attempt) {
+        return insert(returnPath, null, null, rawBinder, attempt);
     }
 
     /** An explicit step-up: bound to the account and application session that asked for it. */
-    public Started startStepUp(String returnPath, UUID accountId, UUID sessionId) {
-        return insert(returnPath, accountId, sessionId);
+    public Started startStepUp(String returnPath, UUID accountId, UUID sessionId, String rawBinder, String attempt) {
+        return insert(returnPath, accountId, sessionId, rawBinder, attempt);
     }
 
-    private Started insert(String returnPath, UUID accountId, UUID sessionId) {
+    private Started insert(String returnPath, UUID accountId, UUID sessionId, String binder, String attempt) {
         UUID id = UUID.randomUUID();
-        String state = OpaqueValue.generate();
-        String binder = OpaqueValue.generate();
+        String state = OpaqueValue.generate() + "." + attempt;
         String nonce = OpaqueValue.generate();
         OffsetDateTime now = now();
         jdbc.update("INSERT INTO auth_login_transaction (id, state_hash, binder_hash, nonce, return_path, created_at, expires_at, step_up_account_id, step_up_session_id) "
@@ -55,13 +59,13 @@ public class LoginTransactionStore {
 
     /**
      * Atomically claims the transaction: one statement that both checks (matching state and binder, unconsumed, unexpired) and
-     * marks it consumed. The database serialises concurrent updates of the row, so at most one caller ever gets a result; every
+     * marks it consumed. A cancelled transaction is never claimed. The database serialises concurrent updates of the row, so at most one caller ever gets a result; every
      * other caller, concurrent or later, gets empty without learning which condition failed.
      */
     public Optional<Consumed> consume(String rawState, String rawBinder) {
         List<Consumed> rows = jdbc.query("""
                 UPDATE auth_login_transaction SET consumed_at = ?
-                WHERE state_hash = ? AND binder_hash = ? AND consumed_at IS NULL AND expires_at > ?
+                WHERE state_hash = ? AND binder_hash = ? AND consumed_at IS NULL AND cancelled_at IS NULL AND expires_at > ?
                 RETURNING id, nonce, return_path, step_up_account_id, step_up_session_id, created_at""",
                 (rs, n) -> new Consumed(rs.getObject("id", UUID.class), rs.getString("nonce"), rs.getString("return_path"),
                         rs.getObject("step_up_account_id", UUID.class), rs.getObject("step_up_session_id", UUID.class),
@@ -71,6 +75,6 @@ public class LoginTransactionStore {
     }
 
     private OffsetDateTime now() {
-        return OffsetDateTime.ofInstant(clock.clock().instant(), ZoneOffset.UTC);
+        return OffsetDateTime.ofInstant(clock.clock().instant().truncatedTo(ChronoUnit.MICROS), ZoneOffset.UTC);
     }
 }

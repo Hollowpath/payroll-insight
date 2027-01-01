@@ -59,7 +59,7 @@ class HostedStartupIT {
 
     @BeforeEach @AfterEach void clean() { HostedTestSupport.cleanDatabase(); }
 
-    record Browser(String session, String csrf) {}
+    record Browser(String cookie, String csrf, String account) {}
 
     // ---- the operator command -----------------------------------------------------------------------------------------------
 
@@ -153,7 +153,8 @@ class HostedStartupIT {
     }
 
     private Browser signIn(int port, String subject) throws Exception {
-        HttpResponse<String> start = send(port, "GET", "/api/auth/hosted/login", Map.of(), null);
+        HttpResponse<String> start = send(port, "GET", "/api/auth/hosted/login?attempt=" + HostedTestSupport.ATTEMPT,
+                Map.of("Sec-Fetch-Site", "same-origin", "Cookie", "__Host-hrp_attempt=" + HostedTestSupport.ATTEMPT), null);
         assertThat(start.statusCode()).isEqualTo(302);
         Map<String, String> q = new HashMap<>();
         for (String pair : URI.create(start.headers().firstValue("location").orElseThrow()).getRawQuery().split("&")) {
@@ -163,7 +164,8 @@ class HostedStartupIT {
         assertThat(q.get("code_challenge_method")).isEqualTo("S256");
         Instant now = Instant.now();
         JWTClaimsSet claims = new JWTClaimsSet.Builder().issuer(HostedTestSupport.ISSUER).audience(HostedTestSupport.CLIENT_ID).subject(subject).issueTime(Date.from(now))
-                .expirationTime(Date.from(now.plusSeconds(300))).claim("nonce", q.get("nonce")).claim("token_use", "id").build();
+                .expirationTime(Date.from(now.plusSeconds(300))).claim("nonce", q.get("nonce")).claim("token_use", "id")
+                .claim("auth_time", now.getEpochSecond()).build();
         SignedJWT jwt = new SignedJWT(new JWSHeader.Builder(JWSAlgorithm.RS256).keyID("k1").type(JOSEObjectType.JWT).build(), claims);
         jwt.sign(new RSASSASigner(KEY));
         String idToken = jwt.serialize();
@@ -174,14 +176,18 @@ class HostedStartupIT {
         HttpResponse<String> done = send(port, "GET", "/api/auth/hosted/callback?code=" + code + "&state=" + java.net.URLEncoder.encode(q.get("state"), StandardCharsets.UTF_8),
                 Map.of("Cookie", "__Host-hrp_tx=" + binder), null);
         assertThat(done.statusCode()).isEqualTo(302);
-        String session = cookie(done, "__Host-hrp_session");
-        assertThat(session).as("a session was issued, redirect " + done.headers().firstValue("location").orElse("?")).isNotNull();
-        return new Browser(session, cookie(done, "XSRF-TOKEN"));
+        String proof = done.headers().allValues("set-cookie").stream().filter(c -> c.startsWith("__Host-hrp_p_")).findFirst().orElse(null);
+        assertThat(proof).as("a session was issued, redirect " + done.headers().firstValue("location").orElse("?")).isNotNull();
+        String cookies = "__Host-hrp_session=" + cookie(start, "__Host-hrp_session") + "; " + proof.substring(0, proof.indexOf(';'))
+                + "; __Host-hrp_attempt=" + HostedTestSupport.ATTEMPT;
+        JsonNode me = JSON.readTree(send(port, "GET", "/api/auth/me", Map.of("Cookie", cookies), null).body());
+        return new Browser(cookies, me.get("csrfToken").asText(), me.get("userId").asText());
     }
 
     private Map<String, String> as(Browser b, boolean unsafe) {
         Map<String, String> h = new LinkedHashMap<>();
-        h.put("Cookie", "__Host-hrp_session=" + b.session());
+        h.put("Cookie", b.cookie());
+        h.put("X-Expected-Account", b.account());
         if (unsafe) {
             h.put("Origin", HostedTestSupport.ORIGIN);
             h.put("X-XSRF-TOKEN", b.csrf());

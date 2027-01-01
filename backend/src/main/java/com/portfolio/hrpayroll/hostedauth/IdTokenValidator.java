@@ -15,8 +15,8 @@ import java.time.Instant;
 
 /**
  * Validates an OIDC ID token: signature (RS256 only; "none" and HMAC are refused), issuer, a single audience equal to the client
- * id, expiry and issued-at (with a small skew, on the injected clock), the nonce, the "id" token-use marker, and a present
- * subject. The header type must be absent or JWT, so an "at+jwt" access token is refused. Every failure is the same exception
+ * id, expiry and issued-at (with a small skew, on the injected clock), the nonce, the "id" token-use marker, a present
+ * subject, and an {@code auth_time} showing that the holder authenticated for this login transaction. The header type must be absent or JWT, so an "at+jwt" access token is refused. Every failure is the same exception
  * with no detail, because token contents must not reach logs.
  */
 public class IdTokenValidator {
@@ -40,15 +40,12 @@ public class IdTokenValidator {
         processor.setJWTClaimsSetVerifier((claims, context) -> { });
     }
 
-    /** @return the validated subject */
-    public String validate(String idToken, String expectedNonce) throws InvalidIdTokenException {
-        return validate(idToken, expectedNonce, null);
-    }
-
     /**
-     * As {@link #validate(String, String)}, and additionally the token must carry an {@code auth_time} no earlier than {@code authenticatedNotBefore}
-     * (the moment the step-up transaction began, less the clock skew): proof that the holder really authenticated for THIS request, not that the
-     * provider reused an earlier session. Without that claim the token is refused.
+     * The token must carry a numeric {@code auth_time} no earlier than {@code authenticatedNotBefore} (the moment the login transaction began,
+     * less the clock skew) and no later than now (plus the skew): proof that the holder really authenticated for THIS request, not that the
+     * provider reused an earlier session. Without that claim, or without that instant, the token is refused.
+     *
+     * @return the validated subject
      */
     public String validate(String idToken, String expectedNonce, Instant authenticatedNotBefore) throws InvalidIdTokenException {
         try {
@@ -62,7 +59,7 @@ public class IdTokenValidator {
                     && constantTimeEquals(expectedNonce, c.getStringClaim("nonce"))
                     && c.getSubject() != null && !c.getSubject().isBlank() && c.getSubject().length() <= 255
                     && c.getSubject().equals(c.getSubject().strip())
-                    && (authenticatedNotBefore == null || freshAuthentication(c, authenticatedNotBefore, now));
+                    && authenticatedNotBefore != null && freshAuthentication(c, authenticatedNotBefore, now);
             if (!ok) throw new InvalidIdTokenException();
             return c.getSubject();
         } catch (InvalidIdTokenException e) {

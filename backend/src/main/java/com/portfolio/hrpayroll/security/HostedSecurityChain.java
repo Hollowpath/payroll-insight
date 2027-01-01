@@ -42,6 +42,9 @@ public final class HostedSecurityChain {
                 .addFilterAfter(sessionFilter, SecurityContextHolderFilter.class)
                 .authorizeHttpRequests(auth -> {
                     auth.requestMatchers("/api/auth/hosted/**", "/api/auth/mode", "/actuator/health", "/actuator/health/**").permitAll();
+                    // Sign-out answers its own 401: without a live session it still ends the sign-in the browser's secret cookie names, with no
+                    // CSRF token, on the authority of the origin check (already made by the session filter) and that cookie being Strict.
+                    auth.requestMatchers(org.springframework.http.HttpMethod.POST, "/api/auth/logout").permitAll();
                     SecurityConfig.roleRules(auth);
                 })
                 .exceptionHandling(e -> e.authenticationEntryPoint(entryPoint).accessDeniedHandler(accessDenied));

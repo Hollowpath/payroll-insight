@@ -17,7 +17,7 @@ const awaiting = change({ state: 'AWAITING_CODE', maskedNewEmail: 'n***@e***', e
 
 const base = (current: Handler, extra: Record<string, Handler> = {}) => mockApi({
   'GET /api/auth/mode': () => ({ status: 200, body: { mode: 'hosted' } }),
-  'GET /api/auth/me': () => ({ status: 200, body: employee }),
+  'GET /api/auth/me': () => ({ status: 200, body: { ...employee, csrfToken: 'csrf-one' } }),
   'GET /api/account/email-change': current,
   ...extra,
 });
@@ -30,13 +30,11 @@ function open() {
 let go: ReturnType<typeof vi.spyOn>;
 beforeEach(() => {
   go = vi.spyOn(browser, 'go').mockImplementation(() => {});
-  document.cookie = 'XSRF-TOKEN=csrf-one; path=/';
 });
 afterEach(() => {
   go.mockRestore();
   setHostedMode(false);
   setAccessToken(null);
-  document.cookie = 'XSRF-TOKEN=; path=/; max-age=0';
 });
 
 const page = async () => within(await screen.findByRole('region', { name: 'Login email' }));
@@ -59,6 +57,31 @@ describe('Login email page (hosted)', () => {
     expect(p.getByText(/current login email keeps working/i)).toBeInTheDocument();
   });
 
+  it('starts no re-verification in a browser that cannot protect it', async () => {
+    base(() => ({ status: 200, body: awaiting }));
+    const go = vi.spyOn(browser, 'go').mockImplementation(() => {});
+    const user = open();
+    const p = await page();
+    const verify = await p.findByRole('button', { name: 'Verify it is you' });
+    Reflect.deleteProperty(navigator, 'locks');
+    await user.click(verify);
+    expect(p.getByRole('alert')).toHaveTextContent(/cannot protect a new sign-in/);
+    expect(go).not.toHaveBeenCalled();
+  });
+
+  it('says so when the browser refuses the lock for a re-verification', async () => {
+    base(() => ({ status: 200, body: awaiting }));
+    const go = vi.spyOn(browser, 'go').mockImplementation(() => {});
+    const user = open();
+    const p = await page();
+    const verify = await p.findByRole('button', { name: 'Verify it is you' });
+    vi.spyOn(navigator.locks, 'request').mockRejectedValue(new DOMException('refused', 'SecurityError'));
+    await user.click(verify);
+    expect(await p.findByRole('alert')).toHaveTextContent(/cannot protect a new sign-in/);
+    expect(go).not.toHaveBeenCalled();
+    vi.restoreAllMocks();
+  });
+
   it('needs a fresh sign-in before the code can be entered, and sends the step-up request', async () => {
     base(() => ({ status: 200, body: awaiting }));
     const user = open();
@@ -66,7 +89,7 @@ describe('Login email page (hosted)', () => {
     expect(await p.findByText(/confirm it is you by signing in again/i)).toBeInTheDocument();
     expect(p.queryByLabelText('Verification code')).not.toBeInTheDocument();
     await user.click(p.getByRole('button', { name: 'Verify it is you' }));
-    expect(go).toHaveBeenCalledWith('/api/account/email-change/step-up');
+    expect(go).toHaveBeenCalledWith(`/api/account/email-change/step-up?account=${employee.userId}`);
   });
 
   it('confirms the code once the step-up is held, validating it first', async () => {

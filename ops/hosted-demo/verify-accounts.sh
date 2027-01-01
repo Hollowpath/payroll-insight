@@ -174,7 +174,7 @@ login)
   rm -f "$PRIV/auth-code.txt"
   STATE_V="$(openssl rand -hex 16)"; printf '%s' "$STATE_V" > "$PRIV/login.state"
   NONCE="$(openssl rand -hex 16)"; printf '%s' "$NONCE" > "$PRIV/login.nonce"; chmod 600 "$PRIV/login.state" "$PRIV/login.nonce"   # the application sends a nonce on every sign-in and checks it in the ID token
-  PROMPT=""; [ -z "$STEP" ] || PROMPT="&prompt=login"                                                                           # a step-up forces a fresh authentication, as the application does
+  PROMPT="&prompt=login"                                                                                                       # every sign-in forces a fresh authentication, as the application does
   LOGIN_START="$(date -u +%s)"; AUTH_SKEW=60                                                                                    # the application accepts auth_time from (start - 60 s) to (now + 60 s)
   VERIFIER="$(openssl rand -base64 60 | tr '+/' '-_' | tr -d '=\n' | head -c 64)"
   CHALLENGE="$(printf '%s' "$VERIFIER" | openssl dgst -sha256 -binary | openssl base64 -A | tr '+/' '-_' | tr -d '=')"
@@ -212,7 +212,9 @@ login)
     elif [ "$AUTHT" -gt $((NOWT + AUTH_SKEW)) ]; then fail Q9 "auth_time is in the future beyond the application's tolerance"
     else pass Q9 "the step-up ID token carries a fresh auth_time (after this sign-in began: the application accepts it)"; fi
     observe Q9 Q9-prompted "Did the page ask for the email and password AGAIN although this private window already held a session (prompt=login honoured)?"
-  elif [ -n "$AUTHT" ]; then info "L-$SLOT" "the ordinary ID token carries auth_time (not required for an ordinary sign-in)"; fi
+  elif [ -z "$AUTHT" ]; then fail "L-$SLOT" "the ordinary ID token has NO auth_time: the application refuses it"
+  elif [ "$AUTHT" -lt $((LOGIN_START - AUTH_SKEW)) ] || [ "$AUTHT" -gt $((NOWT + AUTH_SKEW)) ]; then fail "L-$SLOT" "auth_time is not from this sign-in (prompt=login not honoured, or the clocks differ): the application refuses it"
+  else pass "L-$SLOT" "the ordinary ID token carries a fresh auth_time (the application accepts it)"; fi
   [ -z "$EXPECT_EMAIL" ] || { [ "$(claim_str "$IC" email)" = "$EXPECT_EMAIL" ] && pass "L-$SLOT" "the ID token's email is the expected address (not shown)" || info "L-$SLOT" "the ID token's email differs from the expected address (not shown)"; }
   [ "$(claim_str "$AC" token_use)" = access ] && [ "$(claim_num "$AC" exp)" -gt "$(date -u +%s)" ] && pass "L-$SLOT" "an access token was issued and is current (5-minute lifetime)" || fail "L-$SLOT" "the access token is not a current access token"
   HAS="$(printf '%s' "$(claim_str "$AC" scope)" | tr ' ' '\n' | grep -c '^aws.cognito.signin.user.admin$' || true)"

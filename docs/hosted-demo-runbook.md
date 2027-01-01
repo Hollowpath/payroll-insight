@@ -42,6 +42,8 @@ The lifetime and ceiling are **proposed settings** in `lib.sh` (`PROPOSED_LIFETI
 For `dns01-file`, the files in `CERT_DIR` are checked on your machine (names the host, key matches, expires after the deadline, not self-signed) before any AWS call.
 
 ## 2. Order of work
+For a walkthrough with 2026 payroll and both AI features, follow [section 26](#26-launch-checklist-manual-test-order-and-screenshot-handoff): it also needs the rehearsal clock and the account steps this list leaves out.
+
 ```bash
 bash ops/hosted-demo/tests/run-all.sh          # offline, no AWS
 bash ops/hosted-demo/05-build-images.sh        # local: migrate, backend, frontend archives
@@ -234,9 +236,10 @@ Needs a run with the stack up (`40-stages.sh <run> all` done) and the Admin able
 
 ```js
 // step 5, in the Admin's signed-in tab (replace both placeholders; nothing is stored)
-const csrf = decodeURIComponent(document.cookie.split('; ').find(c => c.startsWith('XSRF-TOKEN=')).split('=')[1]);
+const me = await fetch('/api/auth/me').then(r => r.json());
+const bound = { 'Content-Type': 'application/json', 'X-XSRF-TOKEN': me.csrfToken, 'X-Expected-Account': me.userId };
 await fetch('/api/identity-links', { method: 'POST', credentials: 'same-origin',
-  headers: { 'Content-Type': 'application/json', 'X-XSRF-TOKEN': csrf },
+  headers: bound,
   body: JSON.stringify({ userId: '<account id from step 4>', subject: '<employee subject>' }) }).then(r => r.status);
 ```
 Refusals: `403` means the caller is not the Admin or the target is not an Employee account (an Admin or Officer link is operator-only); `409` means the account or the subject is already linked. Replacing or revoking a link is not part of the demo (the owner decision of 2026-12-04 in `hosted-runbook.md`): rebuild the environment instead.
@@ -310,7 +313,7 @@ export HRPAYROLL_REVIEW_PLANNER_ENABLED=true   # true, false or unset
 **Check by hand: AI Payroll Review** (needs two Paid months, here January and February). As Admin or Payroll Officer, open the February payroll run, go to **AI Payroll Review** and ask:
 
 - English: `Why did total net pay increase from the previous month?`
-- Malay: `Kenapa jumlah gaji bersih meningkat berbanding bulan sebelumnya?`
+- Malay: first switch **Answer language** to **Bahasa Melayu**, then ask `Kenapa jumlah gaji bersih meningkat berbanding bulan sebelumnya?` The page sends the selected language with every question, so with English selected the answer and badge are in English.
 
 Read the badge on each answer:
 
@@ -324,11 +327,11 @@ Read the badge on each answer:
 
 | What the page says | Meaning |
 |---|---|
-| `AI-assisted explanation — an Amazon Bedrock model chose which points to show first. ...`, with an **Explanation** list | A model reply was accepted |
+| `AI-assisted explanation — an Amazon Bedrock model chose which points to show first. ...`, | A model reply was accepted. No separate list appears: the model only chooses the order of the points under **What your saved payslip shows**, which may be unchanged |
 | `Saved breakdown — an Amazon Bedrock explanation was attempted but not used.` | Fallback |
 | `Saved breakdown — the daily limit for provider-assisted explanations was reached, so no provider was asked.` | The daily cap of 10; nothing was sent |
 
-The saved record holds the same outcome (`payslip_explanation.status` `SUCCEEDED` or `FALLBACK`, and `last_error_code`). The page and the badge are what the application recorded. Neither proves that AWS served or billed a call: for that, read the account's own Bedrock usage or invocation records for the region and time. The review planner has had no live check, and its 300 token reply limit with this model is untested live.
+The saved record holds the same outcome (`payslip_explanation.status` `SUCCEEDED` or `FALLBACK`, and `last_error_code`). The page and the badge are what the application recorded. Neither proves that AWS served or billed a call: for that, check CloudWatch in the Bedrock region, namespace `AWS/BedrockMantle` ([AWS: Mantle metrics](https://docs.aws.amazon.com/bedrock/latest/userguide/monitoring-mantle-metrics.html)), for `Inferences` and token counts at the times you asked. Bedrock model invocation logging does not cover this endpoint. The review planner has had no live check, and its 300 token reply limit with this model is untested live.
 
 **What the launch does when it is on**
 - **Host role:** exactly one extra statement, `{"Effect":"Allow","Action":["bedrock-mantle:CreateInference"],"Resource":"arn:aws:bedrock-mantle:<region>:<account>:project/*"}`. No other Bedrock action, no bearer-token action, no queue permission.
@@ -375,8 +378,9 @@ Every step below was run through the application's own API by the packaged smoke
 
 ```js
 // in the Admin's signed-in tab; send once per call (replace the placeholders)
-const csrf = decodeURIComponent(document.cookie.split('; ').find(c => c.startsWith('XSRF-TOKEN=')).split('=')[1]);
-const post = (url, body) => fetch(url, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-XSRF-TOKEN': csrf }, body: JSON.stringify(body) }).then(r => r.status);
+const me = await fetch('/api/auth/me').then(r => r.json());
+const bound = { 'Content-Type': 'application/json', 'X-XSRF-TOKEN': me.csrfToken, 'X-Expected-Account': me.userId };
+const post = (url, body) => fetch(url, { method: 'POST', credentials: 'same-origin', headers: bound, body: JSON.stringify(body) }).then(r => r.status);
 await post('/api/employees/<employeeId>/jurisdiction', { jurisdiction: 'SELANGOR', effectiveFrom: '<join date>', reason: 'Company work jurisdiction' });
 await post('/api/employees/<employeeId>/tax-declaration', { effectiveFrom: '<join date>', taxResidency: 'RESIDENT', category1: 'YES', priorEmployerIncome: 'NO', tp1OptionalClaims: 'NO', zakat: 'NO',
   disability: 'NO', dependants: 'NO', benefitsInKind: 'NO', livingAccommodation: 'NO', additionalRemuneration: 'NO', specialTaxRegime: 'NO', reason: 'Starting supported profile' });
@@ -510,3 +514,65 @@ Not verified by this harness: the app's own callback and invitation links (a rea
 
 ## 25. Verification ledger (moved to the top of this page)
 The ledger is now directly below the status block at the top of this page, so that the current state is read before the long run history. Other documents that cite "runbook section 25" mean that ledger.
+
+## 26. Launch checklist, manual test order and screenshot handoff
+For one walkthrough with both AI features. Nothing here has been run on AWS as a whole. Payroll supports 2026 only, so from 2027 the run **must** use the rehearsal clock (sections 20 and 12); a public-domain launch cannot create a Paid 2026 month. Build from a checkout that has both the review planner switch and the sign-out changes. Credentials, account ids and subjects stay in the run's private files: never copy them into notes, chats or screenshots.
+
+### Settings (Git Bash)
+```bash
+export EXPECTED_ACCOUNT_ID=<12-digit account id>
+export DEMO_HOST=hr-demo.test CERT_METHOD=local-ca
+export CERT_DIR="$HOME/hrp-demo-ca/leaf" LOCAL_CA_CERT="$HOME/hrp-demo-ca/ca/ca.pem"
+export ALLOWED_HTTPS_CIDR=<your public IP>/32
+export DEMO_DEADLINE_UTC=<YYYY-MM-DDTHH:MM:SSZ, 1 to 24 hours ahead>
+export COMPOSE_VERSION=<reviewed release> COMPOSE_SHA256=<its 64-hex SHA-256>
+export REHEARSAL=yes DOCUMENTS_WORKER=yes
+export EXPLANATIONS=bedrock-mantle HRPAYROLL_REVIEW_PLANNER_ENABLED=true
+```
+Optional: `BEDROCK_REGION` (default `eu-west-2`), `BEDROCK_MODEL_ID` (default `openai.gpt-oss-20b`).
+
+### Launch, in order (from `ops/hosted-demo/`)
+1. `bash 05-build-images.sh`
+2. `bash local-ca.sh init "$HOME/hrp-demo-ca"` (a new directory if the CA is over 14 days old), then `bash local-ca.sh issue "$HOME/hrp-demo-ca"`
+3. `bash 10-launch.sh`, then `bash local-ca.sh commands "$HOME/hrp-demo-ca" <run>` and apply the hosts entry and CA trust it prints
+4. `bash 20-cognito.sh <run>`, `bash 25-accounts.sh <run>`, `bash 30-certificate.sh <run>`
+5. `REHEARSAL_TARGET=2026-01-30T19:00:00+08:00 bash 40-stages.sh <run> all`, then `bash 50-smoke.sh <run>`
+
+### Accounts (section 18)
+1. Sign in as `demo-admin`. In **Add employee**, create the Payroll Officer and one Employee, each joined before 2026, salary at most RM4,000, with an `example.invalid` login email.
+2. `bash 40-stages.sh <run> link-officer`
+3. `EMPLOYEE_NO=<number> bash 40-stages.sh <run> employee-account` prints the Employee's application account id.
+4. **Link the Employee (section 18, step 5).** In the signed-in Admin tab, run this in the browser console. Take the account id from step 3 and the subject from `private/employee-sub.txt`. Expect `201`.
+
+```js
+const me = await fetch('/api/auth/me').then(r => r.json());
+const bound = { 'Content-Type': 'application/json', 'X-XSRF-TOKEN': me.csrfToken, 'X-Expected-Account': me.userId };
+await fetch('/api/identity-links', { method: 'POST', credentials: 'same-origin',
+  headers: bound,
+  body: JSON.stringify({ userId: '<account id from step 3>', subject: '<employee subject>' }) }).then(r => r.status);
+```
+5. Sign in as the Officer and as the Employee with the usernames and passwords from the private files.
+
+### Manual test order
+Set the year to **2026** on **Holidays**, **My leave** and **Leave entitlements**; they open on the current year.
+
+1. Admin sign-in and sign-out (before the accounts steps is fine).
+2. Company payroll: employer name, Selangor, forfeiture "does not apply".
+3. Holidays: 5 mandatory and 6 selected (section 23), then mark 2026 Complete. Do this before any payroll.
+4. The accounts steps above, then each role's menu.
+5. Employee records and declarations, then leave entitlements.
+6. Leave request and approval, overtime and approval, substitute days, Calculator, profile, notifications, an access-denied page.
+7. **January:** prepare, calculate, month-end declarations, submit (Officer); approve and record payment (Admin); payslip PDF (Employee and Officer).
+8. Only after January is Paid: `REHEARSAL_TARGET=2026-02-27T19:00:00+08:00 bash 40-stages.sh <run> rehearsal-clock`
+9. Add approved February overtime for the Employee, so that net pay rises, then take **February** to Paid.
+10. Compare January and February, then check **AI Payroll Review** (both languages) and **Explain my pay** as in section 21. Keep January's payslip unasked as a spare: a fallback is permanent for a payslip.
+
+Each payment window closes about 29 hours after its clock target is set, and the clock marker lasts at most 24 hours.
+
+### Screenshot handoff (paste only after your own testing is finished)
+> I have finished testing run `<run>` at `https://hr-demo.test` and it is still up. Capture viewport screenshots only; I will sign in for each role. Do not create, approve, pay or change records, and do not request new explanations. Capture company payroll, holidays, employees, leave, overtime, the calculator, the February run, the comparison, the payslip, Explain my pay, and AI Payroll Review in both languages (asking those two questions is allowed). Use fictional names only, leave out the address bar, email addresses and any identifier, save the files locally and list anything that looks wrong. Do not deploy or tear down.
+
+Take them before the clock marker expires and before teardown. Hosted mode shows no synthetic-data notice, so caption published images as synthetic.
+
+### Teardown
+`bash 90-teardown.sh <run>`, then `bash 95-verify-gone.sh <run>`. Remove the hosts entry and CA trust, then `bash local-ca.sh wipe "$HOME/hrp-demo-ca" --yes`.

@@ -4,7 +4,7 @@ import { Navigate } from 'react-router-dom';
 import { ApiError } from '../api';
 import { useAuth } from '../auth';
 import { Field, AuthFrame } from '../components';
-import { AuthLoading, AuthUnavailable } from './SignInScreens';
+import { AuthLoading, AuthUnavailable, ProviderSignOut } from './SignInScreens';
 
 export function LoginPage() {
   const { status, user, login, notice, startHostedSignIn } = useAuth();
@@ -28,6 +28,7 @@ export function LoginPage() {
           </p>
         )}
         <button type="button" className="button primary" onClick={startHostedSignIn}>Continue to sign in</button>
+        <ProviderSignOut />
         <div className="muted" style={{ marginTop: 'var(--space-4)' }}>
           <p><strong>First time?</strong> Sign in with the temporary password from your invitation email.</p>
           <p><strong>Forgot your password?</strong> Choose that option on the next screen.</p>

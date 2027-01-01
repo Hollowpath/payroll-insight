@@ -1,7 +1,7 @@
 import { useCallback, useState, type FormEvent } from 'react';
 import { ApiError, api } from '../api';
+import { useAuth } from '../auth';
 import { Field, Loading, useLoad } from '../components';
-import { browser } from '../navigation';
 import type { EmailChange } from '../types';
 
 /** The one return path the step-up sign-in uses; the backend keeps the provider token only when the sign-in returns here. */
@@ -83,10 +83,12 @@ function useAction(apply: (c: EmailChange) => void) {
 
 /** Hosted mode, every role: change your own login email. Only you can complete it, with the code sent to the new address. */
 export function AccountEmailPage() {
+  const { user, startStepUp } = useAuth();
   const { data, error, loading, reload } = useLoad(() => api.myEmailChange(), []);
   const [local, setLocal] = useState<EmailChange | null>(null);
   const [code, setCode] = useState('');
   const [codeError, setCodeError] = useState<string | undefined>();
+  const [verifyRefused, setVerifyRefused] = useState(false);
   const { busy, error: actionError, run } = useAction(setLocal);
   const change = local ?? data;
 
@@ -119,8 +121,13 @@ export function AccountEmailPage() {
             <div>
               <p>To enter the code, confirm it is you by signing in again. You come straight back here.</p>
               <div className="actions">
-                <button type="button" className="button primary" onClick={() => browser.go(STEP_UP_URL)}>Verify it is you</button>
+                <button type="button" className="button primary" onClick={() => void startStepUp(`${STEP_UP_URL}?account=${encodeURIComponent(user?.userId ?? '')}`).then((ok) => setVerifyRefused(!ok))}>Verify it is you</button>
               </div>
+              {verifyRefused && (
+                <p role="alert" className="state state-error">
+                  This browser cannot protect a new sign-in. Allow cookies and site storage for this site, or use an up-to-date browser, then try again.
+                </p>
+              )}
             </div>
           )}
           {change.canConfirm && (

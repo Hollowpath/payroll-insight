@@ -155,7 +155,13 @@ class HostedEndToEndIT extends IntegrationTestBase {
     @Autowired ObjectMapper mapper;
 
     /** One signed-in browser: the session cookie value and the readable CSRF cookie value the SPA would echo. */
-    record Browser(String session, String csrf) {}
+    record Browser(HostedTestSupport.Credential session, String csrf, String account) {}
+
+    /** What the page learns at load: its account and its CSRF token, both from /me. */
+    Browser browser(HostedTestSupport.Credential session) throws Exception {
+        JsonNode me = new ObjectMapper().readTree(mvc.perform(get("/api/auth/me").cookie(session.cookies())).andReturn().getResponse().getContentAsString());
+        return new Browser(session, me.get("csrfToken").asText(), me.get("userId").asText());
+    }
 
     @BeforeEach
     void setUp() {
@@ -177,16 +183,17 @@ class HostedEndToEndIT extends IntegrationTestBase {
 
     /** The whole redirect dance for one provider subject: login start, the provider's code, then the callback. */
     Browser signInAs(String subject) throws Exception {
-        MvcResult start = mvc.perform(get("/api/auth/hosted/login")).andReturn();
+        MvcResult start = mvc.perform(get("/api/auth/hosted/login").header("Sec-Fetch-Site", "same-origin").param("attempt", HostedTestSupport.ATTEMPT).cookie(HostedTestSupport.attemptCookie())).andReturn();
         assertThat(start.getResponse().getStatus()).isEqualTo(302);
         Map<String, String> q = new HashMap<>();
         for (String pair : URI.create(start.getResponse().getHeader(HttpHeaders.LOCATION)).getRawQuery().split("&")) {
             String[] kv = pair.split("=", 2);
             q.put(kv[0], URLDecoder.decode(kv[1], StandardCharsets.UTF_8));
         }
-        String binder = cookieValue(start, HostedAuthEndpoints.BINDER_COOKIE);
+        String binder = cookieValue(start, com.portfolio.hrpayroll.hostedauth.SessionCookies.BINDER);
         JWTClaimsSet claims = new JWTClaimsSet.Builder().issuer(ISSUER).audience(CLIENT_ID).subject(subject).issueTime(Date.from(CLOCK.instant()))
-                .expirationTime(Date.from(CLOCK.instant().plusSeconds(300))).claim("nonce", q.get("nonce")).claim("token_use", "id").build();
+                .expirationTime(Date.from(CLOCK.instant().plusSeconds(300))).claim("nonce", q.get("nonce")).claim("token_use", "id")
+                .claim("auth_time", CLOCK.instant().getEpochSecond()).build();
         SignedJWT jwt = new SignedJWT(new JWSHeader.Builder(JWSAlgorithm.RS256).keyID("k1").type(JOSEObjectType.JWT).build(), claims);
         jwt.sign(new RSASSASigner(KEY));
         String idToken = jwt.serialize();
@@ -194,15 +201,15 @@ class HostedEndToEndIT extends IntegrationTestBase {
         String code = "code-" + UUID.randomUUID();
         STUB.challengeByCode.put(code, q.get("code_challenge"));
         MvcResult done = mvc.perform(get("/api/auth/hosted/callback").param("code", code).param("state", q.get("state"))
-                .cookie(new Cookie(HostedAuthEndpoints.BINDER_COOKIE, binder))).andReturn();
+                .cookie(new Cookie(com.portfolio.hrpayroll.hostedauth.SessionCookies.BINDER, binder))).andReturn();
         assertThat(done.getResponse().getStatus()).isEqualTo(302);
-        String session = cookieValue(done, HostedAuthEndpoints.SESSION_COOKIE);
+        HostedTestSupport.Credential session = HostedTestSupport.credential(start, done);
         assertThat(session).as("a session was issued for " + done.getResponse().getHeader(HttpHeaders.LOCATION)).isNotNull();
-        return new Browser(session, cookieValue(done, HostedAuthEndpoints.CSRF_COOKIE));
+        return browser(session);
     }
 
     MockHttpServletRequestBuilder as(MockHttpServletRequestBuilder b, Browser who) {
-        return who == null ? b : b.cookie(new Cookie(HostedAuthEndpoints.SESSION_COOKIE, who.session()));
+        return who == null ? b : b.cookie(who.session().cookies()).header(HostedSessionFilter.EXPECTED_ACCOUNT_HEADER, who.account());
     }
 
     MockHttpServletRequestBuilder unsafe(String path, Browser who, Object body) throws Exception {
@@ -261,8 +268,8 @@ class HostedEndToEndIT extends IntegrationTestBase {
         assertThat(status(unsafe("/api/identity-links/" + employeeId + "/revoke", admin, Map.of("reason", "synthetic test")))).isEqualTo(200);
         MvcResult after = run(as(get("/api/auth/me"), employee));
         assertThat(after.getResponse().getStatus()).isEqualTo(401);
-        assertThat(after.getResponse().getHeaders(HttpHeaders.SET_COOKIE).get(0)).startsWith(HostedAuthEndpoints.SESSION_COOKIE + "=;");
-        assertThat(status(get("/api/auth/hosted/login"))).as("the revoked person can start again, but is refused at the callback").isEqualTo(302);
+        assertThat(after.getResponse().getHeaders(HttpHeaders.SET_COOKIE)).isEmpty();
+        assertThat(status(get("/api/auth/hosted/login").header("Sec-Fetch-Site", "same-origin").param("attempt", HostedTestSupport.ATTEMPT).cookie(HostedTestSupport.attemptCookie()))).as("the revoked person can start again, but is refused at the callback").isEqualTo(302);
 
         // 5. Logout: CSRF-protected POST, then the same cookie, copied, is dead.
         MvcResult noCsrf = run(as(post("/api/auth/logout"), admin).header(HttpHeaders.ORIGIN, ORIGIN).contentType(MediaType.APPLICATION_JSON).content("{}"));
@@ -272,7 +279,7 @@ class HostedEndToEndIT extends IntegrationTestBase {
         MvcResult out = run(unsafe("/api/auth/logout", admin, Map.of()));
         assertThat(out.getResponse().getStatus()).isEqualTo(200);
         assertThat(json(out).get("logoutUrl").asText()).startsWith("https://idp.example.invalid/logout?client_id=");
-        assertThat(out.getResponse().getHeaders(HttpHeaders.SET_COOKIE)).anyMatch(c -> c.startsWith(HostedAuthEndpoints.SESSION_COOKIE + "=;") && c.contains("Max-Age=0"));
+        HostedTestSupport.assertOnlyExpiresProofs(out);
         assertThat(status(as(get("/api/auth/me"), admin))).as("the copied cookie").isEqualTo(401);
         assertThat(status(as(get("/api/employees"), admin))).isEqualTo(401);
         assertThat(status(unsafe("/api/employees", admin, validCreateBody("X", "000000444444", "x@example.invalid", "EMPLOYEE")))).isEqualTo(401);
@@ -282,7 +289,7 @@ class HostedEndToEndIT extends IntegrationTestBase {
         List<String> actions = OWNER_JDBC.queryForList("SELECT action FROM audit_event ORDER BY occurred_at, id", String.class);
         assertThat(actions).contains("HOSTED_ADMIN_PROVISIONED", "SIGN_IN", "EMPLOYEE_CREATED", "HOSTED_OFFICER_LINKED", "IDENTITY_LINK_CREATED", "IDENTITY_LINK_REVOKED", "SIGN_OUT");
         String audit = OWNER_JDBC.queryForObject("SELECT string_agg(summary::text, ' ') FROM audit_event", String.class);
-        for (String secret : List.of(adminSub, officerSub, employeeSub, admin.session(), admin.csrf(), "admin@example.invalid")) assertThat(audit).doesNotContain(secret);
+        for (String secret : List.of(adminSub, officerSub, employeeSub, admin.session().secret(), admin.session().proof(), admin.csrf(), "admin@example.invalid")) assertThat(audit).doesNotContain(secret);
     }
 
     @Test
@@ -314,7 +321,7 @@ class HostedEndToEndIT extends IntegrationTestBase {
     void anUnlinkedProviderIdentityGetsNoSessionAndTheLocalLoginDoesNotAuthorizeHostedRequests() throws Exception {
         String adminSub = "synthetic-admin-" + UUID.randomUUID();
         provisioning.provisionAdmin(ISSUER, adminSub, "admin@example.invalid", "Hosted Admin", att());
-        MvcResult start = mvc.perform(get("/api/auth/hosted/login")).andReturn();
+        MvcResult start = mvc.perform(get("/api/auth/hosted/login").header("Sec-Fetch-Site", "same-origin").param("attempt", HostedTestSupport.ATTEMPT).cookie(HostedTestSupport.attemptCookie())).andReturn();
         assertThat(start.getResponse().getStatus()).isEqualTo(302);
         assertThat(status(get("/api/employees").header("Authorization", "Bearer not-a-real-token"))).as("a bearer token grants nothing in hosted mode").isEqualTo(401);
     }

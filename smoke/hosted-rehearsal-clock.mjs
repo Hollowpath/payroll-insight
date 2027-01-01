@@ -260,12 +260,16 @@ try {
     await page.goto(`${APP}/employees`);
     await page.getByRole('button', { name: /continue to sign in/i }).click();
     await page.getByRole('navigation', { name: 'Main' }).waitFor({ timeout: 60000 });
-    const xsrf = async () => (await context.cookies(APP)).find((c) => c.name === 'XSRF-TOKEN')?.value;
-    const api = async (method, url, body) => page.evaluate(async ([m, u, b, t, k]) => {
-      const r = await fetch(u, { method: m, credentials: 'same-origin', headers: { 'Content-Type': 'application/json', ...(t ? { 'X-XSRF-TOKEN': t } : {}), ...(k ? { 'Idempotency-Key': k } : {}) }, body: b ? JSON.stringify(b) : undefined });
+    // Bound as the app binds itself: the account and CSRF token from /me, taken once after this sign-in and kept in memory.
+    const who = await page.evaluate(async () => (await fetch('/api/auth/me', { credentials: 'same-origin' })).json());
+    const api = async (method, url, body) => page.evaluate(async ([m, u, b, t, k, a]) => {
+      const r = await fetch(u, { method: m, credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-Expected-Account': a, ...(t ? { 'X-XSRF-TOKEN': t } : {}), ...(k ? { 'Idempotency-Key': k } : {}) }, body: b ? JSON.stringify(b) : undefined });
       let json = null; try { json = await r.json(); } catch { /* none */ }
       return { status: r.status, json };
-    }, [method, url, body, method === 'GET' ? null : await xsrf(), method === 'POST' ? crypto.randomUUID() : null]);
+    }, [method, url, body, method === 'GET' ? null : who.csrfToken, method === 'POST' ? crypto.randomUUID() : null, who.userId]);
+    // After every new sign-in: an authenticated read and a CSRF-protected write.
+    const read = await api('GET', '/api/auth/me'), write = await api('POST', '/api/auth/activity');
+    expect(read.status === 200 && write.status === 200, `new ${role} session: read=${read.status} write=${write.status}`);
     return { context, page, api };
   };
   const adminSession = await signIn('admin');
@@ -413,7 +417,8 @@ try {
     const list = await employeeSession.api('GET', '/api/me/payslips');
     expect(list.status === 200 && list.json.payslips.some((p) => p.runId === janRunId && p.documentStatus === 'READY'), `${label}: payslip list ${list.status} ${JSON.stringify(list.json).slice(0, 200)}`);
     const dl = await employeeSession.page.evaluate(async (rid) => {
-      const r = await fetch(`/api/me/payslips/${rid}/document`, { credentials: 'same-origin' });
+      const me = await (await fetch('/api/auth/me', { credentials: 'same-origin' })).json();
+      const r = await fetch(`/api/me/payslips/${rid}/document`, { credentials: 'same-origin', headers: { 'X-Expected-Account': me.userId } });
       const b = await r.arrayBuffer();
       const h = new Uint8Array(await crypto.subtle.digest('SHA-256', b));
       return { status: r.status, type: r.headers.get('content-type'), size: b.byteLength, magic: new TextDecoder().decode(b.slice(0, 5)), sha: [...h].map((x) => x.toString(16).padStart(2, '0')).join('') };

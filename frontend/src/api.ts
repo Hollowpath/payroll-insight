@@ -64,6 +64,13 @@ import { ApiError, background, idempotent, json, request, requestBlob, setAccess
 export { ApiError, setAccessToken, setUnauthorizedHandler };
 export type { Downloaded } from './http';
 
+function expectAttempt(init: RequestInit, marker?: string | null): RequestInit {
+  if (!marker) return init;
+  const headers = new Headers(init.headers);
+  headers.set('X-Expected-Attempt', marker);
+  return { ...init, headers };
+}
+
 export const api = {
   /** The backend's own statement of how users sign in; the SPA never infers it. */
   authMode: () => request<{ mode: string }>('/auth/mode'),
@@ -74,7 +81,15 @@ export const api = {
   sessionTiming: () => request<SessionTiming>('/auth/session', background()),
   /** "Stay signed in": an explicit sign of activity. It cannot extend the absolute end. */
   sessionActivity: () => request<SessionTiming>('/auth/activity', { method: 'POST' }),
-  hostedLogout: () => request<{ logoutUrl?: string }>('/auth/logout', { method: 'POST' }),
+  /** `expectedAttempt`, on a repeated sign-out: the server changes nothing if the browser's marker is no longer that one. */
+  hostedLogout: (signal?: AbortSignal, expectedAttempt?: string | null) =>
+    request<{ logoutUrl?: string }>('/auth/logout', expectAttempt({ method: 'POST', signal }, expectedAttempt), { resendAfterCsrfRefusal: false }),
+  /**
+   * Hosted mode, without an app session: the server-configured provider logout URL. Read-only and never counts as activity; 409 while an
+   * app session is live. It takes no input, so no destination can come from the browser.
+   */
+  providerLogout: (expectedAttempt?: string | null) =>
+    request<{ logoutUrl?: string }>('/auth/hosted/provider-logout', expectAttempt(background(), expectedAttempt)),
   login: (email: string, password: string) =>
     request<LoginResponse>('/auth/login', { method: 'POST', ...json({ email, password }) }),
   me: () => request<Me>('/me'),

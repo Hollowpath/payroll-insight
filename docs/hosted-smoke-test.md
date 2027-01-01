@@ -38,16 +38,42 @@ paths only; it contains no cookie values, codes, states, tokens or subjects.
 
 1. The backend reports hosted mode; opening a protected route unauthenticated shows the SPA's sign-in screen, no password form and no automatic provider redirect.
 2. Sign-in crosses to the provider site and back; the callback carries the Lax `__Host-hrp_tx` binder and no session cookie.
-3. Binder attributes: `__Host-`, Secure, HttpOnly, SameSite=Lax, Path=/, no Domain; cleared after the callback.
-4. Session cookie attributes in the browser: `__Host-hrp_session`, Secure, HttpOnly, SameSite=Strict, Path=/, host-only, 8 hours (the absolute limit; the server also ends the session after 30 minutes without activity); `XSRF-TOKEN` Secure and readable by the SPA; nothing in local or session storage.
+3. Binder attributes: `__Host-`, Secure, HttpOnly, SameSite=Lax, Path=/, no Domain, 10-minute lifetime; the callback does not delete it, and its consumed login cannot be replayed.
+4. Session cookie attributes in the browser: `__Host-hrp_session` and the proof `__Host-hrp_p_<sign-in>`, Secure, HttpOnly, SameSite=Strict, Path=/, host-only, 8 hours (the absolute limit; the server also ends the session after 30 minutes without activity); no `XSRF-TOKEN` cookie; neither the secret nor the proof alone authenticates; a session works only with the attempt marker `__Host-hrp_attempt` of its sign-in; checks that claim revocation replay the whole captured cookie jar from outside the browser; nothing in local or session storage.
 5. The first same-origin API call (`/api/auth/me`) carries the Strict session cookie and no Authorization header.
 6. SameSite=Strict is enforced: a top-level navigation started from a page on the provider site carries no session cookie.
 7. Reload restores the session without starting another sign-in.
-8. A normal write through the SPA sends `X-XSRF-TOKEN` equal to the cookie and succeeds; the created employee has no password.
+8. A normal write through the SPA sends the `X-XSRF-TOKEN` from `/api/auth/me` and its own account in `X-Expected-Account`, and succeeds; the created employee has no password.
 9. A write without the header is rejected with `urn:hrpayroll:problem:csrf-refused`, changes nothing and leaves the session intact.
 10. First Officer sequence (below): refused before the link, then signs in as `PAYROLL_OFFICER`.
-11. Logout is a CSRF-protected POST, follows the provider logout and returns to the signed-out sign-in screen with the cookie cleared.
-12. A copy of the session cookie, replayed in a fresh browser after logout, gets 401 on reads, writes and session restore.
+11. Logout is a CSRF-protected POST, follows the provider logout and returns to the signed-out sign-in screen. The response does not delete the cookies; the server has revoked the session.
+12. The whole cookie jar captured before logout, replayed from outside and in a fresh browser, gets 401 on reads, writes and session restore.
+13. Positive control: a held sign-in that nothing cancels is completed by the server from outside the browser.
+14. A newer sign-in start cancels a pending one; the server refuses its callback.
+15. "Sign out of the sign-in service" cancels a pending sign-in the same way.
+16. A newer sign-in start revokes the live session on the server, even when the newer sign-in is never completed.
+17. Ordinary sign-in sends `prompt=login` and no step-up scope.
+18. A browser that already has a provider session is authenticated again.
+19. A stale `auth_time` is refused with no session, and the error screen offers provider sign-out.
+20. A missing `auth_time` is refused the same way.
+21. After the application session expires, the sign-in screen's button reaches the provider logout.
+22. The same after revocation.
+23. Sign out that gets 401 continues to the provider logout.
+24. A lost logout response, a failed retry and a failed lookup are reported, and provider logout stays reachable.
+25. Email step-up through the **Verify it is you** button returns to the email page with a new session.
+26. After a newer **Sign in** click that never reached the server, the browser refuses an older sign-in's late session (both roles). This is browser-side refusal, not revocation.
+27. The same for a step-up that completes late.
+28. After signing in from another tab, the button answers 409, explains and restores the application.
+
+All 28 passed locally on 2026-12-31 (disposable PostgreSQL, the provider stub, headless Chrome 159; no AWS). With server revocation deliberately
+disabled in a throwaway copy, checks 11, 12, 16, 22, 23 and 24 failed; with cancellation of pending sign-ins disabled, checks 14 and 15 failed. Those
+two runs predate the marker (26 checks then). The recorded runs below are older and cover checks 1 to 12.
+
+**Also changed since the 2026-12-31 run:** Sign out now counts as done only on a 200 or a `signed-out` 401, an unconfirmed one shows a warning with a manual
+retry, and the provider logout follows only a confirmed one (see [hosted-runbook.md](hosted-runbook.md#sign-out-that-cannot-be-confirmed)). That run does not
+cover this behaviour, and the descriptions of checks 23 and 24 above are from before it.
+
+Behaviour changed after those runs: the backend no longer deletes cookies on sign-out, stale-session rejection or callback responses (see [hosted-runbook.md](hosted-runbook.md#cookies-after-a-session-or-sign-in-ends)). Where an earlier run expected a cleared cookie (checks 3 and 11), its result describes the behaviour of that time.
 
 ## First-Officer provisioning sequence
 

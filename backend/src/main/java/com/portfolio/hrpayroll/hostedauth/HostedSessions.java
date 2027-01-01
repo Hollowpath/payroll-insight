@@ -2,6 +2,8 @@ package com.portfolio.hrpayroll.hostedauth;
 
 import com.portfolio.hrpayroll.audit.Actor;
 import com.portfolio.hrpayroll.audit.AuditService;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -13,7 +15,8 @@ import org.springframework.transaction.support.TransactionTemplate;
  * A plain class (not a bean); see {@link IdentityLinkStore}.
  */
 public class HostedSessions {
-    public record Issued(String cookieValue, UUID sessionId) {}
+    /** {@code replacedTransactionId}: for a step-up, the transaction of the session that started it (its proof cookie is now spent). */
+    public record Issued(String proof, UUID sessionId, UUID replacedTransactionId) {}
 
     private final SessionStore sessions;
     private final AuditService audit;
@@ -22,7 +25,6 @@ public class HostedSessions {
     private final EmployeeInvitationStore invitations;
 
     private StepUpTokens stepUp;
-
     /** Hosted wiring: a step-up's provider tokens end when its session does. */
     public HostedSessions withStepUp(StepUpTokens tokens) {
         this.stepUp = tokens;
@@ -42,46 +44,49 @@ public class HostedSessions {
         this.invitations = invitations;
     }
 
-    /** Issues the session and writes SIGN_IN atomically. Empty if the store refuses (deadline, link, account, duplicate). */
-    public Optional<Issued> signIn(UUID loginTransactionId, UUID identityLinkId) {
-        return signIn(loginTransactionId, identityLinkId, null, null);
+    /** Issues the session and writes SIGN_IN atomically. Empty if the store refuses (cancelled, deadline, link, account, duplicate). */
+    public Optional<Issued> signIn(UUID loginTransactionId, UUID identityLinkId, String binder, String attempt) {
+        return issue(loginTransactionId, identityLinkId, binder, attempt, null, null);
     }
 
     private volatile Runnable beforeIssue = () -> {};
-    private volatile Runnable afterInitiatorLocked = () -> {};
+    private volatile Runnable afterLocked = () -> {};
 
-    /** TEST SEAMS (never set in production): a hook just before the issuing transaction starts, and one inside it once the initiating session is locked. */
-    public void hooksForTest(Runnable beforeIssue, Runnable afterInitiatorLocked) {
+    /** TEST SEAMS (never set in production): a hook just before the issuing transaction starts, and one inside it once its rows are locked. */
+    public void hooksForTest(Runnable beforeIssue, Runnable afterLocked) {
         this.beforeIssue = beforeIssue;
-        this.afterInitiatorLocked = afterInitiatorLocked;
+        this.afterLocked = afterLocked;
     }
 
     /**
-     * Issues the session for a STEP-UP: the same as {@link #signIn(UUID, UUID)}, but the session that started the step-up must still be live for the
+     * Issues the session for a STEP-UP: the same as {@link #signIn}, but the session that started the step-up must still be live for the
      * same account, checked and share-locked INSIDE the issuing transaction. A logout, suspension or revocation of that session either commits
      * first (nothing is issued) or waits for this transaction to finish; it can never fall between the check and the issuance.
      */
-    public Optional<Issued> signInStepUp(UUID loginTransactionId, UUID identityLinkId, UUID initiatingSessionId, UUID initiatingAccountId) {
-        return signIn(loginTransactionId, identityLinkId, java.util.Objects.requireNonNull(initiatingSessionId), java.util.Objects.requireNonNull(initiatingAccountId));
+    public Optional<Issued> signInStepUp(UUID loginTransactionId, UUID identityLinkId, String binder, String attempt, UUID initiatingSessionId,
+                                         UUID initiatingAccountId) {
+        return issue(loginTransactionId, identityLinkId, binder, attempt, java.util.Objects.requireNonNull(initiatingSessionId),
+                java.util.Objects.requireNonNull(initiatingAccountId));
     }
 
-    private Optional<Issued> signIn(UUID loginTransactionId, UUID identityLinkId, UUID initiatingSessionId, UUID initiatingAccountId) {
+    private Optional<Issued> issue(UUID loginTransactionId, UUID identityLinkId, String binder, String attempt, UUID initiatingSessionId,
+                                   UUID initiatingAccountId) {
         beforeIssue.run();
         return tx.execute(status -> {
-            if (initiatingSessionId != null) {
-                if (!sessions.isLive(initiatingSessionId, initiatingAccountId, issuer, true)) return Optional.<Issued>empty();
-                afterInitiatorLocked.run();
-            }
-            Optional<String> cookie = sessions.issue(loginTransactionId, identityLinkId);
-            if (cookie.isEmpty()) return Optional.<Issued>empty();
-            SessionStore.Resolved who = sessions.resolve(cookie.get(), issuer).orElseThrow(() -> new IllegalStateException("session not readable"));
+            if (!sessions.lockForIssue(loginTransactionId)) return Optional.<Issued>empty();     // first lock: cancellation takes the same one
+            if (initiatingSessionId != null && !sessions.isLive(initiatingSessionId, initiatingAccountId, issuer, true)) return Optional.<Issued>empty();
+            afterLocked.run();
+            Optional<String> proof = sessions.issue(loginTransactionId, identityLinkId, binder, attempt, initiatingSessionId);
+            if (proof.isEmpty()) return Optional.<Issued>empty();
+            SessionStore.Resolved who = sessions.resolve(binder, attempt, proof.get(), issuer).orElseThrow(() -> new IllegalStateException("session not readable"));
             audit.record(Actor.user(who.userIdentityId(), who.role().name()), "SIGN_IN", "USER_IDENTITY", who.userIdentityId(),
                     Map.<String, Object>of("sessionId", who.sessionId().toString()));
             if (invitations != null && invitations.markAccepted(who.identityLinkId())) {
                 audit.record(Actor.user(who.userIdentityId(), who.role().name()), "EMPLOYEE_ACCESS_ACCEPTED", "USER_IDENTITY", who.userIdentityId(),
                         Map.<String, Object>of("linkId", who.identityLinkId().toString()));
             }
-            return Optional.of(new Issued(cookie.get(), who.sessionId()));
+            UUID replaced = initiatingSessionId == null ? null : sessions.transactionOf(initiatingSessionId).orElse(null);
+            return Optional.of(new Issued(proof.get(), who.sessionId(), replaced));
         });
     }
 
@@ -95,15 +100,28 @@ public class HostedSessions {
         return sessions.isLive(sessionId, accountId, issuer);
     }
 
-    /** Revokes the session (LOGOUT) and writes SIGN_OUT atomically. False if there was nothing live to revoke. */
-    public boolean signOut(String cookieValue, SessionStore.Resolved who) {
-        Boolean revoked = tx.execute(status -> {
-            if (!sessions.revoke(cookieValue, "LOGOUT")) return false;
-            audit.record(Actor.user(who.userIdentityId(), who.role().name()), "SIGN_OUT", "USER_IDENTITY", who.userIdentityId(),
-                    Map.<String, Object>of("sessionId", who.sessionId().toString()));
-            return true;
+    /**
+     * Ends the browser's current sign-in, named by the binder of its secret, in ONE database transaction with a SIGN_OUT audit event per
+     * revoked session: its login transactions are cancelled (so one still in flight produces nothing) and their live sessions revoked. If any
+     * audit row cannot be written, nothing changes. Used by sign-out and by the next sign-in start.
+     *
+     * @return whether a session was revoked
+     */
+    public boolean signOut(String binder) {
+        List<SessionStore.Revoked> revoked = tx.execute(status -> {
+            List<SessionStore.Revoked> done = new ArrayList<>();
+            // Twice: the second pass sees a step-up transaction or session committed while the first waited for a row lock.
+            for (int pass = 0; pass < 2; pass++) {
+                sessions.cancelForBinder(binder);
+                done.addAll(sessions.revokeLiveForBinder(binder));
+            }
+            for (SessionStore.Revoked r : done) {
+                audit.record(Actor.user(r.userIdentityId(), r.role().name()), "SIGN_OUT", "USER_IDENTITY", r.userIdentityId(),
+                        Map.<String, Object>of("sessionId", r.sessionId().toString()));
+            }
+            return done;
         });
-        if (stepUp != null) stepUp.drop(who.sessionId());
-        return Boolean.TRUE.equals(revoked);
+        if (stepUp != null) revoked.forEach(r -> stepUp.drop(r.sessionId()));
+        return !revoked.isEmpty();
     }
 }

@@ -2,6 +2,8 @@
 #   https://app.localhost:8443  the built SPA, with /api/ proxied to the hosted backend (one origin, as in production)
 #   https://127.0.0.1:9443      the provider stub's browser-facing endpoints only; /control is never forwarded
 # Placeholders are filled in by run.mjs. The certificate is self-signed and valid for two days.
+# The sign-in start is logged with the Sec-Fetch-Site the browser really sent, which the browser checks read back (no other value).
+log_format fetchsite 'FETCHSITE sfs=$http_sec_fetch_site';
 server {
     listen 8443 ssl;
     server_name app.localhost;
@@ -14,6 +16,14 @@ server {
     add_header X-Frame-Options "DENY" always;
     add_header Referrer-Policy "no-referrer" always;
 
+    location = /api/auth/hosted/login {
+        access_log /dev/stdout fetchsite;
+        proxy_pass http://host.docker.internal:__BACKEND_PORT__;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_read_timeout 60s;
+    }
     location /api/ {
         proxy_pass http://host.docker.internal:__BACKEND_PORT__;
         proxy_set_header Host $http_host;

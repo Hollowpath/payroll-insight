@@ -28,7 +28,6 @@ import com.portfolio.hrpayroll.hostedauth.ProvisioningRefused;
 import com.portfolio.hrpayroll.hostedauth.ProvisioningRefused.Reason;
 import com.portfolio.hrpayroll.hostedauth.SessionStore;
 import com.portfolio.hrpayroll.security.HostedSecurityChain;
-import jakarta.servlet.http.Cookie;
 import java.net.URI;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -136,7 +135,7 @@ class HostedProvisioningIT extends IntegrationTestBase {
     UUID employeeAId;
     UUID employeeBId;
 
-    record Signed(String cookie, String csrf, UUID sessionId) {}
+    record Signed(HostedTestSupport.Credential cookie, String csrf, UUID sessionId, UUID account) {}
 
     @BeforeEach
     void setUp() throws Exception {
@@ -176,13 +175,14 @@ class HostedProvisioningIT extends IntegrationTestBase {
     UUID activeLink(UUID account) { return OWNER_JDBC.queryForObject("SELECT id FROM identity_link WHERE user_identity_id = ? AND status = 'ACTIVE'", UUID.class, account); }
 
     Signed signInWithLink(UUID link) {
-        LoginTransactionStore.Started s = transactions.start("/home");
-        UUID tx = transactions.consume(s.rawState(), s.rawBinder()).orElseThrow().id();
-        HostedSessions.Issued issued = hostedSessions.signIn(tx, link).orElseThrow();
-        return new Signed(issued.cookieValue(), CsrfTokens.forSession(settings.csrfKey(), issued.sessionId()), issued.sessionId());
+        HostedTestSupport.Credential cookie = HostedTestSupport.signIn(transactions, hostedSessions, settings.csrfKey(), link);
+        UUID sessionId = OWNER_JDBC.queryForObject("SELECT id FROM auth_session WHERE login_transaction_id = ?", UUID.class,
+                HostedTestSupport.transactionOf(cookie.proofName()));
+        return new Signed(cookie, CsrfTokens.forSession(settings.csrfKey(), sessionId), sessionId,
+                OWNER_JDBC.queryForObject("SELECT user_identity_id FROM identity_link WHERE id = ?", UUID.class, link));
     }
 
-    MockHttpServletRequestBuilder withCookie(MockHttpServletRequestBuilder b, Signed s) { return b.cookie(new Cookie("__Host-hrp_session", s.cookie())); }
+    MockHttpServletRequestBuilder withCookie(MockHttpServletRequestBuilder b, Signed s) { return b.cookie(s.cookie().cookies()).header(HostedSessionFilter.EXPECTED_ACCOUNT_HEADER, s.account().toString()); }
 
     MockHttpServletRequestBuilder unsafe(String path, Signed s, Object body) throws Exception {
         return withCookie(post(path), s).header(HttpHeaders.ORIGIN, ORIGIN).header(HostedSessionFilter.CSRF_HEADER, s.csrf())

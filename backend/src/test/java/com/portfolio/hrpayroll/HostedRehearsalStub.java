@@ -15,12 +15,14 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 
@@ -32,7 +34,8 @@ import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
  *
  * <p>Configuration arrives in environment variables so no secret sits on a command line: REHEARSAL_APP_ORIGIN, REHEARSAL_IDP_ORIGIN,
  * REHEARSAL_CLIENT_ID, REHEARSAL_CLIENT_SECRET and REHEARSAL_DIR (where ready.json and the stop file live). Subjects are random and
- * synthetic. /control (role selection, subject lookup) is only reachable on the loopback port; the proxy never forwards it.
+ * synthetic. /control (role selection, subject lookup, the {@link ProviderSessions} switches) is only reachable on the loopback port;
+ * the proxy never forwards it.
  */
 @EnabledIfSystemProperty(named = "rehearsal.stub", matches = "true")
 class HostedRehearsalStub {
@@ -49,7 +52,8 @@ class HostedRehearsalStub {
     private final String issuer = idp + "/pool-1";
     private final Map<String, String> subjects = Map.of("admin", "rehearsal-admin-" + UUID.randomUUID(), "officer", "rehearsal-officer-" + UUID.randomUUID(),
             "employee", "rehearsal-employee-" + UUID.randomUUID(), "unlinked", "rehearsal-unlinked-" + UUID.randomUUID());
-    private record Grant(String subject, String nonce) {}
+    private record Grant(ProviderSessions.Session session, String nonce) {}
+    private final ProviderSessions providerSessions = new ProviderSessions();
     private final Map<String, Grant> grants = new ConcurrentHashMap<>();
     private volatile String currentRole = "admin";
     private StubProvider stub;
@@ -62,6 +66,7 @@ class HostedRehearsalStub {
         stub.servedKeys = List.of(key);
         stub.discoveryJwksUri = issuer + "/jwks";                  // the address the backend is configured with, not the stub's loopback one
         stub.idTokenForCode = this::idTokenFor;
+        stub.refreshToken = "rehearsal-refresh-token";           // a step-up is refused without one; an ordinary sign-in revokes it
         stub.context("/authorize", this::authorize);
         stub.context("/logout", this::logout);
         stub.context("/control", this::control);
@@ -96,7 +101,78 @@ class HostedRehearsalStub {
         ex.close();
     }
 
-    /** Signs the person in at once as the selected role: an authorization endpoint without the login page. */
+    /**
+     * The provider's own browser session, shared with {@link HostedSmokeHarness}. /authorize sets a cookie on the provider site; while it
+     * stands, a request without prompt=login signs in silently as that person with the ORIGINAL auth_time. prompt=login, or no session,
+     * authenticates again (auth_time = now) as the currently selected role; /logout ends the session. Loopback switches model a provider
+     * that ignores prompt=login or leaves auth_time out.
+     */
+    static final class ProviderSessions {
+        static final String COOKIE = "stub_provider_session";
+        record Session(String subject, Instant authTime) {}
+
+        private final Map<String, Session> sessions = new ConcurrentHashMap<>();
+        private final AtomicInteger authenticated = new AtomicInteger();
+        private final AtomicInteger silent = new AtomicInteger();
+        private final AtomicInteger loggedOut = new AtomicInteger();
+        private volatile boolean ignorePromptLogin;
+        private volatile boolean omitAuthTime;
+
+        private static String cookieOf(HttpExchange ex) {
+            for (String header : ex.getRequestHeaders().getOrDefault("Cookie", List.of())) {
+                for (String part : header.split(";")) {
+                    String[] kv = part.trim().split("=", 2);
+                    if (kv.length == 2 && kv[0].equals(COOKIE)) return kv[1];
+                }
+            }
+            return null;
+        }
+
+        private static void setCookie(HttpExchange ex, String value, String extra) {
+            ex.getResponseHeaders().add("Set-Cookie", COOKIE + "=" + value + "; Path=/; Secure; HttpOnly; SameSite=Lax" + extra);
+        }
+
+        Session authorize(HttpExchange ex, String prompt, String selectedSubject, Instant now) {
+            String id = cookieOf(ex);
+            Session existing = id == null ? null : sessions.get(id);
+            if (existing != null && (!"login".equals(prompt) || ignorePromptLogin)) {
+                silent.incrementAndGet();
+                return existing;
+            }
+            if (id != null) sessions.remove(id);
+            String fresh = UUID.randomUUID().toString();
+            Session session = new Session(selectedSubject, now);
+            sessions.put(fresh, session);
+            authenticated.incrementAndGet();
+            setCookie(ex, fresh, "");
+            return session;
+        }
+
+        void logout(HttpExchange ex) {
+            String id = cookieOf(ex);
+            if (id != null && sessions.remove(id) != null) loggedOut.incrementAndGet();
+            setCookie(ex, "", "; Max-Age=0");
+        }
+
+        void authTime(JWTClaimsSet.Builder claims, Session session) {
+            if (!omitAuthTime) claims.claim("auth_time", session.authTime().getEpochSecond());
+        }
+
+        /** The answer to a /control/idp-* path, or null if the path is not one of them. */
+        String control(String path, Map<String, String> q) {
+            switch (path) {
+                case "/control/idp-ignore-prompt" -> ignorePromptLogin = "true".equals(q.get("on"));
+                case "/control/idp-omit-auth-time" -> omitAuthTime = "true".equals(q.get("on"));
+                // every standing provider session now looks an hour old: far outside any permitted clock skew
+                case "/control/idp-age" -> sessions.replaceAll((id, s) -> new Session(s.subject(), s.authTime().minus(Duration.ofHours(1))));
+                case "/control/idp-state" -> { return "authenticated=" + authenticated.get() + " silent=" + silent.get() + " loggedOut=" + loggedOut.get(); }
+                default -> { return null; }
+            }
+            return "ok";
+        }
+    }
+
+    /** Signs the person in at once: an authorization endpoint without the login page (see {@link ProviderSessions} for who and when). */
     private void authorize(HttpExchange ex) throws java.io.IOException {
         Map<String, String> q = query(ex);
         boolean valid = clientId.equals(q.get("client_id")) && (app + "/api/auth/hosted/callback").equals(q.get("redirect_uri"))
@@ -105,7 +181,7 @@ class HostedRehearsalStub {
         if (!valid) { reply(ex, 400, null, "bad authorization request"); return; }
         String code = "code-" + UUID.randomUUID();
         stub.challengeByCode.put(code, q.get("code_challenge"));
-        grants.put(code, new Grant(subjects.get(currentRole), q.get("nonce")));
+        grants.put(code, new Grant(providerSessions.authorize(ex, q.get("prompt"), subjects.get(currentRole), clock.instant()), q.get("nonce")));
         reply(ex, 302, q.get("redirect_uri") + "?code=" + code + "&state=" + java.net.URLEncoder.encode(q.get("state"), StandardCharsets.UTF_8), "");
     }
 
@@ -113,6 +189,7 @@ class HostedRehearsalStub {
         Map<String, String> q = query(ex);
         boolean valid = clientId.equals(q.get("client_id")) && q.get("logout_uri") != null && q.get("logout_uri").startsWith(app + "/");
         if (!valid) { reply(ex, 400, null, "bad logout request"); return; }
+        providerSessions.logout(ex);
         reply(ex, 302, q.get("logout_uri"), "");
     }
 
@@ -120,8 +197,10 @@ class HostedRehearsalStub {
         try {
             Grant g = grants.get(code);
             if (g == null) throw new IllegalStateException("unknown code");
-            JWTClaimsSet claims = new JWTClaimsSet.Builder().issuer(issuer).audience(clientId).subject(g.subject()).issueTime(Date.from(clock.instant()))
-                    .expirationTime(Date.from(clock.instant().plusSeconds(300))).claim("nonce", g.nonce()).claim("token_use", "id").build();
+            JWTClaimsSet.Builder builder = new JWTClaimsSet.Builder().issuer(issuer).audience(clientId).subject(g.session().subject()).issueTime(Date.from(clock.instant()))
+                    .expirationTime(Date.from(clock.instant().plusSeconds(300))).claim("nonce", g.nonce()).claim("token_use", "id");
+            providerSessions.authTime(builder, g.session());
+            JWTClaimsSet claims = builder.build();
             SignedJWT jwt = new SignedJWT(new JWSHeader.Builder(JWSAlgorithm.RS256).keyID("rehearsal-k1").type(JOSEObjectType.JWT).build(), claims);
             jwt.sign(new RSASSASigner(key));
             return jwt.serialize();
@@ -133,6 +212,8 @@ class HostedRehearsalStub {
     /** Loopback-only: which synthetic person the next sign-in is, and their provider subject (the operator command needs it). */
     private void control(HttpExchange ex) throws java.io.IOException {
         Map<String, String> q = query(ex);
+        String answer = providerSessions.control(ex.getRequestURI().getPath(), q);
+        if (answer != null) { reply(ex, 200, null, answer); return; }
         String role = q.get("role");
         if (role == null || !subjects.containsKey(role)) { reply(ex, 404, null, "unknown"); return; }
         switch (ex.getRequestURI().getPath()) {
