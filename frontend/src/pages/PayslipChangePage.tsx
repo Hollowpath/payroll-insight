@@ -6,7 +6,7 @@ import { ErrorState, Loading, TableRegion, useLoad } from '../components';
 import { monthNames } from '../months';
 import type { PayslipChange, PayslipChangeLine } from '../types';
 import { NOT_AVAILABLE, UUID } from './PayslipsPage';
-import { ringgit } from './review/AnswerView';
+import { ringgit, tidy } from './review/AnswerView';
 
 /** Saved amounts and signed changes keep the server's digits: only "RM" and thousands separators are added, with nothing recomputed. */
 const rm = (saved: string | null) => (saved === null ? 'not in this month' : ringgit(saved));
@@ -107,7 +107,7 @@ function ComparisonLoader({ runId, comparisonRunId }: { runId: string; compariso
             <div><dt>Net pay change</dt><dd>{rm(data.net.change)} ({data.net.changed ? 'changed' : 'no change'})</dd></div>
           </dl>
           <p>{data.direction}</p>
-          <p>{data.explanation}</p>
+          <p>{tidy(data.explanation)}</p>
           <Table caption="Earnings and deductions" lines={data.components} from={data.comparison.wageMonth} to={data.selected.wageMonth} />
           <Table caption="Totals and net pay" lines={[...data.totals, data.net]} from={data.comparison.wageMonth} to={data.selected.wageMonth} />
           <p className="muted">{data.source}</p>

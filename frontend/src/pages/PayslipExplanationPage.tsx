@@ -5,7 +5,7 @@ import { ErrorState, Loading, useLoad } from '../components';
 import type { ExplanationEvidence, ExplanationStatement, PayslipExplanation } from '../types';
 import { NOT_AVAILABLE, UUID } from './PayslipsPage';
 import { rm as grouped } from './calculator/format';
-import { ringgit } from './review/AnswerView';
+import { keep, ringgit, tidy } from './review/AnswerView';
 
 /**
  * How long to keep checking while a queued explanation is processed: a check every `intervalMs`, at most `maxAttempts` of them (30 x 2 s =
@@ -205,6 +205,14 @@ function ExplanationLoader({ runId }: { runId: string }) {
       {!loading && error != null && !unavailable && <ErrorState error={error} onRetry={reload} />}
       {!loading && !error && view && (
         <>
+          {view.changes && view.changes.length > 0 && (
+            <section aria-labelledby="changed-h">
+              <h2 id="changed-h">What changed</h2>
+              <p className="answer-lead">{keep(tidy(view.changes[0]))}</p>
+              {view.changes.length > 1 && <p className="answer-rest">{keep(tidy(view.changes.slice(1).join(' ')))}</p>}
+              <p className="muted">Worked out from your two saved payslips, not by AI. They do not record why an amount changed.</p>
+            </section>
+          )}
           <div className="figure-hero">
             <div>
               <span className="label">Your pay for the month</span>
@@ -222,14 +230,6 @@ function ExplanationLoader({ runId }: { runId: string }) {
             <div><dt>Pay month</dt><dd>{view.wageMonth}</dd></div>
             <div><dt>Status</dt><dd>{view.status}</dd></div>
           </dl>
-          {view.changes && view.changes.length > 0 && (
-            <section aria-labelledby="changed-h">
-              <h2 id="changed-h">What changed</h2>
-              <p className="answer-lead">{view.changes[0]}</p>
-              {view.changes.length > 1 && <p className="answer-rest">{view.changes.slice(1).join(' ')}</p>}
-              <p className="muted">Worked out from your two saved payslips, not by AI. They do not record why an amount changed.</p>
-            </section>
-          )}
           <p className="border-l-4 border-rule py-2 pl-3 text-ink2" role="note">{breakdownLabel(view.sample)}</p>
           {view.jobState === 'NOT_REQUESTED' && (
             <p className="flex flex-wrap items-center gap-x-3 gap-y-2">

@@ -22,6 +22,19 @@ const STATE_WORDS: Record<string, { en: string; ms: string }> = {
 };
 
 /** The server's own decimal string with the currency placed after its sign. Nothing is parsed or recomputed in the browser. */
+/** Display only: large amounts in server sentences get thousands separators. The digits are untouched. */
+export const tidy = (text: string) => text.replace(/RM ?(\d+)(?=\.\d\d)/g, (_, whole: string) => `RM ${whole.replace(/\B(?=(\d{3})+$)/g, ',')}`);
+
+/** Keeps each amount on one line with its "RM", without changing the text. */
+export const keep = (text: string) => text.split(/((?:[+-])?RM \d[\d,]*\.\d\d)/).map((part, i) =>
+  (i % 2 ? <span key={i} className="nowrap">{part}</span> : part));
+
+/** The first sentence is the answer; the rest is read at ordinary weight. The text itself is unchanged. */
+function Headline({ text }: { text: string }) {
+  const end = text.length > 150 ? text.indexOf('. ') + 1 : 0;   // a short headline stays one piece
+  return end ? <>{keep(text.slice(0, end))}<span className="review-headline-rest">{keep(text.slice(end))}</span></> : <>{keep(text)}</>;
+}
+
 export const ringgit = (value: string) => {
   const sign = /^[+-]/.test(value) ? value[0] : '';
   // Grouping is done on the digits of the server's string, so no figure is ever converted to a number.
@@ -57,7 +70,7 @@ export function AnswerView({ answer, onChoice, onFollowUp, onAskOwn, headingRef 
       <p className="review-badges">
         <span className={`badge ${answer.status === 'ANSWERED' ? '' : 'badge-incomplete'}`}>{w.status[answer.status]}</span>
       </p>
-      <h2 id={`${id}-headline`} ref={headingRef} tabIndex={-1} className="review-headline">{plainText(answer.headline)}</h2>
+      <h2 id={`${id}-headline`} ref={headingRef} tabIndex={-1} className="review-headline"><Headline text={tidy(plainText(answer.headline))} /></h2>
       {/* How the answer was produced: ordinary text under the answer, in full, so it is read without competing with it. */}
       <p className="review-mode">{answer.modeLabel}</p>
       {onFollowUp && followUps.length > 0 && (
