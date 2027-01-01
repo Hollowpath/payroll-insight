@@ -22,7 +22,11 @@ const STATE_WORDS: Record<string, { en: string; ms: string }> = {
 };
 
 /** The server's own decimal string with the currency placed after its sign. Nothing is parsed or recomputed in the browser. */
-export const ringgit = (value: string) => (/^[+-]/.test(value) ? `${value[0]}RM ${value.slice(1)}` : `RM ${value}`);
+export const ringgit = (value: string) => {
+  const sign = /^[+-]/.test(value) ? value[0] : '';
+  // Grouping is done on the digits of the server's string, so no figure is ever converted to a number.
+  return `${sign}RM ${value.slice(sign.length).replace(/^\d+/, (whole) => whole.replace(/\B(?=(\d{3})+$)/g, ','))}`;
+};
 
 /** Only application payroll routes are followed; anything else is shown as plain text. */
 function AppLink({ href, children }: { href: string; children: ReactNode }) {
@@ -37,10 +41,11 @@ interface Props {
   /** Only the latest answer offers clarification and follow-up buttons; an earlier one is a record. */
   onChoice?: (question: string, context: ReviewMemory | null, label: string) => void;
   onFollowUp?: (question: string, label: string) => void;
+  onAskOwn?: () => void;
   headingRef?: Ref<HTMLHeadingElement>;
 }
 
-export function AnswerView({ answer, onChoice, onFollowUp, headingRef }: Props) {
+export function AnswerView({ answer, onChoice, onFollowUp, onAskOwn, headingRef }: Props) {
   const w = WORDS[answer.language] ?? WORDS.en;
   const id = useId();
   const { comparison, focus, reconciliation, contributors, findings, unavailable, clarification, followUps } = answer;
@@ -51,9 +56,19 @@ export function AnswerView({ answer, onChoice, onFollowUp, headingRef }: Props) 
     <article className="card review-answer" lang={answer.language} aria-labelledby={`${id}-headline`}>
       <p className="review-badges">
         <span className={`badge ${answer.status === 'ANSWERED' ? '' : 'badge-incomplete'}`}>{w.status[answer.status]}</span>
-        <span className="badge">{answer.modeLabel}</span>
       </p>
       <h2 id={`${id}-headline`} ref={headingRef} tabIndex={-1} className="review-headline">{plainText(answer.headline)}</h2>
+      {/* How the answer was produced: ordinary text under the answer, in full, so it is read without competing with it. */}
+      <p className="review-mode">{answer.modeLabel}</p>
+      {onFollowUp && followUps.length > 0 && (
+        <section aria-labelledby={`${id}-next`}>
+          <h3 id={`${id}-next`}>{w.followUps}</h3>
+          <div className="actions">
+            {followUps.map((f) => <button key={f.label} type="button" className="button" onClick={() => onFollowUp(f.question, f.label)}>{f.label}</button>)}
+            {onAskOwn && <button type="button" className="link-button" onClick={onAskOwn}>{w.askOwn}</button>}
+          </div>
+        </section>
+      )}
       {focus && <p><strong>{w.about}:</strong> {focus.employeeNo} {focus.fullName}</p>}
       {comparison && (
         <div className="review-comparison">
@@ -77,6 +92,16 @@ export function AnswerView({ answer, onChoice, onFollowUp, headingRef }: Props) 
         </section>
       )}
 
+      {unavailable.length > 0 && (
+        <section aria-labelledby={`${id}-open`}>
+          <h3 id={`${id}-open`}>{w.stillNeeded}</h3>
+          <ul>{unavailable.map((u) => <li key={u}>{plainText(u)}</li>)}</ul>
+        </section>
+      )}
+
+      {(contributors.length > 0 || shownFindings.length > 0 || reconciliation) && (
+      <details className="more">
+      <summary>{w.details}</summary>
       {contributors.length > 0 && (
         <section aria-labelledby={`${id}-who`}>
           <h3 id={`${id}-who`}>{w.contributors}</h3>
@@ -161,20 +186,7 @@ export function AnswerView({ answer, onChoice, onFollowUp, headingRef }: Props) 
         </section>
       )}
 
-      {unavailable.length > 0 && (
-        <section aria-labelledby={`${id}-open`}>
-          <h3 id={`${id}-open`}>{w.stillNeeded}</h3>
-          <ul>{unavailable.map((u) => <li key={u}>{plainText(u)}</li>)}</ul>
-        </section>
-      )}
-
-      {onFollowUp && followUps.length > 0 && (
-        <section aria-labelledby={`${id}-next`}>
-          <h3 id={`${id}-next`}>{w.followUps}</h3>
-          <div className="actions">
-            {followUps.map((f) => <button key={f.label} type="button" className="button" onClick={() => onFollowUp(f.question, f.label)}>{f.label}</button>)}
-          </div>
-        </section>
+      </details>
       )}
     </article>
   );

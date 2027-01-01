@@ -12,7 +12,8 @@ export const overtimeStatusLabel: Record<string, string> = {
 /** Whole minutes with the equivalent hours, e.g. "90 min (1.5 h)". */
 export const minutesLabel = (minutes: number) => `${minutes} min (${Number((minutes / 60).toFixed(2))} h)`;
 
-export const formatWhen = (iso: string | null) => (iso ? iso.replace('T', ' ').replace(/(\.\d+)?Z$/, ' UTC') : '—');
+export const formatWhen = (iso: string | null) =>
+  iso ? new Date(iso).toLocaleString('en-MY', { timeZone: 'Asia/Kuala_Lumpur', dateStyle: 'medium', timeStyle: 'short' }) : '—';
 
 const MAX_MINUTES = 240;
 const MAX_REASON = 500;

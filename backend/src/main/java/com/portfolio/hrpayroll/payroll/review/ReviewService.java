@@ -584,22 +584,48 @@ class ReviewService {
                 yield moved + a.t(" " + differ + " employee(s) have different saved results.", " " + differ + " pekerja mempunyai keputusan yang berbeza.");
             }
             default -> {
-                // The first check in the plan that actually moved money leads the sentence.
-                String lead = "";
-                for (Check c : checks) {
-                    String key = c == Check.SALARY ? "basic" : c == Check.OVERTIME ? "overtime" : c == Check.DEDUCTIONS ? "totalDeductions" : null;
-                    if (key != null && a.changeOf(focus, key).signum() != 0) {
-                        lead = " " + a.label(key) + ": " + ReviewAnalysis.change(a.changeOf(focus, key)) + ".";
-                        break;
-                    }
-                }
+                // Every part that moved money is named, from the saved figures alone: a model's choice of checks never changes this sentence.
+                String lead = causes(a, focus);
                 if (focus == null && a.largest().size() == 1) {
                     lead += a.t(" Largest contributor: ", " Penyumbang terbesar: ") + a.largest().get(0).who().fullName() + " ("
                             + ReviewAnalysis.change(a.largest().get(0).effect("net")) + ").";
                 }
-                yield moved + lead;
+                yield who + " " + a.moved(net) + lead;
             }
         };
+    }
+
+    /**
+     * Completes "net pay rose by RM x": the biggest saved part that moved it that way, then the others. Just a full stop when the parts
+     * do not reconcile, so no reason is ever offered that the figures do not carry.
+     */
+    private static String causes(ReviewAnalysis a, Delta focus) {
+        BigDecimal net = a.changeOf(focus, "net"), basic = a.changeOf(focus, "basic"), overtime = a.changeOf(focus, "overtime"),
+                deductions = a.changeOf(focus, "totalDeductions");
+        if (!a.reconciliation(focus).reconciles() || (basic.signum() == 0 && overtime.signum() == 0 && deductions.signum() == 0)) return ".";
+        record Part(BigDecimal effect, String words) {}
+        List<Part> parts = new ArrayList<>();
+        if (overtime.signum() != 0) {
+            parts.add(new Part(overtime, a.t("overtime pay " + (overtime.signum() > 0 ? "added " : "fell by "),
+                    "bayaran kerja lebih masa " + (overtime.signum() > 0 ? "menambah " : "berkurang ")) + ReviewAnalysis.rm(overtime.abs())));
+        }
+        if (basic.signum() != 0) {
+            parts.add(new Part(basic, a.t("basic pay " + (basic.signum() > 0 ? "added " : "fell by "),
+                    "gaji pokok " + (basic.signum() > 0 ? "menambah " : "berkurang ")) + ReviewAnalysis.rm(basic.abs())));
+        }
+        if (deductions.signum() != 0) {
+            parts.add(new Part(deductions.negate(), a.t("deductions took " + ReviewAnalysis.rm(deductions.abs()) + (deductions.signum() > 0 ? " more" : " less"),
+                    "potongan " + (deductions.signum() > 0 ? "bertambah " : "berkurang ") + ReviewAnalysis.rm(deductions.abs()))));
+        }
+        Part main = parts.stream().filter(p -> p.effect().signum() == net.signum())
+                .max(java.util.Comparator.comparing((Part p) -> p.effect().abs())).orElse(null);
+        StringBuilder out = new StringBuilder(main == null ? "." : a.t(parts.size() == 1 ? " because " : ", mainly because ",
+                parts.size() == 1 ? " kerana " : ", terutamanya kerana ") + main.words() + ".");
+        for (Part p : parts) {
+            if (p != main) out.append(' ').append(Character.toUpperCase(p.words().charAt(0))).append(p.words().substring(1)).append('.');
+        }
+        if (basic.signum() == 0) out.append(a.t(" Basic pay did not change.", " Gaji pokok tidak berubah."));
+        return out.toString();
     }
 
     // ---- follow-ups and early answers

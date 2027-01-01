@@ -267,7 +267,7 @@ function AuditList({ employeeId, refreshKey }: { employeeId: string; refreshKey:
         <ul className="audit">
           {data.map((a) => (
             <li key={a.id}>
-              <strong>{a.action}</strong> by {a.actor} · {new Date(a.occurredAt).toLocaleString()}
+              <strong>{a.action}</strong> by {a.actor} · {new Date(a.occurredAt).toLocaleString('en-MY', { timeZone: 'Asia/Kuala_Lumpur', dateStyle: 'medium', timeStyle: 'short' })}
               <pre>{JSON.stringify(a.summary, null, 1)}</pre>
             </li>
           ))}

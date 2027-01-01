@@ -13,7 +13,7 @@ import tools.jackson.databind.JsonNode;
 
 /**
  * The synthetic two-month rehearsal for the AI Payroll Review, produced by the real workflow and engine: the Officer on
- * RM4,000.00 and Employee A on RM3,500.00 with 90 minutes of approved overtime in January; A moves to RM3,900.00 from
+ * RM 4,000.00 and Employee A on RM 3,500.00 with 90 minutes of approved overtime in January; A moves to RM 3,900.00 from
  * February. Employee B is not employed in 2026 in this arrangement.
  */
 abstract class PayrollReviewTestBase extends PayrollLifecycleTestBase {

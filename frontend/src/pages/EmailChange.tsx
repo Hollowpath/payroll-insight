@@ -7,7 +7,7 @@ import type { EmailChange } from '../types';
 /** The one return path the step-up sign-in uses; the backend keeps the provider token only when the sign-in returns here. */
 export const STEP_UP_URL = '/api/account/email-change/step-up';
 
-const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : null);
+const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString('en-MY', { timeZone: 'Asia/Kuala_Lumpur', dateStyle: 'medium', timeStyle: 'short' }) : null);
 
 function failure(e: unknown): string {
   return e instanceof ApiError ? e.message : 'Something went wrong. Try again.';

@@ -30,7 +30,7 @@ export function LoginPage() {
         <button type="button" className="button primary" onClick={startHostedSignIn}>Continue to sign in</button>
         <ProviderSignOut />
         <div className="muted" style={{ marginTop: 'var(--space-4)' }}>
-          <p><strong>First time?</strong> Sign in with the temporary password from your invitation email.</p>
+          <p><strong>First time?</strong> Sign in with the temporary password your administrator gave you, or the one in your invitation email.</p>
           <p><strong>Forgot your password?</strong> Choose that option on the next screen.</p>
           <p>{RESET_SIGN_IN_HELP}</p>
         </div>

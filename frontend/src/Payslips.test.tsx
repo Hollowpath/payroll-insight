@@ -282,9 +282,9 @@ describe('Explain my pay (one guided, fixed-wording question)', () => {
     const page = screen.getByRole('heading', { name: 'Explain my pay' }).closest('section')!;
     expect(within(page).getByText('Pay month').nextSibling).toHaveTextContent('2026-01');
     expect(within(page).getByText('Status').nextSibling).toHaveTextContent('Paid');
-    expect(within(page).getByText('Gross pay').nextSibling).toHaveTextContent('RM 4000.00');
+    expect(within(page).getByText('Gross pay').nextSibling).toHaveTextContent('RM 4,000.00');
     expect(within(page).getByText('Total deductions').nextSibling).toHaveTextContent('RM 517.65');
-    expect(within(page).getByText(/Net pay: RM 3482\.35/)).toBeInTheDocument();
+    expect(within(page).getByText(/Net pay: RM 3,482\.35/)).toBeInTheDocument();
     expect(within(page).getByText('EPF').nextSibling).toHaveTextContent('RM 440.00');
     expect(within(page).getByText('PCB (monthly tax deduction)').nextSibling).toHaveTextContent('RM 50.00');
     expect(page).toHaveTextContent(explanation.explanation);
@@ -324,9 +324,9 @@ describe('Explain my pay (one guided, fixed-wording question)', () => {
     // Evidence amounts are exactly what the server returned.
     const cited = within(page).getAllByRole('list', { name: 'Saved figures cited' });
     expect(cited).toHaveLength(2);
-    expect(cited[0]).toHaveTextContent('Basic pay payable: RM 4000.00');
-    expect(cited[0]).toHaveTextContent('Gross pay: RM 4000.00');
-    expect(cited[1]).toHaveTextContent('Net pay: RM 3482.35');
+    expect(cited[0]).toHaveTextContent('Basic pay payable: RM 4,000.00');
+    expect(cited[0]).toHaveTextContent('Gross pay: RM 4,000.00');
+    expect(cited[1]).toHaveTextContent('Net pay: RM 3,482.35');
     // Only the link to this payslip's own route is a link; a foreign link from the response is shown as text only.
     expect(within(cited[0].closest('li')!).getAllByRole('link', { name: 'View in payslip' })).toHaveLength(1);
     expect(within(page).getByRole('heading', { name: 'How your gross pay is made up' })).toBeInTheDocument();
@@ -385,8 +385,8 @@ describe('Explain my pay (one guided, fixed-wording question)', () => {
     expect(within(page).getAllByText(explanation.explanation)).toHaveLength(1);
     expect(within(page).queryByRole('list', { name: 'Explanation' })).not.toBeInTheDocument();
     expect(within(page).queryByRole('list', { name: 'Saved figures cited' })).not.toBeInTheDocument();
-    expect(within(page).getByText('Gross pay').nextSibling).toHaveTextContent('RM 4000.00');
-    expect(within(page).getByText(/Net pay: RM 3482\.35/)).toBeInTheDocument();
+    expect(within(page).getByText('Gross pay').nextSibling).toHaveTextContent('RM 4,000.00');
+    expect(within(page).getByText(/Net pay: RM 3,482\.35/)).toBeInTheDocument();
   });
 
   it('shows the same neutral message for an unavailable payslip and none of the explanation', async () => {
@@ -499,13 +499,13 @@ describe('Why did my net pay change? (selected month minus a chosen comparison m
     expect(within(page).getByText('Changes are the selected payslip minus the comparison payslip.')).toBeInTheDocument();
     expect(within(page).getByText(/come from your saved payroll results/)).toBeInTheDocument();
     // Offsetting: net pay is flat, yet both changed components are shown with their exact previous, selected and signed values.
-    expect(within(page).getByText('Net pay change').nextSibling).toHaveTextContent('0.00 (no change)');
+    expect(within(page).getByText('Net pay change').nextSibling).toHaveTextContent('RM 0.00 (no change)');
     const basic = within(page).getByRole('row', { name: /Basic pay payable/ });
-    expect(basic).toHaveTextContent('RM 4000.00'); expect(basic).toHaveTextContent('RM 4100.00'); expect(basic).toHaveTextContent('+100.00 (changed)');
+    expect(basic).toHaveTextContent('RM 4,000.00'); expect(basic).toHaveTextContent('RM 4,100.00'); expect(basic).toHaveTextContent('+RM 100.00 (changed)');
     const pcb = within(page).getByRole('row', { name: /PCB/ });
-    expect(pcb).toHaveTextContent('RM 50.00'); expect(pcb).toHaveTextContent('RM 150.00'); expect(pcb).toHaveTextContent('+100.00 (changed)');
-    expect(within(page).getByRole('row', { name: /^EPF/ })).toHaveTextContent('0.00 (no change)');
-    expect(within(page).getByRole('row', { name: /Net pay/ })).toHaveTextContent('0.00 (no change)');
+    expect(pcb).toHaveTextContent('RM 50.00'); expect(pcb).toHaveTextContent('RM 150.00'); expect(pcb).toHaveTextContent('+RM 100.00 (changed)');
+    expect(within(page).getByRole('row', { name: /^EPF/ })).toHaveTextContent('RM 0.00 (no change)');
+    expect(within(page).getByRole('row', { name: /Net pay/ })).toHaveTextContent('RM 0.00 (no change)');
     expect(page).toHaveTextContent('so no cause is given');
     expect(compareCalls(calls.map((c) => ({ key: c.key })))).toEqual([`GET /api/me/payslips/${FEB}/compare/${JAN}`]);
 
@@ -530,9 +530,9 @@ describe('Why did my net pay change? (selected month minus a chosen comparison m
     await signIn(user);
     await open(`/payslips/${FEB}/compare/${JAN}`);
     expect(await screen.findByText('Net pay change')).toBeInTheDocument();
-    expect(screen.getByText('Net pay change').nextSibling).toHaveTextContent('+100.00 (changed)');
-    expect(screen.getByRole('row', { name: /Net pay/ })).toHaveTextContent('RM 3482.35');
-    expect(screen.getByRole('row', { name: /Net pay/ })).toHaveTextContent('RM 3582.35');
+    expect(screen.getByText('Net pay change').nextSibling).toHaveTextContent('+RM 100.00 (changed)');
+    expect(screen.getByRole('row', { name: /Net pay/ })).toHaveTextContent('RM 3,482.35');
+    expect(screen.getByRole('row', { name: /Net pay/ })).toHaveTextContent('RM 3,582.35');
   });
 
   it('shows the neutral message and no figures or payslip links when the server refuses, and for malformed or identical ids', async () => {
@@ -614,11 +614,26 @@ describe('Explain my pay (asynchronous: POST queues, bounded polling, persisted 
   const explainCalls = (calls: { key: string }[], method: string) => calls.filter((c) => c.key === `${method} ${EXPLAIN}`).length;
   const noteText = () => screen.getByRole('note').textContent;
 
+  it('answers what changed first, as sentences, and keeps the details closed until asked', async () => {
+    const changes = ['You took home RM 49.79 more than in January 2026, mainly because of overtime.', 'Your basic pay stayed at RM 3,500.00.'];
+    mockApi(routes({ [`GET ${EXPLAIN}`]: () => ({ status: 200, body: { ...saved, jobState: 'UNAVAILABLE', changes } }) }));
+    const user = start(`/payslips/${RUN}/explanation`);
+    await signIn(user);
+    const section = (await screen.findByRole('heading', { name: 'What changed' })).closest('section')!;
+    expect(section).toHaveTextContent(changes[0]);
+    expect(section).toHaveTextContent(changes[1]);
+    expect(section).toHaveTextContent('not by AI');
+    const details = screen.getByText('Details behind your pay').closest('details')!;
+    expect(details.open).toBe(false);
+    await user.click(screen.getByText('Details behind your pay'));
+    expect(details.open).toBe(true);
+  });
+
   it('shows no button and makes no POST when the feature is unavailable (the default sample experience)', async () => {
     const calls = mockApi(routes({ [`GET ${EXPLAIN}`]: () => ({ status: 200, body: { ...saved, jobState: 'UNAVAILABLE' } }) }));
     const user = start(`/payslips/${RUN}/explanation`);
     await signIn(user);
-    expect(await screen.findByText(/Net pay: RM 3482\.35/)).toBeInTheDocument();
+    expect(await screen.findByText(/Net pay: RM 3,482\.35/)).toBeInTheDocument();
     expect(noteText()).toBe('Based on your saved payslip');
     expect(screen.queryByRole('button', { name: /AI-assisted/ })).not.toBeInTheDocument();
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
@@ -639,11 +654,11 @@ describe('Explain my pay (asynchronous: POST queues, bounded polling, persisted 
     }));
     const user = start(`/payslips/${RUN}/explanation`);
     await signIn(user);
-    expect(await screen.findByText(/Net pay: RM 3482\.35/)).toBeInTheDocument();                // the saved breakdown, before anything is requested
+    expect(await screen.findByText(/Net pay: RM 3,482\.35/)).toBeInTheDocument();                // the saved breakdown, before anything is requested
     expect(screen.getByText(saved.explanation)).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Get an AI-assisted explanation' }));
     expect(await screen.findByRole('status')).toHaveTextContent('Your explanation is being prepared');
-    expect(screen.getByText(/Net pay: RM 3482\.35/)).toBeInTheDocument();                       // still visible while waiting
+    expect(screen.getByText(/Net pay: RM 3,482\.35/)).toBeInTheDocument();                       // still visible while waiting
     expect(await screen.findByText('Net pay for 2026-01: Net pay RM 3482.35.')).toBeInTheDocument();
     expect(noteText()).toBe(ACCEPTED);
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
@@ -676,7 +691,7 @@ describe('Explain my pay (asynchronous: POST queues, bounded polling, persisted 
     const user = start(`/payslips/${RUN}/explanation`);
     await signIn(user);
     expect(await screen.findByText('Net pay for 2026-01: Net pay RM 3482.35.')).toBeInTheDocument();
-    expect(screen.getByText(/^Net pay: RM 3482\.35$/, { selector: 'strong' })).toBeInTheDocument();   // the saved breakdown is still there
+    expect(screen.getByText(/^Net pay: RM 3,482\.35$/, { selector: 'strong' })).toBeInTheDocument();   // the saved breakdown is still there
     await new Promise((r) => setTimeout(r, 120));
     expect(explainCalls(calls, 'GET')).toBe(1);
     expect(explainCalls(calls, 'POST')).toBe(0);

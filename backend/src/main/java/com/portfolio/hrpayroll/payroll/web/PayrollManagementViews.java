@@ -71,7 +71,22 @@ public final class PayrollManagementViews {
                                          @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
                                          String jobState,
                                          @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
-                                         List<ExplanationStatement> insights) {
+                                         List<ExplanationStatement> insights,
+                                         @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_EMPTY)
+                                         List<String> changes) {
+        /** Without the "what changed" sentences; {@link #withChanges} adds them. */
+        public PayslipExplanationView(UUID runId, String wageMonth, String status, String explanation, List<AmountLine> earnings,
+                                      List<AmountLine> deductions, String gross, String totalDeductions, String netPay, String sample,
+                                      List<ExplanationStatement> statements, String jobState, List<ExplanationStatement> insights) {
+            this(runId, wageMonth, status, explanation, earnings, deductions, gross, totalDeductions, netPay, sample, statements, jobState,
+                    insights, null);
+        }
+
+        public PayslipExplanationView withChanges(List<String> list) {
+            return new PayslipExplanationView(runId, wageMonth, status, explanation, earnings, deductions, gross, totalDeductions, netPay, sample,
+                    statements, jobState, insights, list);
+        }
+
         /** The saved breakdown: exactly the default answer, with no provider output (the {@code statements} field is absent from the JSON). */
         public PayslipExplanationView(UUID runId, String wageMonth, String status, String explanation, List<AmountLine> earnings,
                                       List<AmountLine> deductions, String gross, String totalDeductions, String netPay, String sample) {
@@ -87,13 +102,13 @@ public final class PayrollManagementViews {
 
         public PayslipExplanationView withJobState(String state) {
             return new PayslipExplanationView(runId, wageMonth, status, explanation, earnings, deductions, gross, totalDeductions, netPay, sample,
-                    statements, state, insights);
+                    statements, state, insights, changes);
         }
 
         /** The deterministic statements the server wrote from the saved result (see {@link PayslipInsights}); never provider output. */
         public PayslipExplanationView withInsights(List<ExplanationStatement> list) {
             return new PayslipExplanationView(runId, wageMonth, status, explanation, earnings, deductions, gross, totalDeductions, netPay, sample,
-                    statements, jobState, list == null || list.isEmpty() ? null : List.copyOf(list));
+                    statements, jobState, list == null || list.isEmpty() ? null : List.copyOf(list), changes);
         }
     }
 

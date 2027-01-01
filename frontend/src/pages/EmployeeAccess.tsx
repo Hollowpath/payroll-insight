@@ -23,7 +23,7 @@ const badgeClass: Record<AccessStatus, string> = {
   REVOKED: 'badge badge-unsupported',
 };
 
-const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : null);
+const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString('en-MY', { timeZone: 'Asia/Kuala_Lumpur', dateStyle: 'medium', timeStyle: 'short' }) : null);
 
 /**
  * Hosted mode, Admin only, Employee and Payroll Officer records: invite or re-send the invitation, see whether access is pending, active,

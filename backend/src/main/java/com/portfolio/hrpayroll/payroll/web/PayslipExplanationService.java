@@ -113,7 +113,11 @@ public class PayslipExplanationService {
      * Everything an answer is built from, all of it read for the caller's OWN Paid payslip after it was authorized: the payslip view, the
      * money facts of the three legacy statements, and the deterministic insights the server wrote from the saved result.
      */
-    public record Basis(OwnPayslipView payslip, Map<String, Fact> facts, List<ExplanationStatement> insights) {}
+    public record Basis(OwnPayslipView payslip, Map<String, Fact> facts, List<ExplanationStatement> insights, List<String> changes) {
+        public Basis(OwnPayslipView payslip, Map<String, Fact> facts, List<ExplanationStatement> insights) {
+            this(payslip, facts, insights, List.of());
+        }
+    }
 
     /** Authorizes (the neutral 404 stops here) and gathers the basis: the caller's payslip, its saved result and the previous Paid month. */
     public Basis basis(UUID employeeId, UUID runId) {
@@ -132,13 +136,15 @@ public class PayslipExplanationService {
         } catch (RuntimeException e) {
             log.warn("The previous Paid month could not be read for the comparison ({}); it is left out.", e.getClass().getSimpleName());
         }
-        List<ExplanationStatement> insights = PayslipInsights.build(p, PayslipInsights.Detail.of(ev.result()), previous, "/payslips?payslip=" + runId);
-        return new Basis(p, facts(p), insights);
+        PayslipInsights.Detail detail = PayslipInsights.Detail.of(ev.result());
+        List<ExplanationStatement> insights = PayslipInsights.build(p, detail, previous, "/payslips?payslip=" + runId);
+        return new Basis(p, facts(p), insights, PayslipInsights.changes(p, detail, previous));
     }
 
     /** GET: the saved breakdown plus the job's state and, once finished, its persisted result. Reads only; never calls a provider. */
     public PayslipExplanationView status(UUID employeeId, UUID runId) {
-        return view(basis(employeeId, runId), runId, employeeId);
+        Basis b = basis(employeeId, runId);
+        return view(b, runId, employeeId).withChanges(b.changes());
     }
 
     /**
@@ -148,13 +154,13 @@ public class PayslipExplanationService {
     public PayslipExplanationView request(UUID employeeId, UUID runId) {
         Basis b = basis(employeeId, runId);                                   // authorizes before anything is written
         OwnPayslipView p = b.payslip();
-        if (!available()) return savedBreakdown(p).withInsights(b.insights()).withJobState(UNAVAILABLE);
+        if (!available()) return savedBreakdown(p).withInsights(b.insights()).withJobState(UNAVAILABLE).withChanges(b.changes());
         jdbc.sql("insert into payslip_explanation (id, run_id, employee_id, approved_revision_id, status, attempts, next_attempt_at, created_at) "
                         + "select gen_random_uuid(), r.id, :e, r.approved_revision_id, 'QUEUED', 0, :due, :t from payroll_run r "
                         + "where r.id = :r and r.status = 'PAID' on conflict (run_id, employee_id, approved_revision_id) do nothing")
                 .param("e", employeeId).param("r", runId).param("due", Timestamp.from(Instant.now(operational.clock())))
                 .param("t", Timestamp.from(Instant.now(businessClock))).update();
-        return view(b, runId, employeeId);
+        return view(b, runId, employeeId).withChanges(b.changes());
     }
 
     private record Row(String status, String choices, String label) {}

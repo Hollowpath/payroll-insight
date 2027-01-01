@@ -4,6 +4,8 @@ import { ApiError, api } from '../api';
 import { ErrorState, Loading, useLoad } from '../components';
 import type { ExplanationEvidence, ExplanationStatement, PayslipExplanation } from '../types';
 import { NOT_AVAILABLE, UUID } from './PayslipsPage';
+import { rm as grouped } from './calculator/format';
+import { ringgit } from './review/AnswerView';
 
 /**
  * How long to keep checking while a queued explanation is processed: a check every `intervalMs`, at most `maxAttempts` of them (30 x 2 s =
@@ -13,7 +15,7 @@ import { NOT_AVAILABLE, UUID } from './PayslipsPage';
 export const explanationPolling = { intervalMs: 2000, maxAttempts: 30 };
 
 /** Amounts are shown exactly as saved (the server sends decimal strings); nothing is parsed, rounded or recomputed here. */
-const rm = (saved: string) => `RM ${saved}`;
+const rm = (saved: string) => grouped(saved);
 
 /** One cited value in its own unit: money as RM (a signed difference keeps its sign in front), days and minutes as counted things. */
 export function figure(e: ExplanationEvidence): string {
@@ -22,10 +24,7 @@ export function figure(e: ExplanationEvidence): string {
     case 'DAYS': return `${e.amount} ${n === 1 ? 'day' : 'days'}`;
     case 'MINUTES': return `${e.amount} ${n === 1 ? 'minute' : 'minutes'}`;
     case 'COUNT': return e.amount;
-    default: {
-      const sign = e.amount.startsWith('-') || e.amount.startsWith('+') ? e.amount[0] : '';
-      return `${sign}RM ${sign ? e.amount.slice(1) : e.amount}`;
-    }
+    default: return ringgit(e.amount);
   }
 }
 
@@ -206,21 +205,6 @@ function ExplanationLoader({ runId }: { runId: string }) {
       {!loading && error != null && !unavailable && <ErrorState error={error} onRetry={reload} />}
       {!loading && !error && view && (
         <>
-          <p className="border-l-4 border-rule py-2 pl-3 text-ink2" role="note">{breakdownLabel(view.sample)}</p>
-          {view.jobState === 'NOT_REQUESTED' && (
-            <p className="flex flex-wrap items-center gap-x-3 gap-y-2">
-              <button type="button" className="button primary" onClick={ask} disabled={asking}>{asking ? 'Requesting…' : 'Get an AI-assisted explanation'}</button>
-              {' '}<span className="muted">The saved breakdown and the points below are already available without an AI model. This only asks an AI model to choose which of those existing points to show first; it writes nothing new and is sent no amounts.</span>
-            </p>
-          )}
-          {queued && !gaveUp && !problem && (
-            <p role="status" className="border-l-4 border-accent bg-wash p-3">Your explanation is being prepared. The saved breakdown below is already available; this page checks for the result.</p>
-          )}
-          {queued && gaveUp && !problem && (
-            <p role="status" className="border-l-4 border-accent bg-wash p-3">This is taking longer than usual. It is saved on the server: come back to this page later, or{' '}
-              <button type="button" className="button" onClick={checkAgain}>check again</button>.</p>
-          )}
-          {problem && <p role="alert" className="state state-error">{problem}</p>}
           <div className="figure-hero">
             <div>
               <span className="label">Your pay for the month</span>
@@ -238,30 +222,60 @@ function ExplanationLoader({ runId }: { runId: string }) {
             <div><dt>Pay month</dt><dd>{view.wageMonth}</dd></div>
             <div><dt>Status</dt><dd>{view.status}</dd></div>
           </dl>
-          {view.statements && view.statements.length > 0 ? (
-            // Server-rendered statements replace the paragraph (their text is that explanation), so it is never shown twice.
-            <ul className="insight-list" aria-label="Explanation">
-              {view.statements.map((st, i) => <StatementCard key={`${st.type}-${i}`} st={st} runId={runId} evidenceLabel="Saved figures cited" />)}
-            </ul>
-          ) : <p>{view.explanation}</p>}
-          {view.insights && view.insights.length > 0 && (
-            <section aria-labelledby="insights-h">
-              <h2 id="insights-h">What your saved payslip shows</h2>
-              <ul className="insight-list" aria-label="Insights">
-                {view.insights.map((st, i) => <StatementCard key={`${st.type}-${i}`} st={st} runId={runId} evidenceLabel="Saved figures behind this point" />)}
-              </ul>
+          {view.changes && view.changes.length > 0 && (
+            <section aria-labelledby="changed-h">
+              <h2 id="changed-h">What changed</h2>
+              <p className="answer-lead">{view.changes[0]}</p>
+              {view.changes.length > 1 && <p className="answer-rest">{view.changes.slice(1).join(' ')}</p>}
+              <p className="muted">Worked out from your two saved payslips, not by AI. They do not record why an amount changed.</p>
             </section>
           )}
-          <h2>Saved earnings</h2>
-          <dl className="details">
-            {view.earnings.map((l) => <div key={l.code}><dt>{l.label}</dt><dd>{rm(l.amount)}</dd></div>)}
-            <div><dt>Gross pay</dt><dd>{rm(view.gross)}</dd></div>
-          </dl>
-          <h2>Saved deductions</h2>
-          <dl className="details">
-            {view.deductions.map((l) => <div key={l.code}><dt>{l.label}</dt><dd>{rm(l.amount)}</dd></div>)}
-            <div><dt>Total deductions</dt><dd>{rm(view.totalDeductions)}</dd></div>
-          </dl>
+          <p className="border-l-4 border-rule py-2 pl-3 text-ink2" role="note">{breakdownLabel(view.sample)}</p>
+          {view.jobState === 'NOT_REQUESTED' && (
+            <p className="flex flex-wrap items-center gap-x-3 gap-y-2">
+              <button type="button" className="button primary" onClick={ask} disabled={asking}>{asking ? 'Requesting…' : 'Get an AI-assisted explanation'}</button>
+              {' '}<span className="muted">The saved breakdown and the points below are already available without an AI model. This only asks an AI model to choose which of those existing points to show first; it writes nothing new and is sent no amounts.</span>
+            </p>
+          )}
+          {queued && !gaveUp && !problem && (
+            <p role="status" className="border-l-4 border-accent bg-wash p-3">Your explanation is being prepared. The saved breakdown below is already available; this page checks for the result.</p>
+          )}
+          {queued && gaveUp && !problem && (
+            <p role="status" className="border-l-4 border-accent bg-wash p-3">This is taking longer than usual. It is saved on the server: come back to this page later, or{' '}
+              <button type="button" className="button" onClick={checkAgain}>check again</button>.</p>
+          )}
+          {problem && <p role="alert" className="state state-error">{problem}</p>}
+          {/* Open when there is no short answer above: then these points are the answer. */}
+          <details className="more" open={!view.changes?.length}>
+            <summary>Details behind your pay</summary>
+            {view.statements && view.statements.length > 0 ? (
+              // Server-rendered statements replace the paragraph (their text is that explanation), so it is never shown twice.
+              <ul className="insight-list" aria-label="Explanation">
+                {view.statements.map((st, i) => <StatementCard key={`${st.type}-${i}`} st={st} runId={runId} evidenceLabel="Saved figures cited" />)}
+              </ul>
+            ) : <p>{view.explanation}</p>}
+            {view.insights && view.insights.length > 0 && (
+              <section aria-labelledby="insights-h">
+                <h2 id="insights-h">What your saved payslip shows</h2>
+                <ul className="insight-list" aria-label="Insights">
+                  {view.insights.map((st, i) => <StatementCard key={`${st.type}-${i}`} st={st} runId={runId} evidenceLabel="Saved figures behind this point" />)}
+                </ul>
+              </section>
+            )}
+          </details>
+          <details className="more">
+            <summary>All earnings and deductions</summary>
+            <h2>Saved earnings</h2>
+            <dl className="details">
+              {view.earnings.map((l) => <div key={l.code}><dt>{l.label}</dt><dd>{rm(l.amount)}</dd></div>)}
+              <div><dt>Gross pay</dt><dd>{rm(view.gross)}</dd></div>
+            </dl>
+            <h2>Saved deductions</h2>
+            <dl className="details">
+              {view.deductions.map((l) => <div key={l.code}><dt>{l.label}</dt><dd>{rm(l.amount)}</dd></div>)}
+              <div><dt>Total deductions</dt><dd>{rm(view.totalDeductions)}</dd></div>
+            </dl>
+          </details>
         </>
       )}
       <p><Link to={`/payslips?payslip=${encodeURIComponent(runId)}`} className="back-link">Back to this payslip</Link></p>

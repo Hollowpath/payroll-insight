@@ -137,7 +137,7 @@ describe('hosted sign-in and restore', () => {
     expect(await screen.findByRole('heading', { name: 'Sign in' })).toBeInTheDocument();
     const page = screen.getByRole('main');
     expect(within(page).getAllByRole('button').map((b) => b.textContent)).toEqual(['Continue to sign in', 'Sign out of the sign-in service']);
-    expect(page).toHaveTextContent('First time? Sign in with the temporary password from your invitation email.');
+    expect(page).toHaveTextContent('First time? Sign in with the temporary password your administrator gave you, or the one in your invitation email.');
     expect(page).toHaveTextContent('Forgot your password? Choose that option on the next screen.');
     expect(page).toHaveTextContent(RESET_SIGN_IN_HELP);
     expect(page).not.toHaveTextContent(/use the link/i);                       // the invitation carries a temporary password, not a link

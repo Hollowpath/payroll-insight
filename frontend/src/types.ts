@@ -585,6 +585,8 @@ export interface PayslipExplanation {
    * calculated on, the previous month's differences). Never provider output; present with or without an AI model. A model only orders them.
    */
   insights?: ExplanationStatement[];
+  /** Server-written sentences on what differs from the previous Paid month. Computed from saved figures; never provider output. */
+  changes?: string[];
 }
 
 /** One accepted statement. `text` and every evidence `amount` and `link` are rendered by the server from the caller's saved payslip. */

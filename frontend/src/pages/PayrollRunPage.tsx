@@ -55,7 +55,9 @@ const RESOLVE: Record<string, { to?: string; hash?: string; label: string; admin
 function ResolveHint({ code, role }: { code: string; role?: string }) {
   const hint = RESOLVE[code];
   if (!hint) return null;
-  if (hint.adminOnly && role !== 'ADMIN') return <div className="muted">An Admin resolves this.</div>;
+  if (hint.adminOnly && role !== 'ADMIN') return <div><strong>Next:</strong> ask an Admin to {hint.label.charAt(0).toLowerCase() + hint.label.slice(1)}. Your account cannot do this.</div>;
+  if (code === 'DECLARATION_UNSUPPORTED_WAGE_ITEMS' && role !== 'ADMIN') return <div><strong>Next:</strong> ask an Admin to open this month and declare it, under Declarations.</div>;
+  if (code === 'DECLARATION_MONTH_END_INPUTS' && role === 'ADMIN') return <div><strong>Next:</strong> ask the Payroll Officer to open this month and declare it, under Declarations.</div>;
   return (
     <div>
       {hint.to ? <Link to={hint.to}>{hint.label}</Link> : <a href={hint.hash}>{hint.label}</a>}

@@ -67,7 +67,7 @@ class PayrollReviewIT extends PayrollReviewTestBase {
         assertThat(revision.at("/comparison/base/wageMonth").asText()).isEqualTo("2026-02");
         assertThat(row(revision, "basic").get("change").asText()).isEqualTo("+100.00");
         assertThat(revision.at("/reconciliation/reconciles").asBoolean()).isTrue();
-        assertThat(finding(revision, "salary-EMP-0001").get("detail").asText()).contains("RM4,000.00 → RM4,100.00");
+        assertThat(finding(revision, "salary-EMP-0001").get("detail").asText()).contains("RM 4,000.00 → RM 4,100.00");
 
         // The follow-up stays on the revision comparison; "the previous one" goes no further than revision 1.
         JsonNode follow = ask("2026-02", "What about overtime?", revision.get("context"));
