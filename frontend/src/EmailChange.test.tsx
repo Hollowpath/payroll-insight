@@ -57,6 +57,18 @@ describe('Login email page (hosted)', () => {
     expect(p.getByText(/current login email keeps working/i)).toBeInTheDocument();
   });
 
+  it('starts no re-verification in a browser that cannot protect it', async () => {
+    base(() => ({ status: 200, body: awaiting }));
+    const go = vi.spyOn(browser, 'go').mockImplementation(() => {});
+    const user = open();
+    const p = await page();
+    const verify = await p.findByRole('button', { name: 'Verify it is you' });
+    Reflect.deleteProperty(navigator, 'locks');
+    await user.click(verify);
+    expect(p.getByRole('alert')).toHaveTextContent(/cannot protect a new sign-in/);
+    expect(go).not.toHaveBeenCalled();
+  });
+
   it('needs a fresh sign-in before the code can be entered, and sends the step-up request', async () => {
     base(() => ({ status: 200, body: awaiting }));
     const user = open();

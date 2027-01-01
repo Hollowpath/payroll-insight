@@ -11,8 +11,36 @@
  */
 export const ATTEMPT_COOKIE = '__Host-hrp_attempt';
 const ATTEMPT_LOCK = 'hrp-attempt';
+const PROBE_KEY = 'hrp-probe';
+const PROBE_COOKIE = '__Host-hrp_probe';
 /** Longer than a session and the sign-in before it, so it never runs out first. */
 const MAX_AGE_SECONDS = 86_400;
+
+/**
+ * What the protections here need from the browser besides cookies: the lock the marker writers take, and storage that keeps a value (an
+ * unconfirmed sign-out is remembered and shared through it). Asked at each use, because storage settings can change under an open page.
+ */
+export function locksAndStorageWork(): boolean {
+  if (!navigator.locks) return false;
+  try {
+    localStorage.setItem(PROBE_KEY, '1');
+    const kept = localStorage.getItem(PROBE_KEY) === '1';
+    localStorage.removeItem(PROBE_KEY);
+    return kept;
+  } catch {
+    return false;
+  }
+}
+
+/** All of the above, and a script-written cookie (the marker is one). */
+export function browserCanProtectSignIn(): boolean {
+  if (!locksAndStorageWork()) return false;
+  const probe = `${PROBE_COOKIE}=1; Path=/; SameSite=Strict; Secure`;
+  document.cookie = `${probe}; Max-Age=60`;
+  const kept = document.cookie.split('; ').includes(`${PROBE_COOKIE}=1`);
+  document.cookie = `${probe}; Max-Age=0`;
+  return kept;
+}
 
 /** The marker the browser holds now, or null if it holds none (or more than one). */
 export function currentAttempt(): string | null {

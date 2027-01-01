@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api, ApiError, setAccessToken, setUnauthorizedHandler } from './api';
-import { currentAttempt, newAttempt, replaceAttempt, withAttemptLock } from './attempt';
+import { browserCanProtectSignIn, currentAttempt, locksAndStorageWork, newAttempt, replaceAttempt, withAttemptLock } from './attempt';
 import { clearUnconfirmed, concerns, readUnconfirmed, saveUnconfirmed, SIGN_OUT_KEY, type Unconfirmed } from './signout';
 import { csrfToken, pinAccount, recheckAccount, setAccountChangedHandler, setHostedMode, unpinAccount } from './http';
 import { browser } from './navigation';
@@ -21,6 +21,7 @@ const ATTEMPT_CHANGED_PROBLEM_TYPE = 'urn:hrpayroll:problem:attempt-changed';
 const SIGN_IN_COOKIE_BLOCKED = 'This browser did not keep a cookie that signing in needs. Allow cookies for this site, then try again.';
 const PROVIDER_SIGN_OUT_FAILED = 'Sign-out of the sign-in service could not be started. Please try again.';
 const SESSION_STILL_LIVE = 'You are still signed in to Payroll Insight here. To sign out, use Sign out in the account menu.';
+const BROWSER_UNSUPPORTED = 'This browser cannot protect a sign-in. Allow cookies and site storage for this site, or use an up-to-date browser, then try again.';
 const SESSION_ENDED_DURING_RESTORE = 'Your session ended before it could be restored here. Please sign in again.';
 
 /**
@@ -64,7 +65,8 @@ interface AuthState {
   /** Hosted mode: leaves the SPA for the backend, which redirects to the provider. Only ever called from a user action. */
   startHostedSignIn: () => void;
   /** Hosted mode: leaves for the email re-verification sign-in. Only ever called from a user action. */
-  startStepUp: (url: string) => void;
+  /** False if this browser cannot protect a new sign-in: nothing was started. */
+  startStepUp: (url: string) => boolean;
   logout: () => void;
   /** Hosted mode only: set while the session is about to end. */
   sessionWarning: SessionWarning | null;
@@ -76,6 +78,8 @@ interface AuthState {
   loggingOut: boolean;
   /** Hosted mode: set while a sign-out is not confirmed. No page of the application is shown meanwhile. */
   signOutProblem: SignOutProblem | null;
+  /** A live session that this browser cannot protect: no payroll page, only Sign out. */
+  unsupportedSession: boolean;
   /** The person's own "Try sign-out again". */
   retrySignOut: () => void;
   /** Hosted mode: signs out of the sign-in service when there is no app session. Only ever called from a user action. */
@@ -102,6 +106,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [providerSignOutError, setProviderSignOutError] = useState<string | null>(null);
   const [sessionFoundLive, setSessionFoundLive] = useState(false);
   const [signOutProblem, setSignOutProblem] = useState<SignOutProblem | null>(null);
+  const [unsupportedSession, setUnsupportedSession] = useState(false);
   // The sign-in this tab is showing, and the sign-out it is still waiting to have confirmed.
   const pinnedAttempt = useRef<string | null>(null);
   const unconfirmed = useRef<Unconfirmed | null>(null);
@@ -171,6 +176,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
               abandonLogout();
               restoringLiveSession.current = false;
               pinnedAttempt.current = marker;
+              if (!browserCanProtectSignIn()) {
+                // No payroll page in this browser. The session is real, so it is pinned enough to be signed out.
+                pinAccount(me);
+                setUnsupportedSession(true);
+                setStatus(mode);
+                return;
+              }
               // A session under another marker is a newer sign-in: the old warning is over.
               if (since) clearUnconfirmed(since.from);
               unconfirmed.current = null;
@@ -366,6 +378,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
    * not started while a sign-out is unconfirmed; one started before the Sign out click is older, and the sign-out is meant to end it.
    */
   const startStepUp = useCallback((url: string) => {
+    if (!browserCanProtectSignIn()) return false;
     withAttemptLock(() => {
       const record = readUnconfirmed();
       if (record && concerns(record, currentAttempt())) {
@@ -376,9 +389,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
       browser.go(url);
     });
+    return true;
   }, []);
 
   const startHostedSignIn = useCallback(() => {
+    if (!locksAndStorageWork()) {
+      setNotice(BROWSER_UNSUPPORTED);      // blocked cookie writes are reported below, by the marker write itself
+      return;
+    }
     withAttemptLock(() => {
       const attempt = newAttempt();      // on this click only, and before leaving: see attempt.ts
       if (!attempt) {
@@ -438,6 +456,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     clearUnconfirmed(record.from);
     unconfirmed.current = null;
     setSignOutProblem(null);
+    setUnsupportedSession(false);
     unpinAccount();
     setUser(null);
     setNotice(null);
@@ -493,6 +512,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           : e instanceof ApiError && e.status === 401 && e.type === NOTHING_TO_END_PROBLEM_TYPE ? 'unendable' : 'unconfirmed';
         unconfirmed.current = record;
         setSignOutProblem({ state, remembered });
+        setUnsupportedSession(false);
         setUser(null);
         setNotice(null);
         // Makes a reload, another tab, or an older sign-in still in flight unusable here; never over a later sign-in's marker.
@@ -557,8 +577,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const retry = useCallback(() => setAttempt((n) => n + 1), []);
 
   const value = useMemo(
-    () => ({ status, user, accountChanged, notice, login, startHostedSignIn, startStepUp, logout, sessionWarning, staySignedIn, serverNow, logoutError, loggingOut, signOutProblem, retrySignOut, signOutOfProvider, providerSigningOut, providerSignOutError, sessionFoundLive, retry }),
-    [status, user, accountChanged, notice, login, startHostedSignIn, startStepUp, logout, sessionWarning, staySignedIn, serverNow, logoutError, loggingOut, signOutProblem, retrySignOut, signOutOfProvider, providerSigningOut, providerSignOutError, sessionFoundLive, retry],
+    () => ({ status, user, accountChanged, notice, login, startHostedSignIn, startStepUp, logout, sessionWarning, staySignedIn, serverNow, logoutError, loggingOut, signOutProblem, unsupportedSession, retrySignOut, signOutOfProvider, providerSigningOut, providerSignOutError, sessionFoundLive, retry }),
+    [status, user, accountChanged, notice, login, startHostedSignIn, startStepUp, logout, sessionWarning, staySignedIn, serverNow, logoutError, loggingOut, signOutProblem, unsupportedSession, retrySignOut, signOutOfProvider, providerSigningOut, providerSignOutError, sessionFoundLive, retry],
   );
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

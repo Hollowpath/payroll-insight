@@ -88,6 +88,7 @@ export function AccountEmailPage() {
   const [local, setLocal] = useState<EmailChange | null>(null);
   const [code, setCode] = useState('');
   const [codeError, setCodeError] = useState<string | undefined>();
+  const [verifyRefused, setVerifyRefused] = useState(false);
   const { busy, error: actionError, run } = useAction(setLocal);
   const change = local ?? data;
 
@@ -120,8 +121,13 @@ export function AccountEmailPage() {
             <div>
               <p>To enter the code, confirm it is you by signing in again. You come straight back here.</p>
               <div className="actions">
-                <button type="button" className="button primary" onClick={() => startStepUp(`${STEP_UP_URL}?account=${encodeURIComponent(user?.userId ?? '')}`)}>Verify it is you</button>
+                <button type="button" className="button primary" onClick={() => setVerifyRefused(!startStepUp(`${STEP_UP_URL}?account=${encodeURIComponent(user?.userId ?? '')}`))}>Verify it is you</button>
               </div>
+              {verifyRefused && (
+                <p role="alert" className="state state-error">
+                  This browser cannot protect a new sign-in. Allow cookies and site storage for this site, or use an up-to-date browser, then try again.
+                </p>
+              )}
             </div>
           )}
           {change.canConfirm && (

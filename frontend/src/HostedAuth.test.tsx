@@ -943,9 +943,11 @@ describe('a sign-out the server has not confirmed', () => {
 
   it('changes no marker when the warning cannot be kept, and says so', async () => {
     mockApi({ ...base, [LOGOUT]: lost });
-    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new DOMException('blocked', 'SecurityError'); });
     const before = currentAttempt();
     const user = open('/employees');
+    await screen.findByRole('heading', { level: 1, name: 'Employees' });
+    // Blocked under an already open page: a page loaded that way restores nothing (below).
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new DOMException('blocked', 'SecurityError'); });
     await signOut(user);
     await warning();
     expect(screen.getByText(/did not keep this warning/)).toBeInTheDocument();
@@ -953,13 +955,47 @@ describe('a sign-out the server has not confirmed', () => {
   });
 
   it('changes no marker without Web Locks', async () => {
-    Reflect.deleteProperty(navigator, 'locks');
     mockApi({ ...base, [LOGOUT]: lost });
     const before = currentAttempt();
     const user = open('/employees');
+    await screen.findByRole('heading', { level: 1, name: 'Employees' });
+    Reflect.deleteProperty(navigator, 'locks');
     await signOut(user);
     await warning();
     expect(currentAttempt()).toBe(before);
+  });
+
+  const noLocks = () => { Reflect.deleteProperty(navigator, 'locks'); };
+  const noStorage = () => { vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new DOMException('blocked', 'SecurityError'); }); };
+
+  it.each([['Web Locks', noLocks], ['site storage', noStorage]])('starts no sign-in without %s, and says why', async (_name, remove) => {
+    mockApi({ ...base, 'GET /api/auth/me': unauthenticated });
+    remove();
+    const before = currentAttempt();
+    const user = open('/employees');
+    await user.click(await screen.findByRole('button', { name: /continue to sign in/i }));
+    expect(screen.getByText(/cannot protect a sign-in/)).toBeInTheDocument();
+    expect(go).not.toHaveBeenCalled();
+    expect(currentAttempt()).toBe(before);
+  });
+
+  it.each([['Web Locks', noLocks], ['site storage', noStorage]])('restores no page without %s, but can still sign the session out, with a retry', async (_name, remove) => {
+    let logout: Handler = lost;
+    const calls = mockApi({ ...base, [LOGOUT]: (init) => logout(init), [PROVIDER]: available });
+    remove();
+    const user = open('/employees');
+    await screen.findByRole('heading', { level: 1, name: 'This browser cannot be used' });
+    expect(screen.queryByRole('navigation', { name: 'Main' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Employees' })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Sign out' }));
+    await warning();
+    expect(only(calls, LOGOUT)[0].headers.get('X-XSRF-TOKEN')).toBeTruthy();
+    logout = endedByServer;
+    await user.click(screen.getByRole('button', { name: RETRY }));
+    await waitFor(() => expect(go).toHaveBeenCalledExactlyOnceWith(LOGOUT_URL));
+    expect(count(calls, LOGOUT)).toBe(2);
+    expect(screen.queryByRole('heading', { name: 'This browser cannot be used' })).not.toBeInTheDocument();
   });
 
   it('gives up on an unanswered sign-out after its time limit', async () => {

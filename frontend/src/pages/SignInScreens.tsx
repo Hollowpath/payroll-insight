@@ -90,6 +90,24 @@ export function SignOutUnconfirmed() {
 }
 
 /**
+ * Hosted mode: a live session in a browser that cannot protect it (see attempt.ts). No payroll page is shown; signing out stays possible.
+ */
+export function BrowserUnsupported() {
+  const { logout, loggingOut } = useAuth();
+  return (
+    <AuthFrame>
+      <h1>This browser cannot be used</h1>
+      <p role="alert" className="state state-error">
+        This browser cannot protect a sign-in. Allow cookies and site storage for this site, or use an up-to-date browser, then reload.
+      </p>
+      <p className="state">A session is still signed in here.</p>
+      {/* aria-disabled, not disabled: a disabled button loses focus. */}
+      <button type="button" className="button primary" onClick={loggingOut ? undefined : logout} aria-disabled={loggingOut}>Sign out</button>
+    </AuthFrame>
+  );
+}
+
+/**
  * The generic outcome pages the backend redirects to. They say nothing about the account (no subject, no reason) and never start
  * a sign-in by themselves: the user must choose to try again, so a refused account cannot loop through the provider.
  */
